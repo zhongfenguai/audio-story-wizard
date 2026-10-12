@@ -1,0 +1,31 @@
+node_modules
+**/__pycache__/
+**/.cache/
+.DS_Store
+.quality-review/
+.workbuddy/
+*.log
+publish-catalog.js
+
+# 本地凭据与浏览器登录态不属于可分发源码。
+**/.env
+**/.env.*
+!**/.env.example
+**/.*_key
+douyin-autopublish/accounts.json
+channels-autopublish/accounts.json
+douyin-autopublish/profile/
+channels-autopublish/profile/
+douyin-autopublish/accounts/
+channels-autopublish/accounts/
+douyin-autopublish/out/
+channels-autopublish/out/
+
+# 制作产物与大素材由分集目录和素材台账管理。
+episodes/**/audio/
+episodes/**/renders/
+episodes/**/visual/clips/
+episodes/**/visual/clips_unused/
+audio-story-video-wizard/episodes/**/renders/
+audio-story-video-wizard/assets/voice-cache/
+audio-story-video-wizard/assets/pool/**/*.mp4

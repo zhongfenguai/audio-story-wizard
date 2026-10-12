@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小红书同步发布器 · 示例账号</title>
+<style>
+  :root{
+    --bg:#f7f7f8; --card:#fff; --line:#ececec; --text:#1a1a1a; --sub:#626262;
+    --red:#ff2442; --red-soft:#fff0f2; --green:#07c160; --blue:#3a7afe;
+  }
+  *{box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+  body{margin:0;background:var(--bg);color:var(--text);padding:18px;max-width:680px;margin:0 auto}
+  h1{font-size:19px;margin:0 0 4px}
+  .tip{font-size:12px;color:var(--sub);line-height:1.6;background:var(--red-soft);
+       border:1px solid #ffd6dd;padding:10px 12px;border-radius:10px;margin:12px 0}
+  .tip b{color:var(--red)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+  label{font-size:13px;color:var(--sub);display:block;margin-bottom:6px}
+  select,textarea,input{width:100%;border:1px solid var(--line);border-radius:9px;
+       padding:10px;font-size:14px;background:#fafafa;color:var(--text);outline:none}
+  select:focus,textarea:focus,input:focus{border-color:var(--red);background:#fff}
+  textarea{resize:vertical;min-height:54px;line-height:1.6}
+  input[readonly]{background:#f3f3f5;color:#444;cursor:default}
+  .preview{background:#fafafa;border:1px dashed #dcdcdc;border-radius:10px;padding:12px;
+       font-size:14px;line-height:1.8;white-space:pre-wrap;min-height:120px;color:#222;overflow-wrap:anywhere}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+  button{border:none;border-radius:9px;padding:9px 14px;font-size:13px;cursor:pointer;font-weight:600}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+  .b-copy{background:var(--red);color:#fff}
+  .b-ghost{background:#fff;border:1px solid var(--line);color:#333}
+  .b-green{background:var(--green);color:#fff}
+  .b-blue{background:var(--blue);color:#fff}
+  a.b-link{background:var(--blue);color:#fff;padding:9px 14px;border-radius:9px;font-size:13px;
+       font-weight:600;text-decoration:none;display:inline-block}
+  a.b-link.hidden{display:none}
+  .ok{color:var(--green);font-size:12px;margin-left:8px}
+  .sec-title{font-size:14px;font-weight:700;margin:2px 0 8px;display:flex;align-items:center;gap:6px}
+  .sec-title .dot{width:7px;height:7px;border-radius:50%;background:var(--red)}
+  .paste-hint{font-size:11px;color:var(--sub);margin-top:6px;line-height:1.6}
+  details.setup{margin-top:10px;font-size:12px;color:#555;background:#f6f9ff;border:1px solid #dbe7ff;
+       border-radius:9px;padding:8px 12px}
+  details.setup summary{cursor:pointer;font-weight:600;color:var(--blue)}
+  details.setup ol{margin:8px 0 4px;padding-left:20px;line-height:1.8}
+</style>
+</head>
+<body>
+<h1>小红书同步发布器</h1>
+<div class="tip">
+  📌 视频文件请手动上传到小红书。<b>本工具只生成文案（标题 / 正文 / 话题）+ 视频路径快捷复制。</b><br>
+  选集数 → 复制文案、复制视频路径（在 Finder 按 <b>Cmd+Shift+G</b> 粘贴即可定位），或拖进小红书。
+</div>
+
+<div class="card">
+  <div class="sec-title"><span class="dot"></span>① 选集</div>
+  <div class="row">
+    <div>
+      <label for="ep">集数</label>
+      <select id="ep"></select>
+    </div>
+  </div>
+  <div class="paste-hint">兜底：把某集 <code>SCRIPT.md</code> 全文粘进来 → 点「解析粘贴」自动识别标题/标签/主题句</div>
+  <textarea id="paste" placeholder="在此粘贴 SCRIPT.md 内容…（可选）" style="margin-top:8px"></textarea>
+  <div class="btns">
+    <button class="b-ghost" onclick="parsePaste()">解析粘贴</button>
+    <button class="b-ghost" onclick="clearAll()">清空</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="sec-title"><span class="dot"></span>视频文件（上传到小红书用）</div>
+  <label>成片绝对路径</label>
+  <input id="f-video" readonly aria-label="成片绝对路径">
+  <div class="btns">
+    <button id="copy-video" class="b-ghost" onclick="copyVideo()">复制视频路径</button>
+    <button id="copy-folder" class="b-ghost" onclick="copyFolder()">复制文件夹路径</button>
+    <a id="video-link" class="b-link" href="#" target="_blank">预览视频</a>
+  </div>
+  <div class="paste-hint">上传流程：点「复制视频路径」→ 在 Finder 按 <b>Cmd+Shift+G</b> 粘贴定位到成片 → 拖进小红书上传框。「预览视频」用于确认是不是这集，防止传错片。</div>
+</div>
+
+<div class="card">
+  <div class="sec-title"><span class="dot"></span>② 编辑三段文案</div>
+  <label for="f-title">标题（小红书标题栏，搜索入口，带书名）</label>
+  <input id="f-title" placeholder="选集后自动填入">
+  <div style="height:10px"></div>
+  <label for="f-body">正文（钩子 / 主题句，可改）</label>
+  <textarea id="f-body" placeholder="选集后自动填入"></textarea>
+  <div style="height:10px"></div>
+  <label for="f-tags">话题标签</label>
+  <input id="f-tags" placeholder="选集后自动填入">
+</div>
+
+<div class="card">
+  <div class="sec-title"><span class="dot"></span>③ 拼好的发布文案（预览）</div>
+  <div class="preview" id="preview">选集后这里出现可直接复制的内容</div>
+  <div class="btns">
+    <button class="b-copy" onclick="copyAll()">复制全部（标题+正文+话题）</button>
+    <button class="b-blue" onclick="copyTitle()">只复制标题</button>
+    <button class="b-green" onclick="copyTags()">只复制话题</button>
+  </div>
+  <span class="ok" id="ok" role="status" aria-live="polite"></span>
+</div>
+
+<footer>发布信息以本集文稿为准</footer>
+
+<script src="publish-catalog.js"></script>
+<script>
+const DATA = window.GLM_EPISODES || {};
+
+const tagClassify = ['好书分享','情感共鸣'];
+
+function buildTags(ep){
+  let tags = [];
+  if(Array.isArray(ep.tags)){
+    tags = ep.tags;
+  } else if(ep.label && ep.label.trim()){
+    tags = ep.label.split(/[,，\s#]+/u).filter(Boolean);
+  } else {
+    tags = tagClassify.slice();
+    if(ep.book) tags.push(ep.book);
+    if(ep.author) tags.push(ep.author);
+  }
+  const seen = new Set(); const out = [];
+  tags.forEach(t=>{
+    const k = t.replace(/^#/,'').trim();
+    if(k && !seen.has(k)){ seen.add(k); out.push('#'+k); }
+  });
+  return out.join(' ');
+}
+function buildBody(ep){
+  return (ep.theme && ep.theme.trim()) ? ep.theme.trim() : (ep.title || '');
+}
+
+function fillVideo(ep){
+  const vEl = document.getElementById('f-video');
+  const link = document.getElementById('video-link');
+  if('video' in ep && ep.video){
+    vEl.value = ep.video; vEl.style.color = '';
+    link.href = 'file://' + ep.video; link.classList.remove('hidden'); link.textContent = '预览视频';
+  } else {
+    vEl.value = '⚠️ 未找到成片（该集可能还没出片）'; vEl.style.color = 'var(--red)';
+    link.classList.add('hidden');
+    link.removeAttribute('href');
+  }
+  document.getElementById('copy-video').disabled = !ep.video;
+  document.getElementById('copy-folder').disabled = !ep.video;
+}
+function fill(ep){
+  fillVideo(ep);
+  document.getElementById('f-title').value = ep.title || '';
+  document.getElementById('f-body').value  = buildBody(ep);
+  document.getElementById('f-tags').value  = buildTags(ep);
+  render();
+}
+function render(){
+  const t = document.getElementById('f-title').value;
+  const b = document.getElementById('f-body').value;
+  const g = document.getElementById('f-tags').value;
+  document.getElementById('preview').textContent = [t,b,g].filter(x=>x.trim()).join('\n\n');
+}
+
+function copyText(txt, msg){
+  const done = ()=>{ const o=document.getElementById('ok'); o.textContent='✓ '+msg; setTimeout(()=>o.textContent='',1800); };
+  if(navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(txt).then(done, ()=>fallback(txt,done));
+  } else { fallback(txt, done); }
+}
+function fallback(txt, done){
+  const ta=document.createElement('textarea'); ta.value=txt;
+  ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  try{
+    if(document.execCommand('copy')) done();
+    else alert('复制失败，请手动选择预览区文字复制');
+  }catch(e){ alert('复制失败，请手动选择预览区文字复制'); }
+  document.body.removeChild(ta);
+}
+
+function copyAll(){ const t=document.getElementById('preview').textContent; if(t.trim()) copyText(t,'已复制全部'); }
+function copyTitle(){ const t=document.getElementById('f-title').value; if(t.trim()) copyText(t,'已复制标题'); }
+function copyTags(){ const t=document.getElementById('f-tags').value; if(t.trim()) copyText(t,'已复制话题'); }
+function copyVideo(){
+  const t=document.getElementById('f-video').value;
+  if(t && !t.startsWith('⚠')) copyText(t,'已复制视频路径'); else alert('该集没有成片路径');
+}
+function copyFolder(){
+  const t=document.getElementById('f-video').value;
+  if(t && !t.startsWith('⚠')){ copyText(t.substring(0, t.lastIndexOf('/')), '已复制文件夹路径'); }
+  else alert('该集没有成片路径');
+}
+
+function parsePaste(){
+  const txt = document.getElementById('paste').value;
+  if(!txt.trim()){ alert('请先粘贴 SCRIPT.md 内容'); return; }
+  const ep = {title:'',label:'',theme:'',book:'',author:''};
+  txt.split(/\r?\n/).forEach(line=>{
+    const s=line.trim();
+    const cutf=(str)=>{ for(const c of [':','：']){ const i=str.indexOf(c); if(i!==-1) return str.slice(i+1).trim(); } return null; };
+    if(s.startsWith('- 标题')){ const v=cutf(s); if(v) ep.title=v; }
+    else if(s.startsWith('- 标签')){ const v=cutf(s); if(v) ep.label=v; }
+    else if(s.startsWith('- 主题句')){ const v=cutf(s); if(v) ep.theme=v; }
+  });
+  // 粘贴稿没有可验证的视频对应关系，清除旧选集的路径。
+  sel.value = '';
+  fill(ep);
+  const o=document.getElementById('ok'); o.textContent='✓ 已从粘贴文本解析'; setTimeout(()=>o.textContent='',1800);
+}
+
+function clearAll(){
+  sel.value = '';
+  fillVideo({});
+  ['f-title','f-body','f-tags','paste'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('preview').textContent='选集后这里出现可直接复制的内容';
+}
+
+const sel = document.getElementById('ep');
+const manual = document.createElement('option'); manual.value=''; manual.textContent='选择集数'; sel.appendChild(manual);
+const keys = Object.keys(DATA).sort();
+keys.forEach(k=>{
+  const o=document.createElement('option'); o.value=k;
+  const t=DATA[k].title||k;
+  o.textContent = k+' · '+(DATA[k].status||'')+' · '+(t.length>22? t.slice(0,22)+'…' : t);
+  sel.appendChild(o);
+});
+sel.addEventListener('change', ()=>{ const k=sel.value; if(DATA[k]) fill(DATA[k]); });
+if(keys.length){ sel.value=keys[0]; fill(DATA[keys[0]]); }
+['f-title','f-body','f-tags'].forEach(id=>document.getElementById(id).addEventListener('input', render));
+</script>
+</body>
+</html>

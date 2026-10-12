@@ -1,0 +1,295 @@
+/**
+ * 配置单一真源 + 开场文字/切句判据的护栏(2026-10-11 立)。
+ *
+ * 跑法:node audio-story-video-wizard/tests/test_config_single_source.mjs
+ *
+ * ── 为什么要有这个文件 ──────────────────────────────────────────────
+ * `glm init` 写 `episode.yaml` 的来源是 `defaultEpisode()` → `EPISODE_DEFAULTS`
+ * (cli/lib/project.mjs);而 `assets/episode-template.yaml` **代码从不读**
+ * (只在 `saveEpisode` 的表头注释里被提到)。于是"模板里写的键"与"init 真写出来的键"
+ * 是两套清单,**没有任何东西查它们是否一致** —— 同一道缝一天内放跑三次功能:
+ *
+ *   · `voice.engine` 不在 DEFAULTS  ⇒ ep017/ep018 静默走 edge-tts(音色与已发布三集完全不同);
+ *   · `visual.hook_text` 不在 DEFAULTS ⇒ ep017/018/019 开场钩子白字**整段不画**;
+ *   · `audio` 块**整个**不在 `defaultEpisode` ⇒ 新集没有 bgm/sfx/tail(全片死寂、句间没垫乐)。
+ *
+ * 三次都**不报错**:`glm voice`/`glm assemble` 照样成功。所以这里用 node 直接调
+ * `defaultEpisode()` 拿真值,把"模板 ⊇?"变成可执行的判据。
+ *
+ * ⚠️ 护栏盯**结论 + 具体值**(既有的两次实案证明:把错值钉进护栏反而改不动)——
+ *    所以既查"键在不在",也查几个刚修过的值别被改回去。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseYaml } from '../cli/lib/yaml.mjs';
+import { defaultEpisode, EPISODE_DEFAULTS } from '../cli/lib/project.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(here, '..');
+const TEMPLATE = path.join(ROOT, 'assets', 'episode-template.yaml');
+const CLI = fs.readFileSync(path.join(ROOT, 'cli', 'lib', 'commands.mjs'), 'utf8');
+const MEDIA = fs.readFileSync(path.join(ROOT, 'cli', 'lib', 'media.mjs'), 'utf8');
+const SCRIPT = fs.readFileSync(path.join(ROOT, 'scripts', 'voicestudio_tts.py'), 'utf8');
+const RUNBOOK = fs.readFileSync(path.join(ROOT, 'references', 'production-runbook.md'), 'utf8');
+
+let failed = 0;
+function check(name, cond, detail = '') {
+  if (cond) console.log(`  ✓ ${name}`);
+  else { failed += 1; console.error(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`); }
+}
+
+// 模板里**故意**不进 DEFAULTS 的键:每条都必须写清理由,空着就说明该补进 DEFAULTS。
+const TEMPLATE_ONLY = {
+  'visual.images': '有代码兜底(缺省跟 beats),模板保留为可覆盖项,不动默认值',
+  'publish.cover': '发布封面目前只走 `glm cover` 命令行,尚未接入 episode.yaml 读取',
+  'publish.tags': '老格式别名(现役是 tags_classify/tags_exp),buildTags 兼容读取',
+};
+
+function flatten(obj, prefix = '') {
+  const out = [];
+  for (const [k, v] of Object.entries(obj || {})) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) out.push(...flatten(v, key));
+    else out.push(key);
+  }
+  return out;
+}
+
+const tpl = parseYaml(fs.readFileSync(TEMPLATE, 'utf8'));
+const def = defaultEpisode('ep999', '标题占位');
+
+// ── 1. 模板里的键,defaultEpisode 都得写出来(否则新集静默少一块配置)──────
+{
+  const allowed = (key) => Object.keys(TEMPLATE_ONLY)
+    .some((p) => key === p || key.startsWith(`${p}.`));
+  const missing = [];
+  for (const key of flatten(tpl)) {
+    const val = key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), def);
+    if (val === undefined && !allowed(key)) missing.push(key);
+  }
+  check('模板的每个键,glm init 都写得出', missing.length === 0,
+    `缺:${missing.join(', ')} —— 这些键写进模板但 init 不写,新集等于没有`);
+}
+
+// ── 2. 三个"静默丢过"的值/键,别再被改回去 ────────────────────────────
+{
+  check('DEFAULTS.visual.hook_text 存在(空数组 = 代码按旁白首句推导)',
+    Array.isArray(EPISODE_DEFAULTS.visual.hook_text) && EPISODE_DEFAULTS.visual.hook_text.length === 0,
+    'hook_text 不在 DEFAULTS ⇒ glm init 写不出 ⇒ 开场白字整段不画(ep017/018/019 实案)');
+  check('DEFAULTS.visual.hook_hold_s === null(= 自动取第一句实测时长)',
+    EPISODE_DEFAULTS.visual.hook_hold_s === null,
+    '写死数字会在第一句变长/变短后错位(字比声音早消失)');
+  check('defaultEpisode 带 audio 块', def.audio && Object.keys(def.audio).length > 0,
+    'audio 块不在 defaultEpisode ⇒ 新集没有 bgm/sfx/tail(全片死寂,旧 check 只漏出下游症状)');
+  check('audio.tail_s 进 DEFAULTS', Number(EPISODE_DEFAULTS.audio.tail_s) > 0,
+    '只在模板里 ⇒ init 写不出 ⇒ 新集只吃代码里硬编码的 1.5s,而现役集都是 3.2s');
+  check('bgm.track 与模板同源(old-old-love-1038)',
+    EPISODE_DEFAULTS.audio.bgm.track === 'old-old-love-1038.mp3',
+    'DEFAULTS 落后于模板 ⇒ init 出来的新集拿错曲子');
+  check('bgm 自带去人声三项(模板已定为默认)',
+    Array.isArray(EPISODE_DEFAULTS.audio.bgm.tail_devoice)
+    && EPISODE_DEFAULTS.audio.bgm.tail_fade_lead === 0,
+    '新集不带 tail_devoice ⇒ 结尾 BGM 人声哼唱会露出来');
+  check('script.enforce_budget 进 DEFAULTS', EPISODE_DEFAULTS.script.enforce_budget === true);
+}
+
+// ── 3. 开场白字:推导兜底必须在,且是"画面字 = 旁白字" ──────────────────
+{
+  check('commands.mjs 有 hookTextOf(缺省从旁白首句推导)', CLI.includes('function hookTextOf('));
+  check('推导函数被渲染处调用(不是只定义不用)',
+    CLI.includes('hookTextOf(episode, leadTiming)'), '铺垫段还在直接读 episode.visual?.hook_text');
+  check('白字时长走 hookHoldOf(不再写死 2.6)',
+    CLI.includes('function hookHoldOf(') && !CLI.includes('hook_hold_s ?? 2.6'),
+    '又写死兜底 ⇒ 第一句变长/变短后字比声音早消失');
+}
+
+// ── 4. 字幕屏蔽窗口:只盖"画面上已有大字"的三段 ────────────────────────
+{
+  check('media.mjs buildAss 支持 suppress 窗口', MEDIA.includes('suppress = null'),
+    '又退回单一 subtitleFrom 标量 ⇒ 没法只屏蔽大字那几秒');
+  check('commands.mjs 有字幕屏蔽窗口的唯一口径函数',
+    CLI.includes('function subtitleSuppressWindows('));
+  check('屏蔽窗口只含三段(钩子白字/栏目语/书名开窗)',
+    /subtitleSuppressWindows[\s\S]{0,900}?\[0, hookHold\][\s\S]{0,200}?sloganFrom \+ layout\.sloganS[\s\S]{0,200}?wordFrom \+ layout\.wordS/.test(CLI),
+    '屏蔽范围被改宽 ⇒ 钩子旁白又会全程没字幕(ep017/018/019 实案)');
+  check('cmdSubtitle 传的是窗口而不是整个片头',
+    !CLI.includes('subtitleFrom: introHeadS') && CLI.includes('suppress,'),
+    'subtitleFrom: introHeadS = 一刀切整个开场');
+}
+
+// ── 5. 切句边界:全局最优分配(不再是逐边界掷硬币)────────────────────
+{
+  check('split_whole 用 DP 全局分配', SCRIPT.includes('def _dp_bounds('));
+  check('DP 逐边界窗口约束(防候选少时硬塞远静音)', SCRIPT.includes('allowed = [[')
+    && SCRIPT.includes('_dp_bounds(cand, est, min_gap, allowed)'));
+  check('DP 无解时有贪心兜底', SCRIPT.includes('def _greedy_bounds(')
+    && SCRIPT.includes('if chosen is None:'));
+  check('吸附窗仍 ≥ 0.8(别缩回去)', /def split_whole\([^)]*win=([\d.]+)/.test(SCRIPT)
+    && Number(SCRIPT.match(/def split_whole\([^)]*win=([\d.]+)/)[1]) >= 0.8);
+  check('切句偏差被打印出来(可复听定位)', SCRIPT.includes('分配误差'));
+}
+
+// ── 6. 新增的两条 check 判据必须在场 ──────────────────────────────────
+{
+  check('开场无字窗口判据在场', CLI.includes('开场文字覆盖 最长空档')
+    && CLI.includes('一个字都没有'), '开场黑屏无字只能靠人眼发现(ep017/018/019 实案)');
+  check('句级净语速/碎停判据在场', CLI.includes('句级净语速中位')
+    && CLI.includes('碎停偏密'), '单句忽快忽慢、短停磕绊都没有判据');
+}
+
+// ── 7. 组内句边界的最小停顿(2026-10-11 立,用户「偶尔说话被连读」)─────────
+{
+  check('常量 MIN_SENTENCE_GAP_S 在场(= 0.45)',
+    /MIN_SENTENCE_GAP_S = 0\.45/.test(SCRIPT), '下限没了 ⇒ 83.3s 那类"只剩 gap"会复发');
+  check('split_whole 带出每刀吸到的静音时长(report)',
+    SCRIPT.includes('report=None') && SCRIPT.includes('report.extend(sil)'),
+    '报告缺失 ⇒ 装配层不知道缺多少,补不出下限');
+  check('装配按 max(gap, 下限 − 实际静音) 补量',
+    /g_gap = max\(a\.gap, a\.min_sentence_gap - s_len\)/.test(SCRIPT));
+  check('min_sentence_gap 进 EPISODE_DEFAULTS',
+    Number(EPISODE_DEFAULTS.voice.min_sentence_gap) > 0,
+    '只在某一集 yaml 里 = ep010 intro_dissolve_s 的坑,新集照样没有');
+  check('cmdVoice 传参 + 进 cache key',
+    CLI.includes("'--min-sentence-gap'") && /hashInputs\('voice',[\s\S]{0,700}minSentenceGap/.test(CLI),
+    '不进 cache key = 改了却命中旧产物 = 白改');
+  check('切句实现变了 ⇒ 缓存代际 bump 到 v4', CLI.includes("'split-v4'"),
+    '没 bump ⇒ 旧的坏边界产物照样命中');
+  check('判据与口径同源(下限失效会报)',
+    CLI.includes('低于组内句边界下限') && /floorS > 0 && min < floorS \* 0\.9/.test(CLI),
+    '判据不读 min_sentence_gap ⇒ 把它关掉/失效了没人报,等于又靠人耳');
+}
+
+// ── 8. 框架默认值 vs 最近集数的实践 ───────────────────────────────────
+// 病根(2026-10-11,同一类第 4 个实例):`intro_word_s` 被连续 12 集显式关成 0(ep005~016),
+// 但 `EPISODE_DEFAULTS` 一直是 1.6 ⇒ `glm init` 生成 ep017/018/019 时把它**静默复活**了
+// (黑底书名大字偷偷回来,用户看到才问"这个怎么突然出现了")。
+// 前三个实例:`voice.engine` / `visual.hook_text` / **整个 `audio` 块**。
+//
+// 判据:某个默认键,若最近 8 集里有 ≥5 集显式写值、且其中 ≥70% 写的是**同一个非默认值**
+//      ⇒ 「集里都在用非默认值,默认值却没跟」⇒ 判红。要么改默认值,要么把那几集改回默认,
+//      但**不许长期不一致** —— 那种状态下每个新集都会被 init 写成错的。
+{
+  const EPISODES = path.resolve(ROOT, '..', 'episodes');
+  // 天然逐集不同的键(内容/本机路径),不参与漂移判定
+  const PER_EPISODE = new Set([
+    'episode', 'title', 'format', 'duration_s', 'wpm', 'beats', 'book.name', 'book.author',
+    'tools.bench_root',
+  ]);
+  const isPerEpisode = (k) => PER_EPISODE.has(k) || k.startsWith('visual.intro_sources');
+  const pairs = (o, p = '') => Object.entries(o || {}).flatMap(([k, v]) => {
+    const key = p ? `${p}.${k}` : k;
+    return v && typeof v === 'object' && !Array.isArray(v) ? pairs(v, key) : [[key, v]];
+  });
+  const defPairs = new Map(pairs(def));
+  const dirs = fs.existsSync(EPISODES)
+    ? fs.readdirSync(EPISODES).filter((d) => /^ep\d+$/.test(d)).sort().slice(-8)
+    : [];
+  const tally = new Map();
+  for (const d of dirs) {
+    const f = path.join(EPISODES, d, 'episode.yaml');
+    if (!fs.existsSync(f)) continue;
+    for (const [k, v] of pairs(parseYaml(fs.readFileSync(f, 'utf8')))) {
+      if (!tally.has(k)) tally.set(k, []);
+      tally.get(k).push(JSON.stringify(v));
+    }
+  }
+  const drifted = [];
+  for (const [k, vals] of tally) {
+    if (isPerEpisode(k) || !defPairs.has(k) || vals.length < 5) continue;
+    const cnt = new Map();
+    for (const v of vals) cnt.set(v, (cnt.get(v) || 0) + 1);
+    const [top, n] = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
+    const dv = JSON.stringify(defPairs.get(k));
+    if (top !== dv && n / vals.length >= 0.7) {
+      drifted.push(`${k}: 默认 ${dv} ← 最近 ${n}/${vals.length} 集写成 ${top}`);
+    }
+  }
+  check('框架默认值与最近集数的实践一致', drifted.length === 0,
+    '这些键「集里都在用非默认值、默认值却没跟」—— 下一个 glm init 会按默认写错:\n'
+    + drifted.map((s) => `      ${s}`).join('\n'));
+}
+
+// ── 9. `glm voice` 幂等:重跑不能反复变速(2026-10-11 实案)──────────────
+// `Cache` 只存元数据、**不存产物**;命中时磁盘上的 mp3 是上一轮**已经变速过**的那份。
+// 而 `applyVoicePace` 原来写在 if/else **外面** ⇒ 每重跑一次 `glm voice` 就再 atempo 一次:
+// ep019 实测 87.5s → 103.0s → 121.2s(每次 ×1.176),日志还一路打"命中缓存",完全看不出来。
+{
+  const iPut = CLI.indexOf('cache.put(key, { mp3');
+  // 带分号 = 只匹配**调用点**(函数定义那行没有分号,`indexOf` 会先撞上它)
+  const iPace = CLI.indexOf('applyVoicePace(mp3, srt, timing, pace, log);');
+  check('缓存只在变速与时间轴同步完成后提交', iPut > iPace && iPace > 0,
+    '缓存早于完整产物提交会把失败的后处理当成成功');
+  check('命中缓存时明确跳过变速', CLI.includes('语速沉淀已在上一轮应用'),
+    '命中支没有"跳过变速"的说明 ⇒ 下一个人会以为该补一次');
+}
+
+// ── 10. 摘抄句单独成组(2026-10-11 实证:组内串读)──────────────────────
+// 同一句「馍分三等:「白、黄、黑,…」」:**3 句一组**合成 → ASR 听成"白黑黄黑"(多一个音节,用户听感
+// "不流畅");**单独成组** → 正确读出"白黄黑"。同参数同模型,只差"组里/单独"。
+{
+  check('plan_groups 有"摘抄单独成组"', SCRIPT.includes('def plan_groups(sents, gaps, max_per_group=3, isolate_quotes=True)')
+    && SCRIPT.includes("isolate_quotes and ('「' in sents[i] or '」' in sents[i])"),
+    '规则没了 ⇒ 摘抄句又会被塞进多句组里串读');
+  check('脚本有回滚开关', SCRIPT.includes("'--no-isolate-quotes'"));
+  check('命令默认开启 + 传参', CLI.includes('EPISODE_DEFAULTS.voice.isolate_quotes')
+    && CLI.includes("pyArgs.push('--no-isolate-quotes')"));
+  check('进 DEFAULTS + cache key', Number(EPISODE_DEFAULTS.voice.isolate_quotes === true)
+    && /hashInputs\('voice',[\s\S]{0,700}isolateQuotes/.test(CLI),
+    '不进 cache key = 改了分组却命中旧产物(还是串读那版)');
+  check('分组/切句变了 ⇒ 缓存代际 bump 到 v6', CLI.includes("'split-v6'"));
+}
+
+// ── 11. 短素材回绕要真的循环(2026-10-12 实案:视频流被静默截断)──────────
+// 素材比"正文段长"短时,`takeClip` 只是逻辑上回绕到 0,而 `-ss 0 -i file -t dur` **不循环**
+// ⇒ 那一段只有素材那么长 ⇒ 等步长 xfade 链后面每一刀落空 ⇒ 视频流断在第一个短段处
+// (ep017:934 帧/31.1s 的画面 + 97.4s 的容器 ⇒ 整片 71% 冻帧)。
+{
+  check('takeClip 把 wrapped 带出来', /return \{ file, start, wrapped \};/.test(CLI),
+    'wrapped 被丢掉 ⇒ 调用处不知道要循环');
+  check('wrapped 的输入加 -stream_loop -1',
+    CLI.includes('const clipInput = (p) => (p.wrapped ?')
+    && CLI.includes("['-stream_loop', '-1']"),
+    '回绕没生效 ⇒ 段会短 ⇒ 视频流被截断');
+  check('只有一个取素材入口(就是 clipInput 自己)',
+    (CLI.match(/\.start\.toFixed\(3\)/g) || []).length === 1,
+    '还有裸 `-ss p.start -i p.file` 的入口(没循环 ⇒ 短素材那段会短)');
+  check('判据能报"视频流被截断"', CLI.includes('视频流被截断')
+    && MEDIA.includes('tail_s: Number(tailS.toFixed(2))'),
+    'freezeStats 不带 tail_s / check 没有这条 ⇒ 截断只能靠 71% 冻帧那条歪打正着');
+  check('runbook 记了成因与修法', RUNBOOK.includes('视频流被截断') && RUNBOOK.includes('stream_loop'),
+    'runbook 没记 ⇒ 下一个人还会往 Ken Burns 上找');
+}
+
+// ── 12. 破折号必须断开(2026-10-12 实案:「一个都没有——闹钟关了」一口气读完)──
+{
+  check('split_sentences 把破折号当句末',
+    /re\.split\(r'\(\?<=\[。！？!\?\.\.\.；;—–―\]\)/.test(SCRIPT)
+      || SCRIPT.includes('—–―])'),
+    '破折号不在切句集里 ⇒ 整句一口气读完,而字幕侧早就断了(两边口径不一致)');
+  check('runbook 记了这条口径不一致',
+    RUNBOOK.includes('破折号') && RUNBOOK.includes('一口气'),
+    'runbook 没记 ⇒ 下次还会只在字幕侧断');
+}
+
+// ── 13. 跨层切句口径一致(2026-10-12 立,破折号实案的通用化)──────────────
+// 同一份稿子有**两条切分链**:配音(`voicestudio_tts.split_sentences`)与字幕
+// (`media.mjs::splitChineseCue` 的 BREAK_AFTER)。它们对"哪些标点算句末"的答案
+// **必须一致** —— 否则会出现「配音在这里停了、字幕那一行却没断」(ep017 破折号实案:
+// 配音一口气读完、字幕只把破折号换成了空格 —— 看着像断,其实两边都没断)。
+// 反向不要求:字幕还会按 maxChars 断,那是显示层的自由。
+{
+  const tts = SCRIPT.match(/\(\?<=\[([^\]]+)\]\)/);
+  const sub = MEDIA.match(/const BREAK_AFTER = \/\[([^\]]+)\]\//);
+  check('能从两边源码里取到切句集', Boolean(tts && sub),
+    '取值正则失效(切句集被改写法?)');
+  if (tts && sub) {
+    const missing = [...tts[1]].filter((ch) => !sub[1].includes(ch));
+    check('配音会断的地方,字幕也必须断', missing.length === 0,
+      `字幕的 BREAK_AFTER 里缺这些:${JSON.stringify(missing.join(''))}`
+      + ' —— 会出现"配音停了、字幕没断"的跨层不一致');
+  }
+}
+
+console.log(failed ? `\n${failed} 项未过` : '\n全部通过');
+process.exit(failed ? 1 : 0);

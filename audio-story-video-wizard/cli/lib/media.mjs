@@ -1,0 +1,596 @@
+/**
+ * 音视频底座:ffmpeg / ffprobe 封装、SRT 与 ASS 生成、中文断句。
+ * 所有错误都以异常抛出 —— "错误写成断言"而不是写在散文里。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { run, ttsPython } from './project.mjs';
+
+// ---------------------------------------------------------------- 二进制定位
+//
+// 本机 PATH 上没有 ffmpeg / ffprobe(2026-10-01 实测),只有 python 的
+// imageio-ffmpeg 包自带的一个 ffmpeg 二进制(v7.1),而且它**不含 ffprobe**。
+// 所以:ffmpeg 走「环境变量 → PATH → imageio 自带」;
+//       ffprobe 的功能用 `ffmpeg -i` 的输出解析自实现(实测能拿到
+//       duration / 分辨率 / 编码 / 有无音频流,字段够用)。
+//
+// 想换回完整版:brew install ffmpeg,然后 export GLM_FFMPEG=/opt/homebrew/bin/ffmpeg
+let _ffmpegBin = null;
+export function ffmpegBin() {
+  if (_ffmpegBin) return _ffmpegBin;
+  const env = process.env.GLM_FFMPEG;
+  if (env && fs.existsSync(env)) return (_ffmpegBin = env);
+  if (run('ffmpeg', ['-version']).ok) return (_ffmpegBin = 'ffmpeg');
+  try {
+    const r = run(ttsPython('imageio_ffmpeg'), ['-c', 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())']);
+    const p = (r.stdout || '').trim().split('\n').pop();
+    if (r.ok && p && fs.existsSync(p)) return (_ffmpegBin = p);
+  } catch { /* 落到下面的统一报错 */ }
+  throw new Error(
+    '找不到 ffmpeg。任选一种:\n' +
+    '  1) brew install ffmpeg(完整版,自带 ffprobe)\n' +
+    '  2) export GLM_FFMPEG=/绝对路径/ffmpeg\n' +
+    '  3) pip install imageio-ffmpeg(本机已装,默认就走这条)'
+  );
+}
+
+export function ffmpeg(args) {
+  const result = run(ffmpegBin(), ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
+  if (!result.ok) {
+    throw new Error(`ffmpeg 失败:${(result.stderr || result.error || '').split('\n').slice(-4).join(' ')}`);
+  }
+  return result;
+}
+
+/**
+ * 扫出文件里的所有静音段(`silencedetect`),返回 `[[start, end], ...]`。
+ *
+ * 🔴 为什么必须走这一个函数(2026-10-10 立):「可听停顿」的口径只有一处 ——
+ *    在调用点各自写一遍 ffmpeg 参数,阈值一改就分叉。
+ *
+ * 🔴 **别用 `next.start − prev.end` 量停顿**:cue 边界坐在静音**中点**上,那个差值
+ *    恒等于插入的 gap(ep014 实测 0.212s),会把「组接缝塌陷」整个掩盖掉 ——
+ *    真值是 0.239s(塌陷) vs 0.612s(正常),只有取**跨边界的静音段全长**才看得见。
+ */
+export function scanSilences(file, { noiseDb = -38, minDur = 0.12 } = {}) {
+  const r = run(ffmpegBin(), ['-hide_banner', '-i', file,
+    '-af', `silencedetect=noise=${noiseDb}dB:d=${minDur}`, '-f', 'null', '-']);
+  const text = `${r.stdout || ''}\n${r.stderr || ''}`;
+  const starts = [...text.matchAll(/silence_start:\s*(-?[\d.]+)/g)].map((m) => Number(m[1]));
+  const ends = [...text.matchAll(/silence_end:\s*(-?[\d.]+)/g)].map((m) => Number(m[1]));
+  return starts.map((s, i) => [s, ends[i] ?? s]).filter(([a, b]) => b > a);
+}
+
+/** 跨某个时刻的那段静音有多长(该处没有可辨识静音 = 0)。 */
+export function audiblePauseAt(silences, t, tol = 0.02) {
+  const hit = silences.find(([a, b]) => a - tol <= t && t <= b + tol);
+  return hit ? hit[1] - hit[0] : 0;
+}
+
+/**
+ * 读取媒体信息 —— 自实现的 ffprobe 替代(本机没有 ffprobe)。
+ * ⚠️ `ffmpeg -i <file>` 这种调用**必定以非零码退出**("At least one output file
+ * must be specified"),所以判据不能看退出码,只能看输出里有没有 Duration / Stream。
+ */
+const probeCache = new Map();
+export function probe(file) {
+  if (!fs.existsSync(file)) throw new Error(`文件不存在:${file}`);
+  const stat = fs.statSync(file);
+  const cacheKey = `${path.resolve(file)}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+  if (probeCache.has(cacheKey)) return { ...probeCache.get(cacheKey) };
+  const r = run(ffmpegBin(), ['-hide_banner', '-i', file]);
+  const text = `${r.stdout || ''}\n${r.stderr || ''}`;
+  if (!/Duration:|Stream #/.test(text)) {
+    throw new Error(`读不出媒体信息:${file}\n  ${text.split('\n').slice(-3).join(' ').trim()}`);
+  }
+  let duration = 0;
+  let width = null;
+  let height = null;
+  let videoCodec = null;
+  let audioCodec = null;
+  let hasAudio = false;
+  let hasVideo = false;
+  let fps = null;
+  for (const line of text.split('\n')) {
+    const d = line.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (d) duration = Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]);
+    if (/Stream #\d+:\d+.*Video:/.test(line)) {
+      hasVideo = true;
+      const c = line.match(/Video:\s*([a-zA-Z0-9_]+)/);
+      if (c) videoCodec = c[1];
+      const wh = line.match(/(\d{2,5})x(\d{2,5})/);
+      if (wh) { width = Number(wh[1]); height = Number(wh[2]); }
+      // 素材体检要按 fps 查一致性(style-pack 第 3 层第 3 条):23.98 素材进
+      // 30fps 成片会有重复帧。`ffmpeg -i` 的流行形如 `..., 30 fps, ...`。
+      const fr = line.match(/(?:^|\D)(\d+(?:\.\d+)?)\s*fps/);
+      if (fr) fps = Number(fr[1]);
+    }
+    if (/Stream #\d+:\d+.*Audio:/.test(line)) {
+      hasAudio = true;
+      const c = line.match(/Audio:\s*([a-zA-Z0-9_]+)/);
+      if (c) audioCodec = c[1];
+    }
+  }
+  const info = {
+    duration, width, height, fps, videoCodec, audioCodec, hasAudio, hasVideo,
+    size: stat.size,
+  };
+  if (probeCache.size >= 1024) probeCache.clear();
+  probeCache.set(cacheKey, info);
+  return { ...info };
+}
+
+/**
+ * 测「某段时间窗内某个频段」的**绝对电平(dBFS)**。
+ * 2026-10-08 ep009:垫底乐自带人声哼唱时,旁白一停它就独奏露出来 —— 只有**旁白停了之后**
+ * 那段才听得见,所以必须能按时间窗 + 频段测。判据用绝对 dBFS,**不用占比**
+ * (占比会被"那段整体能量也低"骗过去:实测占比 54%→34% 好看,绝对电平只降 0.9dB)。
+ */
+export function measureBandLevel(file, start, dur, lo = 300, hi = 3000) {
+  try {
+    const r = run(ffmpegBin(), [
+      '-hide_banner', '-ss', String(Math.max(0, start)), '-t', String(Math.max(0.2, dur)),
+      '-i', file, '-af', `highpass=f=${lo},lowpass=f=${hi},volumedetect`, '-f', 'null', '-',
+    ]);
+    const m = `${r.stdout}\n${r.stderr}`.match(/mean_volume:\s*(-?[\d.]+)\s*dB/);
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 实测响度 —— 渲染管线的预混值不被信任,只认成片实测。 */
+export function measureLoudness(file, extraFilter = '') {
+  const result = run(ffmpegBin(), [
+    '-hide_banner', '-i', file, '-af', `${extraFilter}loudnorm=print_format=json`, '-f', 'null', '-',
+  ]);
+  const text = `${result.stdout}\n${result.stderr}`;
+  const match = text.match(/\{[\s\S]*"input_i"[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const json = JSON.parse(match[0]);
+    return {
+      input_i: Number(json.input_i),
+      input_tp: Number(json.input_tp),
+      input_lra: Number(json.input_lra),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------ 时间
+
+export function srtTime(seconds) {
+  // 先量化总毫秒，再拆分时分秒，保证四舍五入跨秒时正确进位。
+  const total = Math.round(Math.max(0, seconds) * 1000);
+  const h = Math.floor(total / 3600000);
+  const m = Math.floor((total % 3600000) / 60000);
+  const s = Math.floor((total % 60000) / 1000);
+  const ms = total % 1000;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function assTime(seconds) {
+  const total = Math.round(Math.max(0, seconds) * 100);
+  const h = Math.floor(total / 360000);
+  const m = Math.floor((total % 360000) / 6000);
+  const s = (total % 6000) / 100;
+  return `${h}:${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
+}
+
+// ------------------------------------------------------------------ SRT
+
+/**
+ * 静止段统计 —— 判断 Ken Burns 是否真的在动。
+ *
+ * 用 ffmpeg 的 freezedetect 而不是自己算帧差:tblend 差分在同一条静态视频上
+ * 会时好时坏(实测同一条片子有时报 0、有时报 9.26),拿它当判据会做出间歇性失败的机检。
+ * freezedetect 的语义正好是"画面停住了多久"。
+ *
+ * ⚠️ 已知边界:纯色/极平滑的画面即使做了缩放也几乎不产生像素变化,会被判为静止。
+ * 所以判据用**冻结占比**而不是"有没有冻结",阈值取 0.7。
+ */
+export function freezeStats(file, noiseDb = -60, minDur = 0.3) {
+  const result = run(ffmpegBin(), [
+    '-hide_banner', '-i', file,
+    '-vf', `freezedetect=n=${noiseDb}dB:d=${minDur}`,
+    '-map', '0:v', '-f', 'null', '-',
+  ]);
+  const text = `${result.stdout}\n${result.stderr}`;
+  const num = (re) => [...text.matchAll(re)].map((m) => Number(m[1]));
+  const starts = num(/freeze_start:\s*([\d.]+)/g);
+  const durations = num(/freeze_duration:\s*([\d.]+)/g);
+  let total = durations.reduce((a, b) => a + b, 0);
+  // 片尾仍在冻结时不会有 freeze_duration,得自己补
+  let tailS = 0;
+  if (starts.length > durations.length && starts.length) {
+    tailS = Math.max(0, (videoDuration(file) || 0) - starts[starts.length - 1]);
+    total += tailS;
+  }
+  // 🔴 `tail_s` = **片尾那段没有 duration 的冻帧**时长。正常只有尾冻(≈`audio.tail_s`,3.2s);
+  //    若它长到十几秒 ⇒ 视频流被截断(容器时长来自音频,画面早没了,播放器冻在最后一帧)。
+  //    ep017 实测:934 帧/31.1s 的视频 + 97.4s 的容器 ⇒ tail 66.3s / 71%。
+  return { frozen_s: Number(total.toFixed(2)), events: starts.length, tail_s: Number(tailS.toFixed(2)) };
+}
+
+function videoDuration(file) {
+  try {
+    return probe(file).duration;
+  } catch {
+    return 0;
+  }
+}
+
+export function parseSrt(text) {
+  const blocks = String(text).replace(/\r/g, '').split(/\n\n+/);
+  const cues = [];
+  for (const block of blocks) {
+    const lines = block.split('\n').filter((l) => l.trim() !== '');
+    if (lines.length < 2) continue;
+    const timeLine = lines.find((l) => l.includes('-->'));
+    if (!timeLine) continue;
+    const match = timeLine.match(/(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)/);
+    if (!match) continue;
+    const toSec = (h, m, s, ms) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+    const body = lines.slice(lines.indexOf(timeLine) + 1).join(' ').trim();
+    cues.push({
+      start: toSec(match[1], match[2], match[3], match[4]),
+      end: toSec(match[5], match[6], match[7], match[8]),
+      text: body,
+    });
+  }
+  return cues;
+}
+
+export function buildSrt(cues) {
+  return cues.map((cue, i) => (
+    `${i + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.text}\n`
+  )).join('\n');
+}
+
+// ------------------------------------------------------------------ 中文断句
+
+// 🔴 2026-10-12:`…` 与破折号必须在这儿 —— 配音侧切句集是 `[。！？!?…；;—–―]`,
+//    字幕侧少了这两个 ⇒ **配音在破折号处停了、字幕那一行却没断**(看着像连读)。
+//    两边的关系由 `tests/test_config_single_source.mjs` 的「跨层切句口径一致」条把守:
+//    **配音会断的地方,字幕也必须断**(反向不要求 —— 字幕还会按 maxChars 断)。
+const BREAK_AFTER = /[。！？；：!?;…—–―]/;
+const BREAK_AT = /[，、,]/;
+
+/**
+ * 把一句长中文切成字幕句。
+ *
+ * 标定自对标 656 句实测:中位 8 字、p90 12 字、**最长 14 字**。
+ * 所以 maxChars 是"合并上限",hardLimit = maxChars + 2 是"不许再长"的硬线 ——
+ * 一个 13~14 字的自然短语宁可整句保留,也不要为了凑 12 字把它拦腰截断。
+ *
+ * 顺序:① 句末标点断 → ② 逗号断 → ③ 超硬线才硬切 → ④ 贪心合并回上限内。
+ */
+export function splitChineseCue(text, maxChars = 12) {
+  const clean = String(text).replace(/\s+/g, '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+  const hardLimit = maxChars + 2;
+
+  // ① 句末标点
+  const atoms = [];
+  let buffer = '';
+  for (const ch of clean) {
+    buffer += ch;
+    if (BREAK_AFTER.test(ch)) {
+      atoms.push(buffer);
+      buffer = '';
+    }
+  }
+  if (buffer) atoms.push(buffer);
+
+  // ② 逗号(不再要求"已够长"才断,否则会掉到硬切)
+  const pieces = [];
+  for (const atom of atoms) {
+    if (atom.length <= hardLimit) { pieces.push(atom); continue; }
+    let piece = '';
+    for (const ch of atom) {
+      piece += ch;
+      if (BREAK_AT.test(ch)) { pieces.push(piece); piece = ''; }
+    }
+    if (piece) pieces.push(piece);
+  }
+
+  // ③ 仍超硬线的才硬切,且尽量均分,避免留下单字尾巴
+  const hard = [];
+  for (const piece of pieces) {
+    if (piece.length <= hardLimit) { hard.push(piece); continue; }
+    const chunks = Math.ceil(piece.length / maxChars);
+    const size = Math.ceil(piece.length / chunks);
+    for (let i = 0; i < piece.length; i += size) hard.push(piece.slice(i, i + size));
+  }
+
+  // ④ 贪心合并
+  const merged = [];
+  let current = '';
+  for (const piece of hard) {
+    if (!current) { current = piece; continue; }
+    if ((current + piece).length <= maxChars) current += piece;
+    else { merged.push(current); current = piece; }
+  }
+  if (current) merged.push(current);
+
+  // ⑤ 收尾标点不该落在下一句开头(硬切会把它甩出去)
+  for (let i = 1; i < merged.length; i++) {
+    while (merged[i] && (BREAK_AT.test(merged[i][0]) || BREAK_AFTER.test(merged[i][0]))) {
+      merged[i - 1] += merged[i][0];
+      merged[i] = merged[i].slice(1);
+    }
+  }
+  return merged.filter(Boolean);
+}
+
+/** 按字数比例把一个 cue 的时间区间切给若干子句。 */
+export function redistribute(cue, parts) {
+  const total = parts.reduce((sum, p) => sum + p.length, 0) || 1;
+  const span = Math.max(0.001, cue.end - cue.start);
+  let cursor = cue.start;
+  return parts.map((part) => {
+    const share = (part.length / total) * span;
+    const start = cursor;
+    const end = cursor + share;
+    cursor = end;
+    return { start, end, text: part };
+  });
+}
+
+// ------------------------------------------------------------------ 调色
+
+/**
+ * 色调预设 —— **唯一出处**。成片(assemble)与发布封面(cover.mjs)都从这里取,
+ * 谁再手抄一份调色串就是制造第二口径(tests/test_doc_sync.py 的
+ * `TestCoverSingleSource` 会判红)。
+ *
+ * `cool-faded`(旧):偏冷微提亮 —— 已证伪:2026-10-01 内容区重测,对标的共性不是"冷",
+ * 是**黑位抬升 + 低对比雾感**(5 条对标内容区 p3 黑位 20.7~36.2/255,角落亮度≈中心,无重暗角)。
+ * `film-faded`(现主线):lutyuv 抬黑压白模拟褪色胶片;不用 curves(点列含空格,历史踩过解析坑)。
+ */
+export function gradeChain(name) {
+  if (!name || name === 'none') return [];
+  // 皮肤名可直接当色调用(project.mjs 的 SKIN_PRESETS 里 grade 已展开,这里只兜住手滑写错的情况)
+  if (name === 'faded-film') name = 'film-faded';
+  if (name === 'faded-film-dark') name = 'film-faded-dark';
+  if (name === 'faded-film-teal') name = 'film-faded-teal';
+  if (name === 'cool-faded') {
+    return [
+      'eq=brightness=0.035:contrast=1.06:saturation=0.88',
+      'colorbalance=bs=0.06:bm=0.03',
+    ];
+  }
+  if (name === 'film-faded') {
+    return [
+      // 黑位 0 → ~19/255,白位 → ~244:两端向内收,正是对标那种"雾感"
+      'lutyuv=y=0.90*val+19',
+      'eq=contrast=0.97:saturation=0.85',
+      'colorbalance=bs=0.04',
+    ];
+  }
+  // film-faded-dark(2026-10-06):对标《一生》的暗调版 —— 饱和压得更狠、亮部再收,
+  // 让字幕成为画面最亮的元素(ep006 40s 秋叶帧饱和度明显高于对标的教训)。
+  if (name === 'film-faded-dark') {
+    return [
+      'lutyuv=y=0.90*val+19',
+      'eq=contrast=1.0:saturation=0.68:brightness=-0.025',
+      'colorbalance=bs=0.04',
+    ];
+  }
+  // film-faded-teal(2026-10-09):账号级色域基线的 grade(用户拍板「以后账号都按青绿的海做」,
+  // 基线常量在 project.mjs::COLOR_BASELINE)。
+  // 🔴 只做**微调**,不做"转换"。实测依据(2026-10-09,benchmarks/sea-look-2026-10-09):
+  //   colorbalance 是**加法注入**,在近灰素材上会盖戳 —— 强档(rm=-0.06:bm=0.07...)把 39° 暖滩
+  //   一把推到 207°,成了滤镜而不是校正;乘法型 colorchannelmixer 会把画面推成"绿"(129°)
+  //   且 v 顶到 0.97 过曝。本档是扫出来的 mild 档:青绿浪 179→186(更青),
+  //   暖滩 39→49(基本不动 —— 暖素材交给 `glm check` 的色域判据在**选材层**拦,不靠调色硬拗)。
+  //   黑位/对比/饱和与 film-faded 完全一致 —— 换的只是色相,质感不变。
+  if (name === 'film-faded-teal') {
+    return [
+      'lutyuv=y=0.90*val+19',
+      'eq=contrast=0.97:saturation=0.85',
+      'colorbalance=rm=-0.04:gm=0.02:bm=0.05:bs=0.055',
+    ];
+  }
+  return [];
+}
+
+// ------------------------------------------------------------------ ASS
+
+/**
+ * 书名/作者压字的**唯一版式口径**。
+ * 成片顶栏角标(buildAss)与发布封面(cover.mjs)共用同一份 —— 只在这里定义一次,
+ * 谁要按这版式压字就 import 它,不许再抄常量(改了这里,封面自动跟着走)。
+ * 比例依据见下面 buildAss 的注释(对标「对标账号D」《文城》实测)。
+ */
+export const TITLE_STYLE = {
+  zhFont: 'STHeiti Medium',
+  titleRatio: 0.082,        // 书名字号 0.082H(对标《文城》两字占屏宽 ≈45%)
+  authorRatio: 0.040,       // 作者字号 0.040H
+  titleMarginRatio: 0.163,  // 书名 MarginV 0.163H(2026-10-06 上移 47px,避开书封卡片顶边)
+  authorMarginRatio: 0.235, // 作者 MarginV 0.235H
+};
+
+/**
+ * 书封卡片形态 —— **开场快闪 / 本集书识别段 / 发布封面共用一份**。
+ *
+ * 出处:对标「对标账号E」逐帧实测(2026-10-04 22:10)——「居中卡片(约屏宽 50%)+ 底层同一张
+ * 书封放大虚化,封面之上不叠任何字」。开场把它实现成 `cmdAssemble` 里的两段(快闪 / 识别段);
+ * 发布封面(`cover.mjs` 的 book 版式)必须**同构** —— 封面和片子第一眼得是同一个视觉。
+ *
+ * 🔴 前两个数是**比例**,不是像素 —— 换画布必须按比例走:
+ *   - `widthRatio` 本身就是比例(开场 `cardW = cw × 0.52`);
+ *   - `blurSigmaRatio` = 24/720:开场在 **720×1280** 画布上取 `sigma=24`,封面竖版 1080 宽
+ *     → 36、横版 1440 宽 → 48。写死 24 会让大画布上"糊不够",两张封面看着不是一套。
+ *   - 压暗/降饱和是**观感值**,与画布大小无关,直接照搬。
+ *
+ * 谁要用这套形态就 import 这里,不许再写字面量 0.52 / 24 / -0.10 / 0.85
+ * (`tests/test_doc_sync.py::TestCoverCardSingleSource` 判红)。
+ */
+export const BOOK_CARD = {
+  widthRatio: 0.52,          // 卡片宽 / 画布宽(开场实测口径)
+  blurSigmaRatio: 24 / 720,  // 高斯模糊 sigma / 画布宽(基准:720 宽画布上取 24)
+  dimBrightness: -0.10,      // 虚化底压暗(开场口径)
+  dimSaturation: 0.85,       // 虚化底降饱和(开场口径)
+};
+
+export function buildAss(cues, opts = {}) {
+  const {
+    width = 720, height = 1440,
+    zhFont = TITLE_STYLE.zhFont, enFont = 'Helvetica',
+    zhSize = 0, enSize = 0,
+    zhColor = '&H0000D7FF',   // 金色(ASS 是 &HAABBGGRR)
+    enColor = '&H00FFFFFF',
+    marginV = 0,
+    title = '', author = '', duration = 0,
+    // 底边字幕的**屏蔽窗口**(秒区间数组),只盖住"画面上已经有它自己的大字"的那几段:
+    //   ① 钩子白字段(旁白第一句 = 白字内容)② 栏目语段(大字「今天分享的是」)③ 书名开窗段。
+    // 🔴 2026-10-11 收窄:旧写法是传一个标量 `subtitleFrom` = **整个开场片头**(铺垫+栏目语+
+    //    书名+快闪),理由是"大字与字幕撞车"。但**铺垫段本身不出大字**(只缓推画面),
+    //    对它屏蔽没有理由 —— 而铺垫段 = 0 → "今天分享的是"那句的起点 = **钩子旁白的全部时长**
+    //    (ep019 实测 8.09s)。于是钩子 2~3 句全程无字幕,加上 hook_text 丢失 ⇒ 0~8s 一个字都没有。
+    //    改成按窗口屏蔽后:铺垫段照常出字幕,只有真正有大字的那几秒不重复写。
+    // subtitleFrom 保留为**兼容入口**(等价于窗口 `[[0, subtitleFrom]]`)。
+    subtitleFrom = 0,
+    suppress = null,
+  } = opts;
+  const windows = Array.isArray(suppress)
+    ? suppress
+    : (subtitleFrom > 0 ? [[0, Number(subtitleFrom)]] : []);
+  // 屏蔽窗口内的最短可见时长:比这个还短就不显示(免得字幕闪一下就没了)。
+  const MIN_VISIBLE = 0.35;
+
+  // 字号按画幅缩放:1080 宽对应 72 号中文 / 42 号英文
+  const scale = width / 1080;
+  const zh = zhSize || Math.round(72 * scale);
+  const en = enSize || Math.round(40 * scale);
+  const zhMargin = marginV || Math.round(height * 0.185);
+  const enMargin = Math.round(height * 0.140);
+
+  // 位置按**画布**高度的比例给 —— 对标实测:书名 y≈0.20H、作者 y≈0.265H、
+  // 中文行距底边 0.185H、英文行 0.140H。文字压在内容区上,不压黑边。
+  // 2026-10-04 放大书名:对标「对标账号D」《文城》两字占屏宽约 45%(每字 ≈0.15W)。
+  // 旧值 0.048H(=61px)只有 25% 屏宽,浅底意境图上一眼看不清 —— 这是"书名不醒目"的根因。
+  // 版式常量集中在 TITLE_STYLE(顶部):成片与封面共用,不许在这里再写字面量。
+  const titleSize = Math.round(height * TITLE_STYLE.titleRatio);
+  const authorSize = Math.round(height * TITLE_STYLE.authorRatio);
+  // 2026-10-06 ep007 用户反馈:识别段书封停住时,作者行(0.272H+字高≈400)压到书封卡片
+  // 顶边(≈0.288H)上。两行整体上移 47px,行距不变 → 书名 0.163H、作者 0.235H,
+  // 作者行底(≈0.278H)回到卡片顶之上;书名顶 0.163H 仍在内容区内(内容区顶 0.125H)。
+  const titleMargin = Math.round(height * TITLE_STYLE.titleMarginRatio);
+  const authorMargin = Math.round(height * TITLE_STYLE.authorMarginRatio);
+
+  const header = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    'WrapStyle: 2',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: ZH,${zhFont},${zh},${zhColor},${zhColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${zhMargin},1`,
+    `Style: EN,${enFont},${en},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${enMargin},1`,
+    `Style: T1,${zhFont},${titleSize},${enColor},${enColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,1,8,40,40,${titleMargin},1`,
+    `Style: T2,${zhFont},${authorSize},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,8,40,40,${authorMargin},1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+
+  const lines = [];
+  if (title || author) {
+    const last = cues.length ? cues[cues.length - 1].end : 0;
+    const end = assTime(duration > 0 ? duration : last + 1);
+    // 书名角标不再从 0s 常驻:旁白还没建立共鸣,画面就先亮书,和开场钩子大字/字幕叠在一起。
+    // titleFrom = 首次报书名的旁白时刻;淡入 400ms。
+    // 2026-10-05:改成**只认传进来的 titleFrom** —— 不再和 subtitleFrom 取 max。
+    // 原来的 max 会让"识别段提前亮书名"永远生效不了(识别段起点 < 正文起点,被顶回去)。
+    // 传进来的值已由 cmdSubtitle 统一算好(开场片头存在 → 识别段起点;否则首次提及时刻)。
+    const from = Math.max(0, Number(opts.titleFrom ?? 0));
+    const fade = from > 0 ? '{\\fad(400,0)}' : '';
+    const start = assTime(Math.max(0, from));
+    if (title) lines.push(`Dialogue: 0,${start},${end},T1,,0,0,0,,${fade}${title}`);
+    if (author) lines.push(`Dialogue: 0,${start},${end},T2,,0,0,0,,${fade}${author}`);
+  }
+  // 把 cue 与屏蔽窗口求差:整句落在窗口内 → 不显示;从窗口内起/到窗口内止 → 截到窗口外;
+  // 截完短于 MIN_VISIBLE → 不显示(免得闪一下)。窗口两两不相交,顺序处理即可。
+  const visibleSpan = (cue) => {
+    let s = Number(cue.start), e = Number(cue.end);
+    for (const [ws, we] of windows) {
+      if (e <= ws || s >= we) continue;
+      if (ws <= s && e <= we) return null;
+      if (s >= ws && s < we) s = we;
+      if (e > ws && e <= we) e = ws;
+    }
+    return e - s >= MIN_VISIBLE ? [s, e] : null;
+  };
+  for (const cue of cues) {
+    const span = visibleSpan(cue);
+    if (!span) continue;
+    const start = assTime(span[0]);
+    const end = assTime(span[1]);
+    if (cue.zh) lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${cue.zh}`);
+    if (cue.en) lines.push(`Dialogue: 0,${start},${end},EN,,0,0,0,,${cue.en}`);
+  }
+  return `${header.join('\n')}\n${lines.join('\n')}\n`;
+}
+
+// ------------------------------------------------------------------ 目录
+
+export function ensure(file) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return file;
+}
+
+export function listImages(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((f) => /\.(png|jpe?g|webp)$/i.test(f))
+    .sort()
+    .map((f) => path.join(dir, f));
+}
+
+/** 书封文件名 → 书名:剥扩展名与「01_」编号前缀(`01_穆斯林的葬礼.jpg` → `穆斯林的葬礼`)。 */
+export function coverBookName(file) {
+  return path.basename(String(file)).replace(/\.[^.]+$/, '').replace(/^\d+[_-]/, '').trim();
+}
+
+/**
+ * 快闪**末张**是不是本集书。
+ *
+ * 识别段取的就是快闪最后一张真书封(开场构建处 `realCovers[k-1]`,注释写着
+ * "本集书 = 快闪最后一本"),所以 `assets/covers/` 排序后末张必须放本集书 ——
+ * 放错就把**别的书的封面**停在本集书名下方。
+ *
+ * 2026-10-10 ep014 立:用户看片肉眼发现大书名《穆斯林的葬礼》、中间卡片却是
+ * 上一集的《被讨厌的勇气》。成因固定 —— 开新集 `cp` 上一集 covers 目录时
+ * 忘了换最后一格;`intro-template.md` 早写了"书封 1..k-1 → 黑场 → 本集书",
+ * 却一直没有判据。
+ *
+ * 名字**互含**即算命中(容忍 `书名_作者` 这类文件名);covers 为空(走代码卡兜底)
+ * 或任一侧没书名时放行。
+ */
+export function lastCoverMatchesBook(covers, bookName) {
+  const list = Array.isArray(covers) ? covers : [];
+  if (!list.length) return true;
+  const book = String(bookName || '').replace(/[《》]/g, '').trim();
+  const cover = coverBookName(list[list.length - 1]);
+  if (!book || !cover) return true;
+  return cover.includes(book) || book.includes(cover);
+}
+
+/** 按真实魔数判断图片格式,不信后缀(CogView 返回 JPEG 却常被写成 .png)。 */
+export function imageMagic(file) {
+  const buffer = Buffer.alloc(12);
+  const fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, buffer, 0, 12, 0); } finally { fs.closeSync(fd); }
+  if (buffer.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpeg';
+  if (buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  return 'unknown';
+}

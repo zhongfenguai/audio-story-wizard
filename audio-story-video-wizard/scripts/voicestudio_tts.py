@@ -1,0 +1,807 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""VoiceStudio 本地 TTS(零样本克隆) — glm 短视频产线配音工位
+
+与 volc_tts.py 同契约:句级合成、`[+X]` 句中留白哨兵、自建 SRT/timing。
+区别:
+  · 引擎 = 本机 VoiceStudio 后端(http://127.0.0.1:3900),零 API 成本,不联网
+  · 音色 = 克隆档案(profile),经 ep006 A/B 定案(2026-10-07,voicestudio-ab/README.md)
+  · 输出裸人声(effect_preset=raw),radio 链由 assemble 的 toneChainOf 统一施加 —— 与火山工位对称
+  · 合成模式(2026-10-08 起默认 group):
+      group    = 按 `[+X]` 硬切分组,组内 ≤3 句,组内静音锚点切回句级(≈27 分钟/集)
+      sentence = 逐句一次请求,时间戳精确但 ≈50 分钟/集(需要极致精度时显式指定)
+      whole    = 整段一次请求,≈7 分钟但偏差可达 1.7s 且短句被连读吞,**不用于成片**
+    动机:后端每请求有 ~175s 固定成本(与句长无关),压请求数是唯一有效提速手段。
+    实测与 A/B 见 episodes/ep008/review/tts-mode-ab/README.md
+
+前置条件:VoiceStudio.app 已启动、TTS 模型已就绪(首次生成需加载模型 2-4 分钟)。
+音色档案经 /profiles 管理;换音色 = 换 --profile-id。
+
+用法:
+  voicestudio_tts.py --text-file audio/ep006.narration.txt \
+      --profile-id a7d55d25 --speed 0.9 \
+      --out audio/ep006.vs.mp3 --srt audio/ep006.vs.srt --timing audio/ep006.vs.timing.json
+
+  voicestudio_tts.py --text "试听一句" -o /tmp/a.wav
+  voicestudio_tts.py --list-profiles
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
+
+API = 'http://127.0.0.1:3900'
+
+# ---- 执行预算(2026-10-09 定案,依据见 runbook §3)--------------------------------
+# 配音"卡住 / 极慢"的真卡点是**单次任务的墙钟执行预算**(后端 `GPU_JOB_TIMEOUT_S`,
+# 由 env `OMNIVOICE_GENERATE_TIMEOUT_S` 决定),**不是内存门槛** —— 旧版判据
+# ("ram_available < 6.0G 就装不进模型")已查实为误诊:那个 6.0G 只对独显 VRAM 生效,
+# 本机 mps(统一内存)上永不触发。
+# 后端默认 300s;内存紧张时模型加载被 swap 拖慢 → 单次合成超预算 → 503
+# "too heavy for the available compute",且**被放弃的 job 杀不掉**、会继续占设备。
+# 这个值可以持久化在 prefs.json 的 `env.*` 键里,重启后端自动恢复(不必每次带 --env)。
+RECOMMENDED_BUDGET_S = 1800.0   # 保险余量(实测单请求 ≈190s;300s 够用但无余量)
+WARN_BELOW_BUDGET_S = 600.0     # 低于此值提醒 —— 后端默认 300s 会触发
+
+# ep006 A/B 定案基线(2026-10-07):鸡汤女2.0 克隆 · 及格线参数
+DEFAULTS = dict(profile_id='a7d55d25', speed=0.9, guidance=2.0, seed=3, num_step=32)
+
+# 句级缓存默认落点(跨集共享):改一句只重跑一句,不是整集重跑。
+DEFAULT_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'voice-cache')
+
+# ---- 组间接缝的呼吸补量(2026-10-10 立)------------------------------------------
+# 症状:group 模式下**组与组的接缝**听起来比组内句间"赶" —— 用户反馈
+#      「这分组配音会影响到语气吗,我有时候感觉配音在停顿上听起来不舒服」。
+# 实测(ep014 成片,`silencedetect -38dB d=0.12`,取跨 cue 边界的**静音段全长**):
+#      | 边界类型     | 处数 | 均值    | 范围           |
+#      | 组内句间     | 13   | 0.612s  | 0.365~0.792    |
+#      | **裸组接缝** | 6    | 0.239s  | **0.230~0.243**| ← 只有组内的 39%
+#      | 节拍末 [+0.5]| 5    | 0.620s  | 0.612~0.628    |
+#   6 处接缝极差仅 **0.013s** ⇒ 结构性产物,不是模型的选择。
+# 机理:`split_whole` 把每处静音的**中点**当句边界 ⇒ 组内相邻两句各留一半模型自然呼吸,
+#   实测 = 呼吸 + gap;而组音频的首尾呼吸被 `trim_edges` 裁平 ⇒ 组间接缝只剩 gap。
+#   **不是 group 模式的错,是 group × trim_edges 的交互**。trim_edges 不能删
+#   (不裁 → 字幕比人声早到 0.814s,见 ep010 实测)。
+# 修法:组间在没有显式 `[+X]` 时,补回这段被裁掉的呼吸 = 模型的平均句间呼吸长度。
+#   推导:组内可听 0.611s − gap 0.212s(含 pace) = 0.399s(atempo 后)→ ÷1.176 = **0.34s**(合成层)。
+#   ⚠️ 这是**模型属性**,不是常数 —— 换音色/换 profile 后要重量(量法见 runbook §3)。
+#   ⚠️ 与 `gap` **相加**而非覆盖:这样 pace 变化时两者同比例缩放,组间恒等于组内。
+#   ⚠️ 显式 `[+X]` 仍然是**覆盖**语义(不是叠加),与 volc_tts 一致。
+GROUP_GAP_PAD_S = 0.34
+
+# ---- 组内句边界的**最小可听停顿**(2026-10-11 立,用户听感「偶尔说话被连读」)----------
+# 症状:装配在组内句边界处「切在静音中点 + 固定插 gap(0.18s)」⇒ 可听停顿 = **模型自己的
+#   呼吸 + gap**。模型**大多数时候**会在句末换气(实测 14~19 共 81 个组内句边界:中位 0.519s,
+#   对比同组内句内/标点停顿中位 0.317s ⇒ 句边界确实被标出来了),但**偶尔不换气** —— 那一刀的
+#   可听停顿就只剩 gap 本身。实测坐实:ep019 83.3s「是被人看见。→你呢?」只剩 **0.195s**
+#   (`glm check` 的「组接缝塌陷」条报出;约 70 个边界里 1 处 ⇒ 正对用户说的"偶尔")。
+# 修法:`split_whole` 把每刀**实际吸到的那段静音时长**带出来,装配时插
+#   `max(gap, 本值 − 实际静音)`,给组内每个句边界保一个最小可听停顿。
+#   ⚠️ **每个组内句边界都保**(不看有没有吸到静音):要救的恰恰是"模型压根没换气"那种
+#      —— ep019 83.3s 那处的静音只有 ~0.015s(低于探测门限),成片只剩 gap 的 0.195s。
+#      对一个"切在字中间"的坏边界,补静音只是把已有的洞(原来的 gap 0.18s)放大;
+#      那种错该由切句本身去修,不归这条管,所以这条不需要为它再设门槛。
+#   ⚠️ 它是**下限**不是目标:自然呼吸 ≥ 本值的地方一个数都不动(保留模型的自然起伏),
+#      所以不会把全片停顿拉成一条直线。低于下限的**才**被顶上来。
+#   ⚠️ 与 `gap` / `group_gap_pad` 的关系:三者都作用在"装配层插多少静音",
+#      本值管**组内句边界的下限**,`group_gap_pad` 管**组间接缝与组内齐平**。
+MIN_SENTENCE_GAP_S = 0.45
+
+
+def http_json(path, payload=None, timeout=570):
+    url = API + path
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method='POST' if payload is not None else 'GET')
+    if data:
+        req.add_header('Content-Type', 'application/json')
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def health():
+    return http_json('/health')
+
+
+def check_budget():
+    """起跑前读后端的「单次任务执行预算」。
+
+    后端把它暴露在 ``GET /system/info`` 的 ``generate_timeout_s``。它是**模块级常量**
+    (import 时捕获),所以改完必须**重启后端**才生效 —— 这也是为什么这里只报不阻塞。
+
+    低于 :data:`WARN_BELOW_BUDGET_S` 时提示修法:先跑一次就知道,不用等 7 分半撞 503。
+    """
+    try:
+        info = http_json('/system/info', timeout=15)
+    except Exception:
+        return None
+    budget = info.get('generate_timeout_s')
+    if budget is None:
+        return None
+    budget = float(budget)
+    shadowed = bool(info.get('generate_timeout_shadowed'))
+    if budget < WARN_BELOW_BUDGET_S:
+        print(f'⚠️ 后端执行预算只有 {budget:.0f}s —— 内存紧张时单次合成会撞线抛 503,', file=sys.stderr)
+        print('    且被放弃的 job 杀不掉、会继续占设备(见 runbook §3)。持久化改法(重启后端后生效):', file=sys.stderr)
+        print(f'      curl -s -X POST {API}/system/set-env -H "Content-Type: application/json" \\', file=sys.stderr)
+        print(f'        -d \'{{"key":"OMNIVOICE_GENERATE_TIMEOUT_S","value":"{RECOMMENDED_BUDGET_S:.0f}"}}\'', file=sys.stderr)
+        print('      pkill -f "VoiceStudio.app/Contents/MacOS/VoiceStudio"; open -a VoiceStudio', file=sys.stderr)
+    else:
+        print(f'执行预算 {budget:.0f}s' + ('(被外部环境变量遮蔽)' if shadowed else ''))
+    return budget
+
+
+def synth(text, profile_id, speed, guidance, seed, num_step):
+    """/generate 是 multipart 表单端点,返回 WAV 字节。"""
+    boundary = '----glmvoicestudio' + os.urandom(8).hex()
+    fields = {
+        'text': text, 'profile_id': profile_id, 'speed': str(speed),
+        'effect_preset': 'raw', 'guidance_scale': str(guidance),
+        'seed': str(seed), 'num_step': str(num_step), 'language': 'zh',
+    }
+    body = b''
+    for k, v in fields.items():
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    body += f'--{boundary}--\r\n'.encode()
+    req = urllib.request.Request(
+        API + '/generate', data=body, method='POST',
+        headers={'Content-Type': f'multipart/form-data; boundary={boundary}'})
+    try:
+        with urllib.request.urlopen(req, timeout=570) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors='replace')[:300]
+        # 503 "too heavy for the available compute" = 撞单次执行预算(不是内存不够)。
+        # 给可执行的修法 —— 否则只看到后端原话,不知道下一步做什么(2026-10-09 加)。
+        if 'actual compute time' in detail or 'too heavy for the available compute' in detail:
+            raise SystemExit(
+                f'VoiceStudio /generate {e.code}:单次合成撞「执行预算」。\n'
+                f'  后端原话:{detail}\n'
+                f'  这不是内存不够 —— 是单次任务的墙钟预算(默认 300s,见 runbook §3)。\n'
+                '  ⚠️ 被放弃的 job 杀不掉,会继续占设备 —— **别立刻重试**,先重启后端:\n'
+                '     pkill -f "VoiceStudio.app/Contents/MacOS/VoiceStudio"; open -a VoiceStudio\n'
+                f'  ✅ 预算若已持久化在 prefs.json,重启后自动是 {RECOMMENDED_BUDGET_S:.0f}s;没有就:\n'
+                f'     curl -s -X POST {API}/system/set-env -H "Content-Type: application/json" \\\n'
+                f'       -d \'{{"key":"OMNIVOICE_GENERATE_TIMEOUT_S","value":"{RECOMMENDED_BUDGET_S:.0f}"}}\''
+            )
+        raise SystemExit(f'VoiceStudio /generate {e.code}: {detail}')
+
+
+def ffmpeg_bin():
+    p = subprocess.run(['which', 'ffmpeg'], capture_output=True, text=True).stdout.strip()
+    return p or 'ffmpeg'
+
+
+def wav_duration(path):
+    """WAV = PCM,直接读 header 算时长 —— 零子进程。
+
+    旧写法为拿时长给每句跑一遍 `loudnorm`(全片两遍扫描),纯浪费:
+    一集 16 句 = 16 次额外 ffmpeg + 16 次响度分析。
+    """
+    with wave.open(path) as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def probe_duration(ff, path):
+    if path.lower().endswith('.wav'):
+        try:
+            return wav_duration(path)
+        except Exception:
+            pass
+    r = subprocess.run([ff, '-i', path], capture_output=True, text=True)
+    dur = re.search(r'Duration: (\d+):(\d+):([\d.]+)', r.stderr)
+    if dur:
+        return int(dur.group(1)) * 3600 + int(dur.group(2)) * 60 + float(dur.group(3))
+    raise SystemExit('探测时长失败:' + r.stderr[-300:])
+
+
+def trim_edges(ff, src, dst):
+    """裁掉克隆输出**首尾**的静音 —— cue 边界才精确。
+
+    🔴 2026-10-09 修:原来只裁尾(旧名 trim_tail),**头部静音留着**,于是
+    `split_whole` 的 `bounds[0]=0` 把那段空白算进了**组内第一句** ——
+    cue 从组起点起,人声却晚到,听感就是「字幕比配音快」。
+    ep010 硬实测(第 1 组):音频 0 → **0.814s 纯静音**,而第 1 句 cue 从 **0.000** 起
+    → 字幕早 0.81s。group 模式每 ≤3 句一组,**每组开头都吃这一刀**。
+
+    `start_silence=0.02` 是**故意留下的**:起声常是弱起(气声/擦音),
+    裁到 0 会把第一个音素的起振也削掉,反而听起来"吞字"。
+    """
+    edge = ('silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02')
+    subprocess.run([ff, '-y', '-i', src, '-af',
+                    f'{edge},areverse,{edge},areverse',
+                    '-ar', '24000', '-ac', '1', dst], capture_output=True)
+
+
+def regulate_wav_file(path, threshold_s, target_s):
+    """就地规整一个 wav 的句内静音(压短超长停顿);返回压掉的处数。
+
+    🔴 **必须在 `split_whole` 之前调用**(作用于整组音频)。
+    `split_whole` 把组内每处静音的**中点**当作句边界 —— 静音被一分为二,
+    在句片段里量到的只有半段(0.86s 的停顿只剩 0.43s),阈值判定就废了。
+
+    就地覆盖安全的理由:`cache_put` 在调用点**之前**已把未规整的原声写进跨集缓存,
+    所以这里改的只是本次的 tmp 产物,不会污染缓存。
+    规整参数**不进 `cache_key`** —— 进了会让全部已缓存的原声作废(每集要重合成 ≈27 分钟),
+    而规整本身是 numpy 毫秒级,重跑一遍不心疼。
+    """
+    try:
+        from regulate_pauses import regulate_pcm_bytes
+    except ImportError:
+        print('   ⚠️ 找不到 regulate_pauses.py —— 跳过句内静音规整', file=sys.stderr)
+        return 0
+    with wave.open(path) as w:
+        sr, n = w.getframerate(), w.getnframes()
+        data = w.readframes(n)
+    fixed, changes = regulate_pcm_bytes(data, sr, threshold_s, target_s)
+    if not changes:
+        return 0
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(fixed)
+    return len(changes)
+
+
+def split_sentences(text):
+    """与 volc_tts.split_sentences 同规则:句末标点切句 + 留白哨兵 `\x01<i>\\x02` 也是切点。
+
+    🔴 2026-10-12 补:**破折号也算句末**(`—`/`–`/`―`)。
+    症状(用户实听):「而我的周末,**一个都没有**——闹钟关了,七点半还是醒了;」被**一口气读完**,
+    「一个都没有」和后面那半句之间没有任何停顿。根因 = 切句集 `[。！？!?…；;]` 里**没有破折号**
+    ⇒ 整句只切出一个单位 ⇒ 模型只能连着念。
+    ⚠️ 而**字幕侧早就是按破折号断的**(`commands.mjs::splitChineseCue` 把破折号归一成「，」+
+    `stripCuePunct` 剥掉)⇒ 两边口径不一致:字幕在破折号处换了行,配音却没停。
+    破折号在稿子里就是"话锋一转/同位补充"的标记,作者写它就是要一个顿 —— 现在给上。
+
+    🔴 2026-10-08 补:**丢弃没有可发音内容的片段**(纯引号/标点)。
+    摘抄的写法「……。」会让 `」` 被切成独立一句 —— 它不发音,却在时间轴上白占
+    一个 gap + 一段时长。ep009 实测:空句占掉 0.73s,紧跟的「三秒钟」那句
+    **人声比字幕晚到 0.77s**,听感就是"发飘/抖"。引号 TTS 本来也不读,丢掉无损。
+    若被丢的片段带着 `[+X]` 留白哨兵,哨兵必须转给下一句 —— 不能把留白一起吃掉。
+    """
+    parts = re.split(r'(?<=[。！？!?…；;—–―])|(?=\x01)', text.replace('\n', ''))
+    out, pending = [], ''
+    for p in parts:
+        s = (pending + p).strip()
+        if not s:
+            continue
+        m = re.match(r'^\x01(\d+)\x02', s)
+        mark = m.group(0) if m else ''
+        body = s[m.end():] if m else s
+        if not re.search(r'[\u4e00-\u9fffA-Za-z0-9]', body):
+            pending = mark
+            continue
+        pending = ''
+        out.append(mark + body)
+    return out or [text.strip()]
+
+
+def hms(sec):
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = sec % 60
+    return f'{h:02d}:{m:02d}:{s:06.3f}'.replace('.', ',')
+
+
+def list_profiles():
+    d = http_json('/profiles')
+    for p in d:
+        print(f"{p['id']}  {p.get('name','')!s:24.24}  {(p.get('ref_text') or '')[:40]}")
+
+
+# ---------------------------------------------------------------- 句级缓存
+
+def cache_key(text, a):
+    # 🔴 `trim2` 是**缓存代际**,不是可变参数 —— 改了声学后处理(裁首尾静音)必须 bump,
+    #    否则旧缓存(只裁过尾的 wav)会被命中,修法等于没上。同 `segKey` bump 的道理。
+    #    raw → trim2(2026-10-09:trim_tail 扩成 trim_edges,首尾都裁)。
+    raw = f'{a.profile_id}|{a.speed}|{a.guidance}|{a.seed}|{a.num_step}|trim2|{text}'
+    return hashlib.sha1(raw.encode('utf-8')).hexdigest()[:20]
+
+
+def cache_get(dir_, key, dst):
+    """命中返回该句时长(秒)并把 wav 放到 dst;未命中返回 None。"""
+    if not dir_:
+        return None
+    w, j = os.path.join(dir_, key + '.wav'), os.path.join(dir_, key + '.json')
+    if os.path.exists(w) and os.path.exists(j):
+        try:
+            dur = json.load(open(j, encoding='utf-8'))['dur']
+        except Exception:
+            return None
+        shutil.copyfile(w, dst)
+        return float(dur)
+    return None
+
+
+# ------------------------------------------------- whole 模式(整段一次合成)
+
+def detect_silences(ff, wav_path, noise=-38, min_d=0.12):
+    """返回整段音频里所有静音段 `[(start, end), …]`(秒)。
+
+    2026-10-11 由"只返回中点"改成"返回整段区间":句边界要落在中点,而**装配补量**要用
+    整段时长(可听停顿 = 该段全长 + 插入的 gap)。两处共用这一份,免得各扫一遍 ffmpeg。
+    """
+    r = subprocess.run([ff, '-i', wav_path, '-af',
+                        f'silencedetect=noise={noise}dB:d={min_d}', '-f', 'null', '-'],
+                       capture_output=True, text=True)
+    starts = [float(x) for x in re.findall(r'silence_start: ([\d.]+)', r.stderr)]
+    ends = [float(x) for x in re.findall(r'silence_end: ([\d.]+)', r.stderr)]
+    return [(s, e) for s, e in zip(starts, ends) if e > s]
+
+
+def plan_groups(sents, gaps, max_per_group=3, isolate_quotes=True):
+    """分组:`[+X]` 留白是硬切点(短句/书名必须单独成组,否则被连读吞),组内再按上限切。
+
+    返回句索引的分组列表。gaps[i] 非 None = 第 i 句之前有显式留白。
+
+    🔴 2026-10-11 新增 `isolate_quotes`:**含摘抄(「…」)的句子单独成组**。
+    实证(ep019):同一句「馍分三等:「白、黄、黑,颜色就表明了一种差别」。」——
+      塞在 3 句一组里合成 → ASR 听成「白**黑**黄黑」(多一个音节,用户听感"不流畅");
+      单独成组合成 → 正确读出「白黄黑」。**同一参数、同一模型,只差在"组里/单独"。**
+    机理:一次请求里塞 3 句,模型把注意力摊薄 ⇒ 长句/带引号列举的句子容易被串读或读错。
+    摘抄句本来就是全片最重的那几句,让它独占一次请求 ⇒ 既防串读、质量也更好;
+    实测代价很小(短句独占请求 ≈50s,远低于长组的 ~175s),所以默认开启。
+    `False` = 退回旧行为(只按上限切)。
+    """
+    groups, cur = [], []
+    for i in range(len(sents)):
+        if cur and gaps[i] is not None:          # 硬切点:留白前收口
+            groups.append(cur)
+            cur = []
+        if isolate_quotes and ('「' in sents[i] or '」' in sents[i]):
+            if cur:                              # 摘抄句独占一组:前后各收口
+                groups.append(cur)
+                cur = []
+            groups.append([i])
+            continue
+        if cur and len(cur) >= max_per_group:    # 组内上限,防偏差累积
+            groups.append(cur)
+            cur = []
+        cur.append(i)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def split_whole(ff, wav_path, sents, total_dur, win=0.85, min_gap=0.2, report=None):
+    """把整段音频切回句级边界:**全局最优单调分配**。
+
+    返回 len(sents)+1 个边界(含 0 与 total_dur),单调递增。
+    `report` = 可选的 list;给了就按边界顺序 append「这一刀**实际吸到的那段静音时长**」
+    (没吸到静音 = 0.0)—— 装配层用它算组内句边界的最小停顿补量(见 MIN_SENTENCE_GAP_S)。
+
+    🔴 2026-10-11 重写(旧版是"逐边界就近吸静音")。旧写法的两个病,ep019 实测:
+      · **相邻边界各自内缩** —— 估 2.73s 吸到 3.17s(晚 0.44s)、估 6.03s 吸到 5.77s(早 0.26s),
+        把中间那句的时间窗从 3.31s 压到 2.60s(**-21%**)⇒ 字幕与声音错位、听感"赶/不通顺";
+      · 估算点与两个候选静音几乎等距时(差 0.07s)= **掷硬币**,选哪个人为。
+    新写法:候选池 = 「离任一估算点 ≤ `win` 的静音中点」∪「估算点本身」,用 DP 选 n-1 个
+    **单调递增**的点使 Σ|选中 − 估算| 最小。估算点永远是候选 ⇒ 必然有解;
+    单调性由 DP 保证 ⇒ 不会再出现"前一刀吸晚、后一刀吸早"的双向内缩。
+
+    ⚠️ 这仍是**估算**不是测量:模型语速不均匀时(引号/冒号/列举/破折号都会打断均匀性)
+    偏差消不掉,量级 0.2~0.6s。**真解是词级强制对齐** —— 当前后端 `/transcribe` 不返回词级
+    时间戳(verbose_json 的 tokens 为空,实测),所以先做到"把偏差压到全局最小 + 报出来",
+    由 `glm check` 的「切句边界误差」条盯住离群值。
+    ⚠️ `win` 语义不变(仍是"多远算同一个静音"),别更宽:超过半句长会够到上一句的句间静音。
+    """
+    mids = detect_silences(ff, wav_path)
+    mid_of = {round((a + b) / 2, 3): (b - a) for a, b in mids}   # 中点 → 该静音段全长
+    mids = sorted(mid_of)
+    weights = [max(1, len(re.findall(r'[\u4e00-\u9fff]', s))) for s in sents]
+    tot = sum(weights)
+    acc, est = 0, []
+    for w in weights[:-1]:
+        acc += w
+        est.append(acc / tot * total_dur)
+    n = len(est)
+    if n == 0:
+        return [0.0, total_dur]
+    lo, hi = min_gap, max(min_gap, total_dur - min_gap)
+    # 候选 = 真实静音中点(离某个估算点 ≤ win 的),**不含估算点本身** —— 估算点是没得选时的
+    # 退路,不是首选:边界落在真实有声停顿上才是"有依据"的。
+    cand = sorted({round(m, 3) for m in mids
+                   if lo <= m <= hi and any(abs(m - e) <= win for e in est)})
+    # ⚠️ 每个边界**只能**用它自己 ±win 之内的候选(allowed[k])—— 少了这条约束,候选少的时候
+    #    DP 会把"离上一条近、离本条很远"的静音硬塞给本条(实测 ep019 G11:边界 2 从 2.49 被
+    #    塞成 1.32,比旧贪心还差)。
+    allowed = [[j for j, c in enumerate(cand) if abs(c - est[k]) <= win] for k in range(n)]
+    chosen = _dp_bounds(cand, est, min_gap, allowed) if len(cand) >= n else None
+    if chosen is None:
+        chosen = _greedy_bounds(est, mids, total_dur, win, n)   # 兜底:退回逐边界就近吸
+    bounds = [0.0] + [round(b, 3) for b in chosen] + [round(total_dur, 3)]
+    # 每刀吸到的静音全长(≤0.02s 视为没吸到 = 该刀是纯字数估算)
+    sil = [round(mid_of.get(round(b, 3), 0.0), 3) for b in chosen]
+    if report is not None:
+        report.extend(sil)
+    hit = sum(1 for s in sil if s > 0.02)
+    dev = [round(abs(chosen[k] - est[k]), 2) for k in range(n)]
+    print(f'     切句锚点:静音吸附 {hit}/{n}'
+          f'{"(全部命中真实静音)" if hit == n else " —— 未命中处按字数估算"}'
+          f' · 分配误差 {" ".join(f"{d:.2f}" for d in dev)} · 最大 {max(dev):.2f}s'
+          f' · 边界静音 {" ".join(f"{s:.2f}" for s in sil)}')
+    return bounds
+
+
+def _dp_bounds(cand, est, min_gap, allowed):
+    """在候选里选 len(est) 个**单调递增**(相邻 ≥ `min_gap`)的点,使 Σ|选中 − 估算| 最小。
+
+    `allowed[k]` = 第 k 个边界允许用的候选下标(自己 ±win 之内)—— 硬约束,防止候选少时
+    把远在天边的静音塞过来。无可行解返回 None(交给 `_greedy_bounds` 兜底)。
+    """
+    n = len(est)
+    if len(cand) < n:
+        return None
+    prev = [abs(cand[j] - est[0]) if j in allowed[0] else float('inf')
+            for j in range(len(cand))]
+    back = [[-1] * len(cand) for _ in range(n)]
+    for k in range(1, n):
+        cur = [float('inf')] * len(cand)
+        for j in allowed[k]:
+            for p in range(j):
+                if cand[j] - cand[p] < min_gap:
+                    continue
+                c = prev[p] + abs(cand[j] - est[k])
+                if c < cur[j]:
+                    cur[j], back[k][j] = c, p
+        prev = cur
+    if not prev or min(prev) == float('inf'):
+        return None
+    j = min(range(len(cand)), key=lambda x: prev[x])
+    out = [0.0] * n
+    for k in range(n - 1, -1, -1):
+        out[k] = cand[j]
+        j = back[k][j]
+    return out
+
+
+def _greedy_bounds(est, mids, total_dur, win, n):
+    """旧行为(逐边界就近吸静音)—— 只作 `_dp_bounds` 无解时的兜底。"""
+    bounds = []
+    for e in est:
+        cand = [m for m in mids if abs(m - e) <= win]
+        b = min(cand, key=lambda m: abs(m - e)) if cand else e
+        b = max(b, (bounds[-1] if bounds else 0.0) + 0.2)
+        bounds.append(min(b, total_dur - 0.2 * (n - len(bounds))))
+    return bounds
+
+
+def assemble_whole(ff, wav_path, sents, gaps, gap_default, out_wav):
+    """按边界切 PCM 并插入句间静音,零 ffmpeg 子进程。"""
+    with wave.open(wav_path) as w:
+        sr, n = w.getframerate(), w.getnframes()
+        data = w.readframes(n)
+    total = n / float(sr)
+    bounds = split_whole(ff, wav_path, sents, total)
+    out, cursor = bytearray(), 0.0
+    cues = []
+    for i, s in enumerate(sents):
+        a, b = int(bounds[i] * sr), int(bounds[i + 1] * sr)
+        out += data[a * 2:b * 2]
+        dur = (b - a) / float(sr)
+        cues.append({'start': round(cursor, 3), 'end': round(cursor + dur, 3), 'text': s})
+        cursor += dur
+        if i + 1 < len(sents):
+            g = gap_default if gaps[i + 1] is None else gaps[i + 1]
+            if g > 0:
+                out += bytes(int(g * sr) * 2)          # s16 静音 = 0
+                cursor += g
+    with wave.open(out_wav, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+        w.writeframes(bytes(out))
+    return cues, out_wav
+
+
+def cache_put(dir_, key, src, dur, text, a):
+    if not dir_:
+        return
+    os.makedirs(dir_, exist_ok=True)
+    shutil.copyfile(src, os.path.join(dir_, key + '.wav'))
+    json.dump({'dur': round(dur, 3), 'text': text,
+               'params': dict(profile_id=a.profile_id, speed=a.speed, guidance=a.guidance,
+                              seed=a.seed, num_step=a.num_step)},
+              open(os.path.join(dir_, key + '.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='VoiceStudio 本地克隆 TTS(glm 产线配音工位)')
+    ap.add_argument('--text')
+    ap.add_argument('--text-file')
+    ap.add_argument('--profile-id', default=DEFAULTS['profile_id'])
+    ap.add_argument('--speed', type=float, default=DEFAULTS['speed'])
+    ap.add_argument('--guidance', type=float, default=DEFAULTS['guidance'])
+    ap.add_argument('--seed', type=int, default=DEFAULTS['seed'])
+    ap.add_argument('--num-step', type=int, default=DEFAULTS['num_step'])
+    ap.add_argument('-o', '--out')
+    ap.add_argument('--srt')
+    ap.add_argument('--timing')
+    ap.add_argument('--gap', type=float, default=0.18, help='句间静音秒(默认 0.18,对标账号E)')
+    ap.add_argument('--pause-threshold', type=float, default=0.0,
+                    help='句内停顿多长算「太长」(秒),超过就压到 --pause-target。'
+                         '0 = 关闭(默认)。规则是**纯时长阈值,不看标点** —— 四集实测'
+                         '「标点处」与「无标点处」的停顿时长分布完全重叠,见 regulate_pauses.py')
+    ap.add_argument('--pause-target', type=float, default=0.35,
+                    help='把超长句内停顿压到多长(秒),默认 0.35')
+    ap.add_argument('--cache-dir', default=DEFAULT_CACHE,
+                    help=f'句级缓存目录(默认 {DEFAULT_CACHE},跨集共享)')
+    ap.add_argument('--no-cache', action='store_true', help='不走句级缓存')
+    ap.add_argument('--mode', choices=['group', 'sentence', 'whole'], default='group',
+                    help='group=[+X] 硬切 + 组内 ≤N 句(默认,产线定案,≈27 分钟/集);'
+                         'sentence=逐句一次请求(时间戳最精确,≈50 分钟/集);'
+                         'whole=整段一次请求(最快但偏差达 1.7s,不用于成片)')
+    ap.add_argument('--max-per-group', type=int, default=3,
+                    help='group 模式每组最多几句(默认 3;越大越快、偏差越大)')
+    ap.add_argument('--group-gap-pad', type=float, default=GROUP_GAP_PAD_S,
+                    help='group 模式:组间在 --gap **之外**额外补的静音秒数'
+                         '(默认 0.34,框架默认住在 EPISODE_DEFAULTS.voice.group_gap_pad)。'
+                         '补的是组首尾被 trim_edges 裁掉的那段模型呼吸 —— 不补则接缝只剩下'
+                         '组内句间的约四成(ep014 实测 0.239 vs 0.612s),听感"赶"。'
+                         '0 = 关闭(退回旧行为)。机理与量法见 runbook §3')
+    ap.add_argument('--min-sentence-gap', type=float, default=MIN_SENTENCE_GAP_S,
+                    help='group 模式:组内**句边界**的最小可听停顿秒数(默认 0.45,框架默认住在 '
+                         'EPISODE_DEFAULTS.voice.min_sentence_gap)。只对"吸到了真实静音"的边界'
+                         '生效,且只在下限之内的**补差**(自然呼吸够长的地方一个数都不动)。'
+                         '0 = 关闭。见 MIN_SENTENCE_GAP_S 的注释')
+    ap.add_argument('--no-isolate-quotes', dest='isolate_quotes', action='store_false',
+                    help='关闭「含摘抄(「…」)的句子单独成组」(默认开启)。见 plan_groups 的注释:'
+                         '实证把摘抄句塞进 3 句组里,模型会把里面的列举读错(ep019「白、黄、黑」→'
+                         '"白黑黄黑"),单独成组则正确。关掉 = 退回旧分组(只按上限切)')
+    ap.add_argument('--api', default=API)
+    ap.add_argument('--list-profiles', action='store_true')
+    a = ap.parse_args()
+
+    if a.api != API:
+        globals()['API'] = a.api
+    if a.list_profiles:
+        list_profiles()
+        return
+
+    text = a.text or (open(a.text_file, encoding='utf-8').read() if a.text_file else '')
+    text = re.sub(r'\s+', ' ', text).strip()
+    if not text:
+        raise SystemExit('没有文本:--text 或 --text-file')
+    if not a.out:
+        raise SystemExit('缺少 -o/--out')
+
+    try:
+        h = health()
+        print(f"VoiceStudio {h.get('version')} @ {API} · device {h.get('device')}")
+    except Exception as e:
+        raise SystemExit(f'VoiceStudio 后端不可达({API}):{e};请先启动 VoiceStudio.app')
+
+    # 起跑前先报执行预算 —— 撞线要等 7 分半才知道,这里 0 秒可见(2026-10-09 加)
+    check_budget()
+
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)) or '.', exist_ok=True)
+    ff = ffmpeg_bin()
+
+    # `[+1.3]` → 哨兵,语义与 volc_tts 一致:覆盖默认 gap,标记不进 TTS/timing/srt
+    marks = {}
+
+    def _stash(m):
+        i = len(marks)
+        marks[i] = float(m.group(1))
+        return f'\x01{i}\x02'
+
+    text = re.sub(r'\[\+(\d+(?:\.\d+)?)\]', _stash, text)
+    sents, gaps = [], []
+    for s in split_sentences(text):
+        m = re.match(r'^\x01(\d+)\x02', s)
+        gaps.append(marks[int(m.group(1))] if m else None)
+        sents.append(s[m.end():] if m else s)
+
+    tmp = tempfile.mkdtemp(prefix='vs_tts_')
+    cache_dir = None if a.no_cache else os.path.abspath(a.cache_dir)
+
+    # ---- group 模式:按 [+X] 硬切分组 → 每组一次请求 → 组内静音锚点切句。
+    # 兼顾两头:留白处的短句(书名)单独成组,不会被连读吞;组内句数少,偏差不累积。
+    if a.mode == 'group':
+        groups = plan_groups(sents, gaps, a.max_per_group, isolate_quotes=a.isolate_quotes)
+        print(f'分组合成:{len(groups)} 组 / {len(sents)} 句 · 每组 ≤{a.max_per_group} 句'
+              f' · profile {a.profile_id} · speed {a.speed} · steps {a.num_step}'
+              f' · 组间默认 {a.gap + a.group_gap_pad:.2f}s'
+              f'(gap {a.gap:.2f} + 呼吸补量 {a.group_gap_pad:.2f})'
+              f' · 组内句边界下限 {a.min_sentence_gap:.2f}s'
+              f' · 摘抄单独成组 {"开" if a.isolate_quotes else "关"}'
+              f'({sum(1 for g in groups if len(g) == 1)} 组独占)')
+        out, cues, cursor, sr = bytearray(), [], 0.0, 24000
+        t_all, n_synth, t_synth, n_reg = time.time(), 0, 0.0, 0
+        n_pad = 0                    # 被"最小可听停顿"顶上去的组内句边界数
+        for gi, g in enumerate(groups, 1):
+            gtext = ''.join(sents[i] for i in g)
+            wav = os.path.join(tmp, f'g{gi:02d}.wav')
+            if cache_get(cache_dir, cache_key(gtext, a), wav) is None:
+                t0 = time.time()
+                rawp = os.path.join(tmp, f'g{gi:02d}_raw.wav')
+                open(rawp, 'wb').write(synth(gtext, a.profile_id, a.speed, a.guidance,
+                                             a.seed, a.num_step))
+                trim_edges(ff, rawp, wav)
+                probe_duration(ff, wav)
+                cache_put(cache_dir, cache_key(gtext, a), wav, wav_duration(wav), gtext, a)
+                dt = time.time() - t0
+                n_synth += 1; t_synth += dt
+                tag = f'  {dt:5.0f}s'
+            else:
+                tag = '   ⟳ 缓存'
+            # 句内静音规整 —— 必须在下面 split_whole 之前(见 regulate_wav_file 的注释)
+            if a.pause_threshold > 0:
+                k = regulate_wav_file(wav, a.pause_threshold, a.pause_target)
+                n_reg += k
+                if k:
+                    tag += f' · 规整 {k} 处'
+            with wave.open(wav) as w:
+                sr, n = w.getframerate(), w.getnframes()
+                data = w.readframes(n)
+            total = n / float(sr)
+            sil_report = []
+            bounds = [0.0, total] if len(g) == 1 else \
+                split_whole(ff, wav, [sents[i] for i in g], total, report=sil_report)
+            for k, i in enumerate(g):
+                x, y = int(bounds[k] * sr), int(bounds[k + 1] * sr)
+                out += data[x * 2:y * 2]
+                d = (y - x) / float(sr)
+                cues.append({'start': round(cursor, 3), 'end': round(cursor + d, 3),
+                             'text': sents[i]})
+                cursor += d
+                if k + 1 < len(g):                       # 组内句间
+                    # 默认 gap;再按 MIN_SENTENCE_GAP_S 保一个**最小可听停顿** ——
+                    # 可听停顿 = 这一刀吸到的静音全长 + 插入的 gap,所以缺多少补多少。
+                    # ⚠️ **每个组内句边界都保**,不区分"有没有吸到静音":模型偶尔就是不在句末
+                    #    换气(ep019 83.3s:该处静音只有 ~0.015s → 成片只剩 gap 的 0.195s),
+                    #    那种边界恰恰是这条要救的。自然呼吸已经够长的地方 max() 不动它,
+                    #    所以不会把全片停顿拉平。
+                    s_len = sil_report[k] if k < len(sil_report) else 0.0
+                    g_gap = a.gap
+                    if a.min_sentence_gap > 0:
+                        g_gap = max(a.gap, a.min_sentence_gap - s_len)
+                        if g_gap > a.gap + 1e-6:
+                            n_pad += 1
+                    out += bytes(int(g_gap * sr) * 2)
+                    cursor += g_gap
+            # 组间:显式 `[+X]` **覆盖**;否则 = gap + 呼吸补量(见 GROUP_GAP_PAD_S 的机理说明)。
+            # 补这一段的理由:组音频的首尾呼吸已被 trim_edges 裁平,不补则接缝比组内"赶"。
+            nxt = g[-1] + 1
+            if nxt < len(sents):
+                ggap = gaps[nxt] if gaps[nxt] is not None else (a.gap + a.group_gap_pad)
+                if ggap > 0:
+                    out += bytes(int(ggap * sr) * 2)
+                    cursor += ggap
+            print(f'  [{gi:>2}/{len(groups)}] {len(g)} 句 {total:5.2f}s  {gtext[:22]}{tag}')
+        built = os.path.join(tmp, 'built.wav')
+        if n_pad:
+            print(f'  组内句边界补量:{n_pad} 处「静音 + gap」低于 {a.min_sentence_gap:.2f}s 的下限,'
+                  f'已补足(其余边界保留模型自然呼吸)')
+        with wave.open(built, 'wb') as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+            w.writeframes(bytes(out))
+        r = subprocess.run([ff, '-y', '-i', built, '-c:a', 'libmp3lame', '-b:a', '128k', a.out],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit('mp3 编码失败:' + r.stderr[-400:])
+        if a.srt:
+            with open(a.srt, 'w', encoding='utf-8') as f:
+                for i, c in enumerate(cues, 1):
+                    f.write(f'{i}\n{hms(c["start"])} --> {hms(c["end"])}\n{c["text"]}\n\n')
+        if a.timing:
+            json.dump(cues, open(a.timing, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        total = probe_duration(ff, a.out)
+        chars = len(re.findall(r'[\u4e00-\u9fff]', ''.join(sents)))
+        print(f'✓ {a.out} · {total:.2f}s · {len(cues)} 句 · {chars} 字'
+              f' · {chars / total * 60 if total else 0:.0f} 字/分')
+        if a.pause_threshold > 0:
+            print(f'  句内静音规整:压短 {n_reg} 处停顿(>{a.pause_threshold}s → '
+                  f'{a.pause_target}s);参数见 regulate_pauses.py 的规则说明')
+        if n_synth:
+            print(f'  机器耗时 {time.time() - t_all:.0f}s(实际合成 {n_synth}/{len(groups)} 组'
+                  f' · 均 {t_synth / n_synth:.0f}s/组) · 中间产物: {tmp}')
+            if t_synth / n_synth > 300:
+                print('  ⚠️ 后端疑似劣化:组均耗时 >300s(正常 ~175s 固定成本 + 边际)。'
+                      '判据见 references/production-runbook.md §3,别在坏状态下反复重渲。')
+        else:
+            print(f'  机器耗时 {time.time() - t_all:.0f}s({len(groups)} 组全部命中缓存)'
+                  f' · 中间产物: {tmp}')
+        return
+
+    # ---- whole 模式:整段一次请求 → 静音锚点切回句级 → 后插静音。
+    # 动机(2026-10-07 实测):后端**每请求有 ~175s 固定成本**(与句长无关,降 num_step 也省不掉,
+    # 重启 App 也治不好)。逐句 16 次 ≈ 50 分钟;整段 1 次 ≈ 6 分钟,差 8 倍。
+    if a.mode == 'whole':
+        whole_text = ''.join(sents)
+        print(f'整段合成:1 次请求 · {len(sents)} 句 · {len(whole_text)} 字'
+              f' · profile {a.profile_id} · speed {a.speed} · steps {a.num_step}')
+        raw = os.path.join(tmp, 'whole_raw.wav')
+        open(raw, 'wb').write(synth(whole_text, a.profile_id, a.speed, a.guidance, a.seed, a.num_step))
+        wav = os.path.join(tmp, 'whole.wav')
+        subprocess.run([ff, '-y', '-i', raw, '-af',
+                        'areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse',
+                        '-ar', '24000', '-ac', '1', wav], capture_output=True)
+        built = os.path.join(tmp, 'built.wav')
+        cues, built = assemble_whole(ff, wav, sents, gaps, a.gap, built)
+        r = subprocess.run([ff, '-y', '-i', built, '-c:a', 'libmp3lame', '-b:a', '128k', a.out],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit('mp3 编码失败:' + r.stderr[-400:])
+        if a.srt:
+            with open(a.srt, 'w', encoding='utf-8') as f:
+                for i, c in enumerate(cues, 1):
+                    f.write(f'{i}\n{hms(c["start"])} --> {hms(c["end"])}\n{c["text"]}\n\n')
+        if a.timing:
+            json.dump(cues, open(a.timing, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        total = probe_duration(ff, a.out)
+        chars = len(re.findall(r'[\u4e00-\u9fff]', whole_text))
+        print(f'✓ {a.out} · {total:.2f}s · {len(cues)} 句 · {chars} 字'
+              f' · {chars / total * 60 if total else 0:.0f} 字/分')
+        print(f'  中间产物: {tmp}')
+        return
+
+    # ---- sentence 模式(需显式 --mode sentence):逐句一次请求,时间戳最精确但 ≈50 分钟/集。
+    pieces, cues, cursor = [], [], 0.0
+    print(f'逐句合成:{len(sents)} 句 · profile {a.profile_id} · speed {a.speed} '
+          f'· steps {a.num_step} · seed {a.seed}'
+          + (f' · 缓存 {"关" if a.no_cache else cache_dir}'))
+    hit = 0
+    for n, s in enumerate(sents, 1):
+        if n > 1:
+            g = a.gap if gaps[n - 1] is None else gaps[n - 1]
+            if g > 0:
+                sil = os.path.join(tmp, f'sil_{n}.wav')
+                subprocess.run([ff, '-y', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono',
+                                '-t', str(g), sil], capture_output=True)
+                pieces.append(sil)
+                cursor += g
+        p = os.path.join(tmp, f'{n:03d}.wav')
+        dur = cache_get(cache_dir, cache_key(s, a), p)
+        if dur is not None:
+            hit += 1
+            print(f'  [{n:>3}/{len(sents)}] {dur:5.2f}s  {s[:24]}   ⟳ 缓存')
+        else:
+            raw = os.path.join(tmp, f'{n:03d}_raw.wav')
+            open(raw, 'wb').write(synth(s, a.profile_id, a.speed, a.guidance, a.seed, a.num_step))
+            trim_edges(ff, raw, p)
+            dur = probe_duration(ff, p)
+            cache_put(cache_dir, cache_key(s, a), p, dur, s, a)
+            print(f'  [{n:>3}/{len(sents)}] {dur:5.2f}s  {s[:24]}')
+        cues.append({'start': round(cursor, 3), 'end': round(cursor + dur, 3), 'text': s})
+        cursor += dur
+        pieces.append(p)
+
+    lst = os.path.join(tmp, 'list.txt')
+    with open(lst, 'w', encoding='utf-8') as f:
+        for p in pieces:
+            f.write(f"file '{p}'\n")
+    # 片段是 wav(pcm),输出常是 .mp3 —— -c copy 过不去,必须重编码
+    r = subprocess.run([ff, '-y', '-f', 'concat', '-safe', '0', '-i', lst,
+                        '-c:a', 'libmp3lame', '-b:a', '128k', a.out],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit('拼接失败:' + r.stderr[-400:])
+
+    if a.srt:
+        with open(a.srt, 'w', encoding='utf-8') as f:
+            for i, c in enumerate(cues, 1):
+                f.write(f'{i}\n{hms(c["start"])} --> {hms(c["end"])}\n{c["text"]}\n\n')
+    if a.timing:
+        json.dump(cues, open(a.timing, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+    total = probe_duration(ff, a.out)
+    chars = len(re.findall(r'[\u4e00-\u9fff]', text))
+    wpm = chars / total * 60 if total else 0
+    print(f'✓ {a.out} · {total:.2f}s · {len(cues)} 句 · {chars} 字 · {wpm:.0f} 字/分')
+    if not a.no_cache:
+        print(f'  句级缓存:命中 {hit}/{len(sents)}'
+              + (f'(省 {hit} 次合成)' if hit else '(全量合成)'))
+    print(f'  中间产物: {tmp}')
+
+
+if __name__ == '__main__':
+    main()
