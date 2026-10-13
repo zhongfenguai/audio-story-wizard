@@ -75,6 +75,26 @@ const only = (idx, v, d = 0.25) => (t) => (Math.abs(t - base[idx].start) < 0.01 
     [...r.errors, ...r.warnings].join(' | '));
 }
 
+// 孤立短声会让 lateOf 返回 0；仍应要求听审，而不是误判为正常起声。
+{
+  const r = voiceOnsetErrors({ timing: base, lateOf: flat(0),
+    silences: [[0.112417, 0.440625], [1.156292, 1.724292]] });
+  check('短声后有明显静音 → error「疑似前导短声」',
+    r.errors.some((e) => e.includes('疑似前导短声')), r.errors.join(' | '));
+}
+{
+  const r = voiceOnsetErrors({ timing: base, lateOf: flat(0),
+    silences: [[0.09, 0.13], [0.73, 1.03]] });
+  check('紧贴主语音的弱起音素 → 不报前导短声',
+    !r.errors.some((e) => e.includes('前导短声')), r.errors.join(' | '));
+}
+{
+  const r = voiceOnsetErrors({ timing: base, lateOf: flat(0),
+    silences: [[0, 0.9], [1.4, 1.7]] });
+  check('正常开头静音和句间停顿 → 不报前导短声',
+    !r.errors.some((e) => e.includes('前导短声')), r.errors.join(' | '));
+}
+
 // —— 6. 空/短输入不崩 ——
 {
   check('timing 为空 → 0 条', voiceOnsetErrors({ timing: [], lateOf: flat(0) }).errors.length === 0);

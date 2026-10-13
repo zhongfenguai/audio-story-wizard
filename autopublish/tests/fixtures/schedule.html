@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<style>
+  body { margin: 12px; font: 16px sans-serif; }
+  button, a, li, .input-editor, .time, .date, #timed { display: inline-block; padding: 8px; margin: 4px; }
+  input { width: 220px; }
+  [hidden] { display: none !important; }
+  ol { padding: 0; margin: 0; }
+</style>
+<span id="timed">定时</span>
+<div class="weui-desktop-picker__date date"><input readonly placeholder="请选择发表时间" value="2026-10-13 15:00"></div>
+<div class="weui-desktop-picker__panel_day" hidden>
+  <span class="weui-desktop-picker__panel__label">2026年</span>
+  <span class="weui-desktop-picker__panel__label">10月</span>
+  <button class="weui-desktop-btn__icon__left">上月</button>
+  <button class="weui-desktop-btn__icon__right">下月</button>
+  <div class="weui-desktop-picker__table"><a class="faded">19</a><a class="disabled">19</a><a id="day">19</a></div>
+</div>
+<div class="weui-desktop-picker__dt time"><input readonly placeholder="请选择时间"></div>
+<div id="times" hidden>
+  <ol class="weui-desktop-picker__time__hour"><li>15</li><li>21</li></ol>
+  <ol class="weui-desktop-picker__time__min"><li>00</li><li>30</li></ol>
+</div>
+<div class="input-editor" contenteditable="true">示例描述</div>
+<img id="avatar" alt="头像">
+<section id="cover-preview">封面预览 <img id="cover" alt="封面"><span style="display:inline-block;position:relative;width:90px;height:110px"><button id="edit-cover" style="position:absolute;bottom:0;left:0">编辑</button></span></section>
+<div id="cover-modal" hidden><div class="edit-cover-dialog-container"><input type="file" accept="image/*"></div><button class="weui-desktop-btn_primary">确定</button></div>
+<button class="position-display">示例城市</button><div id="positions" hidden><button id="no-location">不显示位置</button></div>
+<script>
+  let year = 2026, month = 10, day = 13, hour = '15', minute = '00';
+  const panel = document.querySelector('.weui-desktop-picker__panel_day');
+  const times = document.querySelector('#times');
+  const update = () => {
+    const labels = document.querySelectorAll('.weui-desktop-picker__panel__label');
+    labels[0].textContent = year + '年'; labels[1].textContent = month + '月';
+    document.querySelector('.date input').value = year + '-' + String(month).padStart(2, '0')
+      + '-' + String(day).padStart(2, '0') + ' ' + hour + ':' + minute;
+  };
+  // 模拟只接受用户可信点击的受控组件，合成 click 不能改变模型。
+  const bind = (selector, action) => {
+    for (const element of document.querySelectorAll(selector)) element.addEventListener('click', (event) => {
+      if (!event.isTrusted) return;
+      action(element); update();
+    });
+  };
+  bind('.date', () => { panel.hidden = !panel.hidden; });
+  bind('.weui-desktop-btn__icon__right', () => { month++; if (month === 13) { month = 1; year++; } });
+  bind('.weui-desktop-btn__icon__left', () => { month--; if (month === 0) { month = 12; year--; } });
+  bind('#day', () => { day = 19; panel.hidden = true; });
+  bind('.time', () => { times.hidden = false; });
+  bind('.weui-desktop-picker__time__hour li', (element) => { hour = element.textContent; });
+  bind('.weui-desktop-picker__time__min li', (element) => { if (!window.rejectMinute) minute = element.textContent; });
+  bind('.input-editor', () => { times.hidden = true; });
+  const bitmap = (width, height, color) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.fillStyle = color; context.fillRect(0, 0, width, height);
+    return canvas.toDataURL('image/png');
+  };
+  document.querySelector('#avatar').src = bitmap(16, 16, 'gray');
+  document.querySelector('#cover').src = bitmap(108, 144, 'red');
+  bind('#edit-cover', () => { document.querySelector('#cover-modal').hidden = false; });
+  const fileInput = document.querySelector('input[type=file]');
+  const coverEditor = {
+    customCover: null, customCoverPreviewUrl: '', currentCoverImageUrl: '',
+    handleCustomCoverChange(canvas) {
+      this.customCoverPreviewUrl = canvas.toDataURL('image/png');
+      this.currentCoverImageUrl = this.customCoverPreviewUrl;
+    },
+  };
+  document.querySelector('.edit-cover-dialog-container').__vue__ = coverEditor;
+  let uploadedCover;
+  fileInput.addEventListener('change', () => {
+    if (!fileInput.files[0]) return;
+    uploadedCover = URL.createObjectURL(fileInput.files[0]);
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      coverEditor.customCover = canvas;
+      coverEditor.handleCustomCoverChange(canvas);
+      // 模拟定时编辑器在上传后用异步视频帧覆盖预览，保存前需重新选定自定义图。
+      coverEditor.currentCoverImageUrl = document.querySelector('#cover').src;
+    };
+    image.src = uploadedCover;
+  });
+  bind('.weui-desktop-btn_primary', () => {
+    if (uploadedCover) document.querySelector('#cover').src = coverEditor.currentCoverImageUrl;
+    document.querySelector('#cover-modal').hidden = true;
+  });
+  bind('.position-display', () => { document.querySelector('#positions').hidden = false; });
+  bind('#no-location', () => {
+    document.querySelector('.position-display').textContent = '不显示位置';
+    document.querySelector('#positions').hidden = true;
+  });
+</script>
+</html>

@@ -36,6 +36,18 @@ console.log('chooseFromPool:');
   check('够用时只取 fresh', JSON.stringify(chooseFromPool({ fresh, reused, need: 2 }).map((p) => p.file)) === '["f1","f2"]');
   check('不够才退 reused', JSON.stringify(chooseFromPool({ fresh, reused, need: 3 }).map((p) => p.file)) === '["f1","f2","r1"]');
   check('need=0 取空', chooseFromPool({ fresh, reused, need: 0 }).length === 0);
+  const colors = [
+    { file: 'fresh_a', hue: 176 }, { file: 'fresh_b', hue: 186 },
+  ];
+  const old = [{ file: 'old_warm', hue: 158 }, { file: 'old_teal', hue: 180 }];
+  const picked = chooseFromPool({ fresh: colors, reused: old, need: 3, hueOf: (entry) => entry.hue, maxSpread: 25 });
+  check('逐条合格的素材仍须满足整集跨度',
+    JSON.stringify(picked.map((entry) => entry.file)) === '["fresh_a","fresh_b","old_teal"]');
+  const starved = chooseFromPool({ fresh: colors, reused: [old[0]], need: 3, hueOf: (entry) => entry.hue, maxSpread: 25 });
+  check('不能跨窗口硬凑数量', starved.length === 2);
+  const refill = chooseFromPool({ fresh: [old[0]], reused: [old[1]], need: 1,
+    hueOf: (entry) => entry.hue, maxSpread: 25, fixedHues: [186] });
+  check('补料必须兼容本集已有素材色相', refill[0]?.file === 'old_teal');
 }
 
 /* ---------- 2/3. pickForEpisode + colorOk（真池目录 + 临时台账） ---------- */
@@ -75,6 +87,20 @@ console.log('pickForEpisode 的色域硬过滤:');
   check('在窗不够时 shortfall 如实报（不许拿越窗的凑数）',
     starved.picked.length === 2 && starved.shortfall === 3, `picked=${starved.picked.length} shortfall=${starved.shortfall}`);
 
+  const lengths = { 'a_teal.mp4': 8, 'b_gold.mp4': 24, 'c_teal.mp4': 30 };
+  const longEnough = pickForEpisode({
+    pack: TMP_PACK, need: 2, ledgerText: globalLedger, episode: 'ep021',
+    durationOk: (entry) => lengths[entry.file] >= 20,
+  });
+  check('短新料不能挤掉足长复用料',
+    JSON.stringify(longEnough.picked.map((entry) => entry.file)) === '["c_teal.mp4","b_gold.mp4"]');
+  check('片长缺口与色域分别报告', longEnough.tooShort === 1 && longEnough.outOfWindow === 0);
+  const both = pickForEpisode({
+    pack: TMP_PACK, need: 2, ledgerText: globalLedger, episode: 'ep021', colorOk,
+    durationOk: (entry) => lengths[entry.file] >= 20,
+  });
+  check('片长与色域均为硬过滤', both.picked.length === 1 && both.shortfall === 1
+    && both.tooShort === 1 && both.outOfWindow === 1);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

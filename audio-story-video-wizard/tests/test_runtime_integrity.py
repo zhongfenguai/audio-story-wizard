@@ -83,6 +83,8 @@ class TestRuntimeIntegrity(unittest.TestCase):
     def test_incomplete_bilingual_subtitles_stop_before_rendering(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
+            config = project / 'episode.yaml'
+            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
             for stage in ['BRIEF', 'SCRIPT', 'VISUAL']:
                 self.confirm(project, stage)
             images = project / 'visual' / 'images'

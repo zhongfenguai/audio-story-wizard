@@ -6,8 +6,9 @@ const { publishErrors } = require('../../douyin-autopublish/lib/publish_guard.cj
 
 const now = Date.now();
 const url = 'https://creator.douyin.com/creator-micro/content/post/video?enter_from=publish_page';
-const prepared = { account: 'example', url, title: '标题', desc: '作品描述', aiDeclare: '内容由AI生成', at: new Date(now).toISOString() };
-const current = { account: 'example', url, form: { title: '标题', desc: '作品描述', aiDeclare: '内容由AI生成' }, now };
+const covers = [{ slot: '竖封面3:4', img: '1080x1440' }, { slot: '横封面4:3', img: '1440x1080' }];
+const prepared = { account: 'example', url, title: '一句｜《活着》', desc: '作品描述', aiDeclare: '内容由AI生成', targetTags: ['示例话题', '另一个话题'], schedule: '2026-10-18 12:30', at: new Date(now).toISOString() };
+const current = { account: 'example', url, form: { title: '一句｜《活着》', desc: '作品描述', aiDeclare: '内容由AI生成', tagLinks: 2, tags: prepared.targetTags, covers, scheduleRadio: true, immediateRadio: false, scheduleValue: prepared.schedule }, now };
 
 test('发布前记录与当前表单一致才允许继续', () => {
   assert.deepEqual(publishErrors(prepared, current), []);
@@ -24,4 +25,24 @@ test('标题、描述和声明被换过时不能沿用旧准备记录', () => {
   assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, title: '另一个标题' } }).includes('TITLE_CHANGED_OR_EMPTY'));
   assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, desc: '另一条作品' } }).includes('DESC_CHANGED_OR_EMPTY'));
   assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, aiDeclare: null } }).includes('AI_DECLARE_CHANGED_OR_MISSING'));
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, title: '没有书名' } }).includes('TITLE_BOOK_MISSING'));
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, tagLinks: 0 } }).includes('TAGS_NOT_LINKED'));
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, covers: [{ slot: '竖封面', img: '720x1280' }] } }).includes('COVER_NOT_APPLIED'));
+});
+
+test('话题总数相同但目标缺失、排期变化或模式变化都必须停止', () => {
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, tags: ['示例话题', '错误话题'] } }).includes('TAGS_NOT_LINKED'));
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, scheduleValue: '2026-10-19 12:30' } }).includes('SCHEDULE_MISMATCH'));
+  assert.ok(publishErrors(prepared, { ...current, form: { ...current.form, immediateRadio: true } }).includes('SCHEDULE_MISMATCH'));
+  const immediate = { ...prepared, schedule: null };
+  assert.ok(publishErrors(immediate, current).includes('IMMEDIATE_MODE_MISMATCH'));
+  assert.deepEqual(publishErrors(immediate, { ...current, form: { ...current.form, scheduleRadio: false, immediateRadio: true } }), []);
+});
+
+test('正文与输入来源一致才可发布，允许富文本间距但拒绝截断和输入碎片', () => {
+  const evidence = { ...prepared, targetDesc: '完整正文。' };
+  assert.deepEqual(publishErrors(evidence, { ...current, form: { ...current.form, bodyText: '完整\n正文。 ' } }), []);
+  for (const bodyText of ['完整正文', '完整正文。话话题话题', '']) {
+    assert.ok(publishErrors(evidence, { ...current, form: { ...current.form, bodyText } }).includes('DESC_BODY_MISMATCH'));
+  }
 });

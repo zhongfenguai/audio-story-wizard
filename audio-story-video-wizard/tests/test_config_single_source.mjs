@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from '../cli/lib/yaml.mjs';
 import { defaultEpisode, EPISODE_DEFAULTS } from '../cli/lib/project.mjs';
+import { productionSpeechMode } from '../cli/lib/speech-plan.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -191,7 +192,8 @@ const def = defaultEpisode('ep999', '标题占位');
     if (!fs.existsSync(f)) continue;
     for (const [k, v] of pairs(parseYaml(fs.readFileSync(f, 'utf8')))) {
       if (!tally.has(k)) tally.set(k, []);
-      tally.get(k).push(JSON.stringify(v));
+      // 存量模式按生产入口的兼容语义比较，不要求重写已交付分集配置。
+      tally.get(k).push(JSON.stringify(k === 'voice.mode' ? productionSpeechMode(v) : v));
     }
   }
   const drifted = [];
@@ -267,9 +269,9 @@ const def = defaultEpisode('ep999', '标题占位');
     /re\.split\(r'\(\?<=\[。！？!\?\.\.\.；;—–―\]\)/.test(SCRIPT)
       || SCRIPT.includes('—–―])'),
     '破折号不在切句集里 ⇒ 整句一口气读完,而字幕侧早就断了(两边口径不一致)');
-  check('runbook 记了这条口径不一致',
-    RUNBOOK.includes('破折号') && RUNBOOK.includes('一口气'),
-    'runbook 没记 ⇒ 下次还会只在字幕侧断');
+  check('runbook 以统一计划定义破折号边界',
+    RUNBOOK.includes('破折号') && RUNBOOK.includes('speech-plan.json'),
+    '配音和字幕必须共享朗读计划');
 }
 
 // ── 13. 跨层切句口径一致(2026-10-12 立,破折号实案的通用化)──────────────

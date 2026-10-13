@@ -4,16 +4,23 @@
  *
  *   node publish.cjs --spec spec/ep014.json [--account "可燃冰冰冰-"]
  *
- * spec JSON：{ video, desc, shortTitle, markTag }
+ * spec JSON：{ video, desc, shortTitle, markTag, cover? }
+ *   有 hook / book / body / tags 时，短标题和描述由 autopublish/copy.cjs 派生，手写值不一致就停。
  *   - desc 里直接写 #话题（视频号话题是描述内联的）
- *   - ⚠️ shortTitle 有 **16 字上限**，超了页面报「标题超过16字限制」
+ *   - shortTitle 有 16 字上限，且不能有逗号
+ *   - 封面默认用视频所在集的 renders/cover_vertical.jpg
+ *   - 填表结束前会把位置改成「不显示位置」
  */
 const fs = require('fs');
 const path = require('path');
-const { connect, getPostPage, waitFormFrame, setFileInput, FORM_FRAME_RE } = require('./lib/cdp.cjs');
+const { connect, getPostPage, openPostPage, setFileInput } = require('./lib/cdp.cjs');
 const { sleep, safeScreenshot } = require('./lib/ui.cjs');
 const { setSchedule } = require('./lib/schedule.cjs');
-const { POST_URL, OUT, ACCOUNT, ACCOUNT_NAME, FINDER_ID } = require('./lib/config.cjs');
+const { readForm, formErrors } = require('./lib/form.cjs');
+const { setCover } = require('./lib/cover.cjs');
+const { clearLocation } = require('./lib/location.cjs');
+const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
+const { OUT, ACCOUNT, ACCOUNT_NAME, FINDER_ID } = require('./lib/config.cjs');
 
 function argOf(name) {
   const i = process.argv.indexOf(name);
@@ -27,8 +34,30 @@ if (!SPEC_PATH || SPEC_PATH === true) {
   console.error('SPEC_REQUIRED 用法：node publish.cjs --spec spec/ep014.json [--account "..."]');
   process.exit(2);
 }
-const SPEC = JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8'));
+const SPEC = resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8')));
 const VIDEO_ABS = path.resolve(SPEC.video);
+if (!fs.existsSync(VIDEO_ABS) || !fs.statSync(VIDEO_ABS).isFile()) throw new Error('VIDEO_NOT_FOUND ' + VIDEO_ABS);
+if (!SPEC.desc || typeof SPEC.desc !== 'string') throw new Error('DESC_REQUIRED');
+if (!SPEC.shortTitle) throw new Error('SHORT_TITLE_REQUIRED');
+if ([...SPEC.shortTitle].length > 16) throw new Error('SHORT_TITLE_TOO_LONG 上限 16 字');
+
+function findVerticalCover(video) {
+  if (SPEC.cover) {
+    const explicit = path.resolve(SPEC.cover);
+    return fs.existsSync(explicit) ? explicit : null;
+  }
+  let current = path.dirname(path.resolve(video));
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(current, 'episode.yaml'))) {
+      const vertical = path.join(current, 'renders', 'cover_vertical.jpg');
+      return fs.existsSync(vertical) ? vertical : null;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -38,17 +67,10 @@ const VIDEO_ABS = path.resolve(SPEC.video);
   console.log('─'.repeat(52));
 
   const browser = await connect();
-  // 🔴 复用同一个标签页，先回 about:blank 再进发布页 —— 保证**全新空表单**，
-  //    且避免「同 URL reload」触发 beforeunload 把 CDP 会话搞卡（2026-10-10 踩过）。
-  const pages = await browser.pages();
-  const page = pages[0] || (await browser.newPage());
-  await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-  await sleep(500);
-  await page.goto(POST_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-  await sleep(3000);
+  const page = await getPostPage(browser);
+  const formFrame = await openPostPage(page);
   console.log('PAGE', page.url());
-  const curFrame = () => page.frames().find((f) => FORM_FRAME_RE.test(f.url()));
-  await waitFormFrame(page);
+  const curFrame = () => formFrame;
   const fr0 = curFrame();
   console.log('FORM_FRAME', fr0.url());
 
@@ -163,40 +185,47 @@ const VIDEO_ABS = path.resolve(SPEC.video);
     console.log('MARK_TAG', a, res, '→ shown=', shown);
     markOk = shown === markWant;
   }
-  if (!markOk) console.log('MARK_TAG_FAILED 视频标注没选上，发布前必须人工补选（否则漏 AI 声明）');
+  if (!markOk) throw new Error('MARK_TAG_FAILED 视频标注回读与目标不符');
 
   // ---------- 5. 定时发表（错峰用） ----------
   let schedRes = null;
   if (SPEC.schedule) {
-    schedRes = await setSchedule(curFrame(), SPEC.schedule);
+    const cdp = await page.createCDPSession();
+    try { schedRes = await setSchedule(cdp, SPEC.schedule); }
+    finally { await cdp.detach(); }
     console.log('SCHEDULE', JSON.stringify(schedRes));
-    if (!schedRes.ok) console.log('SCHEDULE_FAILED 定时没设上（回读 != 目标），发布前必须人工补设');
+    if (!schedRes.ok) throw new Error('SCHEDULE_FAILED 回读与目标不符，停止填表');
   }
 
-  // ---------- 5. 回读 ----------
-  const readback = await curFrame().evaluate(() => {
-    const ed = document.querySelector('.input-editor');
-    const title = [...document.querySelectorAll('input')].find((i) => (i.placeholder || '').includes('短标题'));
-    const mark = document.querySelector('.mark-tag-select');
-    const radios = [...document.querySelectorAll('input[type=radio]')].map((r) => ({ v: r.value, checked: r.checked }));
-    const btns = [...document.querySelectorAll('button')].map((b) => (b.innerText || '').trim()).filter(Boolean);
-    const txt = document.body.innerText;
-    return {
-      desc: ed ? (ed.textContent || '').slice(0, 220) : null,
-      descLen: ed ? (ed.textContent || '').length : null,
-      shortTitle: title ? title.value : null,
-      titleWarn: (txt.match(/标题(超过\d+字限制|包含特殊字符[^\n]{0,40})/) || [])[0] || null,
-      markTagDisplay: mark ? (mark.querySelector('.select-display') ? (mark.querySelector('.select-display').innerText || '').trim() : null) : null,
-      radios,
-      hasPublish: btns.includes('发表'),
-      hasDraft: btns.includes('保存草稿'),
-      videoCount: document.querySelectorAll('video').length,
-    };
-  });
+  // ---------- 6. 竖封面 + 不显示位置 ----------
+  // 预览必须已经包含最终封面和「不显示位置」。
+  const coverPath = findVerticalCover(VIDEO_ABS);
+  if (!coverPath) throw new Error('COVER_REQUIRED 需要 renders/cover_vertical.jpg，或在 spec 里给 cover');
+  const cdp = await page.createCDPSession();
+  let readback;
+  let coverRes;
+  let locationRes;
+  try {
+    coverRes = await setCover(cdp, coverPath);
+    console.log('COVER', JSON.stringify(coverRes));
+    if (!coverRes.ok) throw new Error('COVER_FAILED 竖封面未生效 ' + (coverRes.reason || ''));
+    locationRes = await clearLocation(cdp);
+    console.log('LOCATION', JSON.stringify(locationRes));
+    if (!locationRes.ok) throw new Error('NOLOCATION_FAILED 位置没改成不显示位置');
+
+    const until = Date.now() + 120000;
+    do {
+      readback = await readForm(cdp);
+      if (readback.videoReady && !readback.publishDisabled) break;
+      await sleep(1000);
+    } while (Date.now() < until);
+  } finally { await cdp.detach(); }
+  const errors = formErrors(readback, SPEC, { requireNoLocation: true });
+  if (errors.length) throw new Error('FORM_VERIFY_FAILED ' + errors.join(','));
   console.log('READBACK', JSON.stringify(readback, null, 2));
 
   await safeScreenshot(page, path.join(OUT, 'publish_preview.png'));
-  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify({ account: ACCOUNT_NAME, at: new Date().toISOString(), spec: SPEC, schedRes, readback }, null, 2));
+  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify({ account: ACCOUNT_NAME, at: new Date().toISOString(), spec: SPEC, cover: coverPath, coverRes, locationRes, schedRes, readback }, null, 2));
 
   console.log('');
   console.log('READY_TO_PUBLISH（停在预览，未发表）');

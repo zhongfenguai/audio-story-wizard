@@ -3,7 +3,9 @@
  *
  * 用法: node publish.cjs <video路径> "<作品描述>" --account "<账号名>"
  *        [--title "作品标题"] [--tags 话题1,话题2] [--collection "合集名"]
- *        [--schedule "YYYY-MM-DD HH:mm"] [--cover 竖版图.jpg] [--cover-h 横版图.jpg]
+ *        [--schedule "YYYY-MM-DD HH:mm"] [--smart-cover]
+ *        [--cover 竖版图.jpg] [--cover-h 横版图.jpg]
+ *        [--spec spec.json]  ← 与视频号共用 hook/book/body/tags，标题和描述从这里派生
  *        [--no-ai-declare]   ← 需显式指定才跳过（默认**必勾** AI 声明）
  * 话题注入 → lib/tags.cjs;合集/定时/封面 → lib/publish_extras.cjs;
  * AI 声明 → lib/declare.cjs(实现细节与坑见各文件头注释)
@@ -35,12 +37,17 @@ const fs = require('fs');
 const path = require('path');
 const { connect, getCreatorPage, getAuthCookies } = require('./lib/cdp.cjs');
 const { injectTags } = require('./lib/tags.cjs');
-const { selectCollection, setSchedule, uploadCovers, isUploadPage, existingWorkIid } = require('./lib/publish_extras.cjs');
+const {
+  selectCollection, setSchedule, uploadCovers, selectSmartCovers,
+  isUploadPage, existingWorkIid,
+} = require('./lib/publish_extras.cjs');
 const { findPublishButton, dismissPopovers, dismissAssistant, safeScreenshot } = require('./lib/ui.cjs');
 const { setAiDeclaration } = require('./lib/declare.cjs');
 const { assertAccount } = require('./lib/account_guard.cjs');
 const accounts = require('./lib/accounts.cjs');
 const { OUT, UPLOAD_URL, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
+const { materialize, alignmentErrors } = require('../autopublish/copy.cjs');
+const { publishErrors, readPublishForm } = require('./lib/publish_guard.cjs');
 
 // 🔴 发布类脚本：没给 --account 就在读配置阶段停（早于连浏览器）
 accounts.requireExplicit();
@@ -48,31 +55,78 @@ fs.mkdirSync(OUT, { recursive: true });
 console.log(accounts.banner(ACCOUNT, '本次填表的目标账号'));
 console.log('OUT', OUT);
 
-const VIDEO = process.argv[2];
-// ⚠️ argv[3] 是**作品描述**,不是标题。历史上这个变量名叫 TITLE,导致一直误以为"标题已填",
-// 实际上它填的是描述框 —— 标题栏从未被写过。标题走 --title,别再把两者混为一谈。
-const DESC = process.argv[3] || '';
-// --tags 话题1,话题2 —— 2026-10-06 起真实现(此前只在 usage 里、传了被静默丢弃)。
-// 注入走 lib/tags.cjs:两字前缀触发联想 → 点全名精确匹配 → 编辑器内校验,失败落纯文本。
-const TAGS = (() => {
-  const i = process.argv.indexOf('--tags');
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean) : [];
-})();
 // --collection "合集名" / --schedule "2026-10-08 12:30" / --cover 竖版图路径(1080x1356 或等比 3:4)
 function argOf(flag) {
   const i = process.argv.indexOf(flag);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
 }
+const SPEC_PATH = argOf('--spec');
+const SPEC = SPEC_PATH ? JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8')) : null;
+if (SPEC) {
+  const copyErrors = alignmentErrors(SPEC);
+  if (copyErrors.length) { console.error('COPY_MISALIGNED', copyErrors.join(',')); process.exit(2); }
+}
+const BUILT = SPEC ? materialize(SPEC) : null;
+if (SPEC && !BUILT) { console.error('SPEC_INCOMPLETE 需要 hook、book、body、tags'); process.exit(2); }
+const VIDEO = SPEC ? (BUILT.video ? path.resolve(BUILT.video) : null) : process.argv[2];
+// 位置参数 argv[3] 是描述；独立标题由 --title 或 --spec 提供。
+const DESC = BUILT ? BUILT.douyin.desc : (process.argv[3] || '');
+// --tags 话题1,话题2 —— 2026-10-06 起真实现(此前只在 usage 里、传了被静默丢弃)。
+// 注入走 lib/tags.cjs:两字前缀触发联想 → 点全名精确匹配 → 编辑器内校验,失败落纯文本。
+const TAGS = BUILT ? BUILT.douyin.tags : (() => {
+  const i = process.argv.indexOf('--tags');
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean) : [];
+})();
 const COLLECTION = argOf('--collection');
-const SCHEDULE = argOf('--schedule');
-const COVER = argOf('--cover');      // 竖版 3:4
-const COVER_H = argOf('--cover-h');  // 横版 4:3(抖音建议竖+横都传,此前只传竖版被页面提示"双封面缺失")
-const TITLE = argOf('--title') || '';
+const SCHEDULE = argOf('--schedule') || SPEC?.douyinSchedule || SPEC?.schedule || null;
+const SMART_COVER = process.argv.includes('--smart-cover');
+const EXPLICIT_COVER = argOf('--cover') || (SPEC?.cover ? path.resolve(SPEC.cover) : null);
+const EXPLICIT_COVER_H = argOf('--cover-h') || (SPEC?.coverH ? path.resolve(SPEC.coverH) : null);
+
+/** 从视频所属集目录定位已验收的固定横竖封面。 */
+function findFixedCovers(video) {
+  if (!video) return null;
+  let current = path.dirname(path.resolve(video));
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(current, 'episode.yaml'))) {
+      const renders = path.join(current, 'renders');
+      const vertical = path.join(renders, 'cover_vertical.jpg');
+      const horizontal = path.join(renders, 'cover_horizontal.jpg');
+      return {
+        root: current,
+        vertical: fs.existsSync(vertical) ? vertical : null,
+        horizontal: fs.existsSync(horizontal) ? horizontal : null,
+      };
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+// 平台智能封面必须显式开启；默认优先使用本地固定封面，避免随机结果进入生产。
+const fixedCovers = !SMART_COVER ? findFixedCovers(VIDEO) : null;
+const COVER = EXPLICIT_COVER || (fixedCovers && fixedCovers.vertical);      // 竖版 3:4
+const COVER_H = EXPLICIT_COVER_H || (fixedCovers && fixedCovers.horizontal); // 横版 4:3
+const COVER_MODE = SMART_COVER
+  ? (EXPLICIT_COVER || EXPLICIT_COVER_H ? 'smart+fixed-explicit' : 'smart')
+  : (EXPLICIT_COVER || EXPLICIT_COVER_H ? 'fixed-explicit' : (COVER || COVER_H ? 'fixed-auto' : 'none'));
+if (fixedCovers && (fixedCovers.vertical || fixedCovers.horizontal)) {
+  console.log('FIXED_COVER_AUTO_DETECTED', JSON.stringify({
+    root: fixedCovers.root,
+    vertical: COVER,
+    horizontal: COVER_H,
+  }));
+}
+const TITLE = BUILT ? BUILT.douyin.title : (argOf('--title') || '');
 // AI 声明：**默认勾选**（我们的片 = AI 配音 + AI 书封，属性确定）。
 // 只有显式 --no-ai-declare 才跳过 —— 默认关就等着漏标，反过来才对。
 const AI_DECLARE = process.argv.indexOf('--no-ai-declare') < 0;
 let tagLinks = null;   // --tags 的逐条链接校验结果,落进 form_check.json 当证据
+let coverApplied = { v: false, h: false };
 let collectionOk = null; // --collection 是否真选上(选不上此前只打一行提示,没留痕)
+let smartCover = null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const FILE_SEL = 'input[type=file][accept*="video"]';
@@ -264,7 +318,7 @@ async function fillTitle(page, text) {
     }
     await dismissPopovers(page);
   }
-  // 4.6) 合集 / 定时发布 / 封面(--collection / --schedule / --cover / --cover-h)
+  // 4.6) 合集 / 定时发布 / 封面(--collection / --schedule / --smart-cover / --cover / --cover-h)
   if (COLLECTION) {
     const okc = await selectCollection(page, COLLECTION);
     collectionOk = okc;
@@ -275,8 +329,9 @@ async function fillTitle(page, text) {
     }
   }
   if (SCHEDULE) await setSchedule(page, SCHEDULE);
-  if (COVER || COVER_H) await uploadCovers(page, COVER, COVER_H);
-  if (!COVER_H) console.log('COVER_H_MISSING 只传了竖版封面,抖音建议竖+横双封面(加 --cover-h)');
+  if (SMART_COVER) smartCover = await selectSmartCovers(page);
+  if (COVER || COVER_H) coverApplied = await uploadCovers(page, COVER, COVER_H);
+  if (!COVER_H && !SMART_COVER) console.log('COVER_H_MISSING 只传了竖版封面,抖音建议竖+横双封面(加 --cover-h)');
   await dismissPopovers(page);
   await dismissAssistant(page);
 
@@ -299,36 +354,38 @@ async function fillTitle(page, text) {
 
   // 5.6) 表单完整性自检 —— 从页面**读回**真实值,不要信"我以为填了"
   // (2026-10-08:标题栏空了 N 集都没人发现,就因为脚本从不回读)
-  const form = await page.evaluate(() => {
-    const t = [...document.querySelectorAll('input')]
-      .find((i) => i.offsetParent && /作品标题/.test(i.placeholder || ''));
-    const ed = document.querySelector('div[contenteditable=true].editor-comp-publish');
-    return {
-      title: t ? t.value : null,
-      desc: ed ? ed.innerText.replace(/\u200b/g, '').trim() : '',
-      descLen: ed ? ed.innerText.replace(/\u200b/g, '').trim().length : 0,
-      counters: (document.body.innerText.match(/\d+\s*\/\s*\d+/g) || []).slice(0, 3),
-    };
-  });
+  const form = await readPublishForm(page);
+  form.descLen = form.desc.length;
+  form.counters = await page.evaluate(() => (document.body.innerText.match(/\d+\s*\/\s*\d+/g) || []).slice(0, 3));
   console.log('FORM_CHECK', JSON.stringify(Object.assign({}, form, { aiDeclare: declare.ok ? declare.picked : null })));
   // 合规回读落盘 —— FORM_CHECK 此前只打在终端,而发布那一刻是这些值唯一的取证时机:
   // 点完发布就再也读不到编辑页的表单了。do_publish.cjs 会把它并进 publish_result.json。
-  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify({
+  const evidence = {
     account: ACCOUNT_NAME,
     url: page.url(),
     video: VIDEO,
     at: new Date().toISOString(),
     title: form.title || null,
     desc: form.desc,
+    targetDesc: DESC,
     descLen: form.descLen,
     counters: form.counters,
-    aiDeclare: declare.ok ? declare.picked : null,
+    aiDeclare: form.aiDeclare,
     aiRequired: AI_DECLARE,
     declareReason: declare.reason || '',
     tags: tagLinks,
+    targetTags: TAGS,
+    schedule: SCHEDULE,
+    covers: form.covers,
     collection: COLLECTION ? { want: COLLECTION, ok: !!collectionOk } : null,
+    coverMode: COVER_MODE,
+    cover: COVER || null,
+    coverH: COVER_H || null,
+    coverApplied,
+    smartCover,
     screenshot: 'ready_to_publish.png',
-  }, null, 2));
+  };
+  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify(evidence, null, 2));
   if (!form.title) {
     console.log('FORM_MISSING_TITLE 标题栏是空的 —— 抖音标题参与搜索/推荐,且「预览封面/标题」会显示为空');
   }
@@ -341,6 +398,18 @@ async function fillTitle(page, text) {
   // 截图走 safeScreenshot：本环境 fullPage 截图会卡死（见 lib/ui.cjs），超时即跳过、不挡流程。
   // 留证以 form_check.json 的 DOM 回读为准（截图不可用时它照样准）。
   await safeScreenshot(page, shot);
+  const gaps = publishErrors(evidence, { account: ACCOUNT_NAME, url: page.url(), form });
+  if (form.title !== TITLE) gaps.push('TITLE_MISMATCH');
+  if (!TAGS.length || TAGS.some((tag) => !(tagLinks || {})[tag])) gaps.push('TAGS_NOT_LINKED');
+  const verticalOk = coverApplied.v || smartCover?.v;
+  const horizontalOk = coverApplied.h || smartCover?.h;
+  if (!verticalOk || !horizontalOk) gaps.push('COVER_NOT_APPLIED');
+  if (AI_DECLARE && !declare.ok) gaps.push('AI_DECLARE_MISSING');
+  if (gaps.length) {
+    console.log('FORM_INCOMPLETE', gaps.join(','));
+    await browser.disconnect();
+    process.exit(11);
+  }
   console.log('READY_TO_PUBLISH');
 
   await browser.disconnect();

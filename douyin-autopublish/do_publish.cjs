@@ -17,8 +17,7 @@ const path = require('path');
 const { connect, getCreatorPage, getAuthCookies } = require('./lib/cdp.cjs');
 const { findPublishButton, dismissPopovers, dismissAssistant, safeScreenshot } = require('./lib/ui.cjs');
 const { assertAccount } = require('./lib/account_guard.cjs');
-const { readFieldValue } = require('./lib/declare.cjs');
-const { publishErrors } = require('./lib/publish_guard.cjs');
+const { publishErrors, readPublishForm } = require('./lib/publish_guard.cjs');
 const accounts = require('./lib/accounts.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
 
@@ -55,12 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let compliance = null;
   const complianceGap = '';
   try { compliance = JSON.parse(fs.readFileSync(path.join(OUT, 'form_check.json'), 'utf8')); } catch { /* 检查器统一报告缺证据 */ }
-  const form = await page.evaluate(() => {
-    const title = document.querySelector('input[placeholder*="作品标题"]');
-    const editor = document.querySelector('div[contenteditable=true].editor-comp-publish');
-    return { title: title ? title.value : '', desc: editor ? editor.innerText.replace(/\u200b/g, '').trim() : '' };
-  });
-  form.aiDeclare = (await readFieldValue(page)).selectText;
+  const form = await readPublishForm(page);
   const errors = publishErrors(compliance, { account: ACCOUNT_NAME, url: page.url(), form });
   if (errors.length) {
     console.error('COMPLIANCE_EVIDENCE_GAP', errors.join(','), '—— 表单与本次准备记录不一致，请重新准备并核对预览');
@@ -84,6 +78,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const st = await target.evaluate((e) => ({ disabled: e.disabled, cls: e.className }));
   console.log('PUBLISH_BUTTON_STATE', JSON.stringify(st));
   if (st.disabled) { console.log('PUBLISH_BUTTON_DISABLED'); await browser.disconnect(); process.exit(6); }
+
+  if (process.argv.includes('--check-only')) {
+    fs.writeFileSync(path.join(OUT, 'publish_check.json'), JSON.stringify({ result: 'CHECK_OK', at: new Date().toISOString(), url: page.url(), form, button: st }, null, 2));
+    console.log('PUBLISH_CHECK_OK 已通过提交前校验，未点击发布');
+    await browser.disconnect();
+    return;
+  }
 
   console.log('CLICKING_PUBLISH...');
   await target.click();

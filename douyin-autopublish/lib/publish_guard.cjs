@@ -1,4 +1,52 @@
-/** 点击发布前核对本次准备记录与当前表单，防止复用过期或另一条作品的证据。 */
+function ratioOf(img) {
+  const match = /^(\d+)x(\d+)$/.exec(img || '');
+  return match ? Number(match[1]) / Number(match[2]) : 0;
+}
+
+function coversApplied(covers) {
+  const vertical = (covers || []).find((item) => String(item.slot || '').includes('竖'));
+  const horizontal = (covers || []).find((item) => String(item.slot || '').includes('横'));
+  return !!vertical && Math.abs(ratioOf(vertical.img) - 0.75) <= 0.03
+    && !!horizontal && Math.abs(ratioOf(horizontal.img) - 1.333) <= 0.05;
+}
+
+/** 三个入口共用页面回读，话题核对名称，封面使用自然尺寸。 */
+async function readPublishForm(page) {
+  const form = await page.evaluate(() => {
+    const title = document.querySelector('input[placeholder*="作品标题"]');
+    const editor = document.querySelector('div[contenteditable=true].editor-comp-publish');
+    const mentions = editor ? [...editor.querySelectorAll('[data-mention="#"]')] : [];
+    const body = editor ? editor.cloneNode(true) : null;
+    if (body) body.querySelectorAll('[data-mention="#"]').forEach((mention) => mention.remove());
+    const radios = [...document.querySelectorAll('input[type=radio],input[type=checkbox]')].map((input) => ({
+      text: ((input.closest('label') || input.parentElement)?.innerText || '').replace(/\s+/g, ''),
+      checked: input.checked,
+    }));
+    const date = [...document.querySelectorAll('input')].find((input) => /日期|时间/.test(input.placeholder || ''));
+    const collection = document.querySelector('[data-glm-collection]');
+    return {
+      title: title ? title.value : '',
+      desc: editor ? editor.innerText.replace(/\u200b/g, '').trim() : '',
+      bodyText: body ? (body.textContent || '').replace(/\u200b/g, '').trim() : '',
+      counters: (document.body.innerText.match(/\d+\s*\/\s*\d+/g) || []).slice(0, 4),
+      collection: collection ? collection.innerText.trim() : '',
+      tagLinks: mentions.length,
+      tags: mentions.map((mention) => (mention.textContent || '').replace(/[#\u200b\s]/g, '')),
+      scheduleRadio: (radios.find((radio) => radio.text.includes('定时发布')) || {}).checked,
+      immediateRadio: (radios.find((radio) => radio.text.includes('立即发布')) || {}).checked,
+      scheduleValue: date ? date.value.trim() : '',
+      covers: [...document.querySelectorAll('[class*="coverControl"]')].map((slot) => {
+        const tip = slot.querySelector('[class*="cover-tip"]');
+        const img = slot.querySelector('img');
+        return { slot: tip ? tip.innerText.trim() : '', img: img ? img.naturalWidth + 'x' + img.naturalHeight : 'none' };
+      }),
+    };
+  });
+  form.aiDeclare = (await require('./declare.cjs').readFieldValue(page)).selectText;
+  return form;
+}
+
+/** 点击发布前核对本次准备记录与当前表单，拒绝缺字段、过期或另一条作品的证据。 */
 function publishErrors(prepared, { account, url, form, now = Date.now() }) {
   const errors = [];
   let page;
@@ -11,9 +59,21 @@ function publishErrors(prepared, { account, url, form, now = Date.now() }) {
   if (prepared.account !== account) errors.push('ACCOUNT_MISMATCH');
   if (prepared.url !== url) errors.push('FORM_PAGE_CHANGED');
   if (!prepared.title || form.title !== prepared.title) errors.push('TITLE_CHANGED_OR_EMPTY');
+  if (!/《[^》]+》/.test(form.title || '')) errors.push('TITLE_BOOK_MISSING');
   if (!form.desc || form.desc !== prepared.desc) errors.push('DESC_CHANGED_OR_EMPTY');
+  // 富文本会插入话题间距和换行；剥离链接后按正文内容核对，拒绝截断或打字碎片。
+  if (Object.hasOwn(prepared, 'targetDesc') && String(form.bodyText || '').replace(/\s+/g, '') !== String(prepared.targetDesc || '').replace(/\s+/g, '')) errors.push('DESC_BODY_MISMATCH');
+  if (!(form.tagLinks > 0)) errors.push('TAGS_NOT_LINKED');
+  const targetTags = prepared.targetTags || (Array.isArray(prepared.tags) ? prepared.tags : Object.keys(prepared.tags || {}));
+  if (targetTags.some((tag) => !form.tags?.includes(tag))) errors.push('TAGS_NOT_LINKED');
+  if (!coversApplied(form.covers)) errors.push('COVER_NOT_APPLIED');
+  if (Object.hasOwn(prepared, 'schedule')) {
+    if (prepared.schedule) {
+      if (!form.scheduleRadio || form.immediateRadio || form.scheduleValue !== prepared.schedule) errors.push('SCHEDULE_MISMATCH');
+    } else if (!form.immediateRadio || form.scheduleRadio) errors.push('IMMEDIATE_MODE_MISMATCH');
+  }
   if (prepared.aiRequired !== false && (!prepared.aiDeclare || form.aiDeclare !== prepared.aiDeclare)) errors.push('AI_DECLARE_CHANGED_OR_MISSING');
   return errors;
 }
 
-module.exports = { publishErrors };
+module.exports = { publishErrors, readPublishForm };

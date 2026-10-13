@@ -134,87 +134,27 @@ export const EPISODE_DEFAULTS = {
   script: { framework: 2, template: 'six-beat', enforce_budget: true },
   voice: {
     name: 'zh-CN-XiaoxiaoNeural', rate: '+4%',
-    // 🔴🔴 **配音引擎必须住在 Default 里**(2026-10-11 补,ep017 踩坑)。
-    //    cmdVoice 的取值是 `episode.voice?.engine || 'edge'` —— 没写就**静默退回 edge-tts**。
-    //    ep017/ep018 的 yaml 是 `glm init` 生成的,而 init 只把 EPISODE_DEFAULTS 序列化进 yaml,
-    //    当时这份默认里没有 engine ⇒ 两集全走了 **edge-tts 微软云端音色**,与已发布的
-    //    ep014/015/016(VoiceStudio 克隆 profile a7d55d25 + tone:radio)**音色完全不同**,
-    //    时长也失控(edge 版 113.1s / 200 字每分,同期三集VoiceStudio 版 77~86s)。
-    //    ⚠️ **机器不报错** —— `glm voice` 照样成功、check 也不查引擎,只有 A/B 试听才听得出来。
-    //       ⇒ 三个 **`||` 兜底都同时在默认值**党:这里补了,新集 init 出来的 yaml 就带上了。
-    //    回滚(想用 edge 或火山):本集 yaml 显式写 `voice: { engine: edge }` / `{ engine: volc }`。
-    engine: 'voicestudio',       // 本机 VoiceStudio.app 零样本克隆(前置:curl 127.0.0.1:3900/health 通)
-    profile_id: 'a7d55d25',      // 鸡汤女2.0 克隆音色;换它 = 换号,必须重新排.audio 全流程
-    mode: 'group',               // 产线默认:以 [+X] 为硬切点 + 组内 ≤3 句(≈27 分钟/集)
-    max_per_group: 3,
+    engine: 'voicestudio',
+    profile_id: 'a7d55d25',
+    // 生产入口统一语义单元，旧 group、sentence 配置也进入同一计划。
+    mode: 'semantic',
+    clause_gap: 0.30,
     speed: 0.9,
     guidance: 2.0,
     seed: 3,
     num_step: 32,
-    // ⚠️ gap 0.18 与下面的 group_gap_pad 0.34 是**配套推导出来的**:组间 = gap + pad,
-    //    而 pad 的推导基准就是 gap=0.18(pace 0.85 后 = 0.212s)。只改 gap 不动 pad ⇒ 组间接缝
-    //    立刻偏离"与组内齐平"的目标。cmdVoice 的兜底值是 0.24,**别让它兜底**。
     gap: 0.18,
-    tone: 'radio',               // 电台播音感(贴脸压缩 + 压亮度 + 低频加厚);raw = 关掉
-    // 🔴 句内静音规整(2026-10-09 立 · 2026-10-10 定值,用户反馈「写昆明那里是尾巴」立)。
-    //    VoiceStudio 本地克隆会在**句内无标点处**自行停顿 —— ep008~011 逐集实测
-    //    句内停顿 >0.5s = 3/17/17/10 处、最长 0.54/0.76/0.99/0.86s,
-    //    听感 =「这句话被截断了」。根因不在切片(逐样本比对过,零字丢失)。
-    //    规则 = **纯时长阈值,不看标点**:四集实测「贴标点处」与「词中间」的停顿时长
-    //    分布**完全重叠**(中位 0.41~0.55s / 0.38~0.54s,ep011 词中间反而更长),
-    //    "看标点判该不该停"这条规则不成立 —— 别再加。
-    //    实现 = `scripts/regulate_pauses.py`,作用于 `voicestudio_tts.py` 的 `split_whole`
-    //    **之前**(切片把每处静音的中点当边界,静音一分为二、时长腰斩,在句片段上判定失效)。
-    //    删除区必须**从静音段前部起删**(v2)—— 字尾后的气声杂音只有整块吃掉才不留半截。
-    //    ⚠️ 参数必须同步进 `cmdVoice` 的 `hashInputs` —— 不进 = 改了阈值却命中旧产物 = 白改。
-    //    ⚠️ 开启会**缩短总时长**(ep011 78.8s → 70.0s;按四集推算每集省 4~15s),画面/字幕
-    //      自动跟随(时间轴一律以 audio 实测为准),但要重看一眼段长(基线 10~18s/段)。
-    //    定值依据:ep011 用 0.5/0.30 出 A/B,2026-10-10 用户听判「可以了」。**0 = 关闭**。
+    tone: 'radio',
+    // 只规整单元内部停顿；语义间隔在规整和变速完成后插入。
     pause_threshold: 0.5,
     pause_target: 0.30,
-    // 🔴 语速沉淀(2026-10-10 立,用户听判 A/B 后拍板「可以」):整条旁白合成后做
-    //    **变速不变调**后处理(atempo,0.85 = 全片含停顿/留白均匀放慢 ~18%,音调不变)。
-    //    背景:ep003~009 基线净语速 262~292 字/分 → ep011/012 爬到 ~345(用户:「语速过快」)。
-    //    实测 **TTS 的 speed 旋钮响应弱,别再指望它**:0.8 与 0.9 的差被零样本合成
-    //    逐次波动(±5%)淹没(钩子段 0.8 反而略快),0.7 也只 -7%(预期 -22%)。
-    //    A/B 数据与试听:episodes/ep012/review/speed-ab/(README.md + ep012-speed-ab.mp3)。
-    //    atempo 0.85 → 303/304 字/分 = 回基线。实现 = cmdVoice 的 applyVoicePace
-    //    (mp3 + srt + timing 三件时间轴同步缩放);pace 进 voice 缓存 key(改它=重合成)。
-    //    ⚠️ 老集产物是 atempo 之前的速度,重跑 `glm voice` 才会套上 —— 别只改 yaml 就当老集也慢了。
-    //    写 1(或 0)= 关闭(单集回滚用)。
     pace: 0.85,
-    // 🔴 组间接缝的呼吸补量(2026-10-10 立,用户反馈「配音在停顿上听起来不舒服」):
-    //    group 模式下**组与组的接缝**比组内句间"赶" —— ep014 成片实测
-    //    组内句间 0.612s / **裸组接缝 0.239s(只有 39%)** / 节拍末 [+0.5] 0.620s,
-    //    6 处接缝极差仅 0.013s ⇒ 结构性,不是模型的选择。
-    //    机理:`split_whole` 把每处静音的**中点**当句边界 ⇒ 组内相邻两句各留一半模型
-    //    自然呼吸(实测 = 呼吸 + gap);而组音频的首尾呼吸被 `trim_edges` 裁平 ⇒
-    //    组间接缝只剩 gap。**这是 group × trim_edges 的交互,不是 group 本身的问题**;
-    //    trim_edges 不能删(不裁 → 字幕比人声早到 0.814s,ep010 实测)。
-    //    组间默认 = `gap + 本值`(**相加**,这样 pace 变化时两者同比例缩放,组间恒等于组内);
-    //    显式 `[+X]` 仍是**覆盖**语义。0 = 关闭(退回旧行为)。
-    //    推导:组内可听 0.611s − gap 0.212s(含 pace) = 0.399s(atempo 后)÷1.176 = 0.34s(合成层)。
-    //    ⚠️ 0.34 是**模型属性**(鸡汤女2.0 的平均句间呼吸),换 profile 后要重量,量法见 runbook §3。
-    //    ⚠️ 进 cmdVoice 的 cache key(不进 = 改了却命中旧产物 = 白改);改它会重跑 cmdVoice,
-    //      但**组级缓存仍全命中**,只花几秒拼装,不重合成。
+    sentence_overrides: [],
+    // 句末间隔取 max(min_sentence_gap, gap + group_gap_pad)，显式留白覆盖它。
     group_gap_pad: 0.34,
-    // 🔴 组内**句边界的最小可听停顿**(2026-10-11 立,用户「偶尔说话被连读」)。
-    //    group 模式把 ≤3 句合成一次,装配默认只插固定 `gap`;可听停顿 = **模型自己的呼吸 + gap**。
-    //    模型大多数时候会在句末换气(实测 14~19 共 81 个组内句边界:中位 0.519s,对比句内停顿
-    //    0.317s ⇒ 句边界确实被标出来了),但**偶尔不换气** —— 那一刀的可听停顿就只剩 gap。
-    //    实测坐实:ep019 83.3s「是被人看见。→你呢?」成片只剩 **0.195s**(约 70 个边界里 1 处
-    //    ⇒ 正对"偶尔")。本值给每个组内句边界保一个下限(缺多少补多少)。
-    //    ⚠️ 只补到**下限**,不是统一值:自然呼吸 ≥ 本值的地方一个数都不动,保留模型起伏。
-    //    ⚠️ 是**模型属性**相关的经验值;换 profile / 换 `gap` 后要重看(量法同 group_gap_pad)。
-    //    ⚠️ 进 cmdVoice 的 cache key;改它会重跑 cmdVoice,但组级缓存仍全命中(只重装配)。
     min_sentence_gap: 0.45,
-    // 🔴 **含摘抄(「…」)的句子单独成组**(2026-10-11 立,用户「这句配音不够流畅」实证)。
-    //    group 模式一次请求塞 ≤3 句,注意力摊薄 ⇒ 长句/带引号的列举容易被**串读**:
-    //    同一句「馍分三等:「白、黄、黑,…」」在 3 句组里被读成"白**黑**黄黑"(多一个音节),
-    //    **单独成组则正确** —— 同参数同模型,只差"组里/单独"。摘抄句是全片最重的几句,
-    //    让它独占一次请求:防串读 + 质量更好。代价很小(短组 ≈50s vs 长组 ≈175s)。
-    //    ⚠️ 规则是"句子里有 「 或 」" —— 连**行内引词**(如"称得上「癖」")也会独占,只是多花几十秒。
-    //    `false` = 退回旧分组(只按 max_per_group 切)。
+    // 原始组诊断参数，不参与生产朗读单元的切分。
+    max_per_group: 3,
     isolate_quotes: true,
   },
   visual: {
@@ -225,6 +165,7 @@ export const EPISODE_DEFAULTS = {
     // 母题包 = style-pack 第 2 层「这一集拍什么」（一集锁一个、逐集轮换）。
     // 新集默认 sea（实测最稳的包）；包之间同级，色相统一由 COLOR_BASELINE 把守。
     motif_pack: 'sea',
+    min_clip_duration_s: 0,      // 0 不额外限制；可按正文分段配额筛掉短料。
     size: '864x1152',            // 生成尺寸:直接就是 3:4,与内容区同比,不裁切浪费
     canvas: '720x1280',          // 成片画布:9:16
     content_ratio: '3:4',        // 画面内容比例 —— 上下留黑边(对标实测 5/5)
@@ -252,7 +193,7 @@ export const EPISODE_DEFAULTS = {
     intro_hook_s: 1.0,           // 铺垫段兜底时长 —— 只在旁白里找不到栏目语时用
     intro_lead_s: 0,             // 铺垫段时长;0 = 自动锚定旁白里"今天分享的是"那句的起始时刻
     intro_slogan: '今天分享的是', // 栏目固定语(对标 0~1s 的顶部大字),改词组可换栏目名
-    intro_slogan_s: 1.0,         // 栏目语段时长
+    intro_slogan_s: 'auto',      // 用旁白实测时长，快闪从栏目语结束后开始。
     // 🔴 **书名大字开窗默认关闭 = 0**(2026-10-11 定案)。它是「纯黑打底 + 素材只叠进书名
     //    笔画里」(commands.mjs 的 [1:v]alphamerge → base 是 color=black),整段 1.6s
     //    平均亮度只有 3~6/255 —— 观感就是"黑屏上一点暗字",而书名前有快闪、后有识别段
@@ -407,6 +348,7 @@ export function run(command, args, options = {}) {
     cwd: options.cwd,
     env: { ...process.env, ...(options.env || {}) },
     timeout: options.timeout,
+    stdio: options.liveOutput ? ['ignore', 'inherit', 'pipe'] : undefined,
   });
   return {
     ok: result.status === 0,
@@ -471,7 +413,7 @@ export function defaultEpisode(name, title) {
     beats: EPISODE_DEFAULTS.beats,
     book: { name: '', author: '' },
     script: { ...EPISODE_DEFAULTS.script },
-    voice: { ...EPISODE_DEFAULTS.voice },
+    voice: { ...EPISODE_DEFAULTS.voice, sentence_overrides: [] },
     visual: { skin: EPISODE_DEFAULTS.visual.skin, ...EPISODE_DEFAULTS.visual, zoom: [...EPISODE_DEFAULTS.visual.zoom] },
     // 🔴 `audio` 块此前**整个不在 defaultEpisode 里** —— `glm init` 出来的 yaml 没有 audio:,
     //    ⇒ 垫底乐(audio.bgm)/ 开场音效(audio.sfx)/ 片尾留白(audio.tail_s)全部静默失效

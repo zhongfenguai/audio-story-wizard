@@ -58,8 +58,9 @@ const QR_FINDER = () => {
     await sleep(3500);
 
     // 抓码
-    const handle = await page.evaluateHandle(QR_FINDER);
-    const el = handle.asElement();
+    // 扫码成功会销毁登录页执行环境，抓码失败后继续检查跳转结果。
+    const handle = await page.evaluateHandle(QR_FINDER).catch(() => null);
+    const el = handle ? handle.asElement() : null;
     if (el) {
       const box = await el.boundingBox().catch(() => null);
       if (box) {
@@ -76,6 +77,7 @@ const QR_FINDER = () => {
     } else {
       console.log(`QR_NOT_FOUND round=${round}（可能已是登录态，继续检测）`);
     }
+    if (handle) await handle.dispose().catch(() => {});
 
     // 内层轮询：**原地等**，不许导航走 ——
     // 用户在 App 里确认登录时,登录态靠「当前页面自己跳转」种 cookie;

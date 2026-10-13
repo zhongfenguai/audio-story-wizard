@@ -623,7 +623,7 @@ class TestOpeningHookEvidenceDocumented(unittest.TestCase):
         rules = _read(RULES)
         self.assertIn('不做账号级固定', rules,
                       'writer-rules 丢了「开场句式不做账号级固定」这条正向口径')
-        allowed = ('撤', '旧版', '初版', '不存在', '升格', '~~', '> ')
+        allowed = ('撤', '旧版', '初版', '不存在', '升格', '~~', '> ', '不作为全账号固定')
         for path in (RULES, OPENING_DOC, TEXT):
             for line in _read(path).splitlines():
                 if '全账号固定' in line or '固定句式豁免' in line:
@@ -669,8 +669,8 @@ class TestEp010ArchFixesDocumented(unittest.TestCase):
     def test_sentence_edge_fix_is_documented(self):
         self.assertIn('def trim_edges', _read(SCRIPT), 'trim_edges 不在了')
         rb = _read(RUNBOOK)
-        for token in ('trim_edges', 'trim2'):
-            self.assertIn(token, rb, f'runbook 缺句边界口径的修正记录({token})')
+        for token in ('trim_edges', 'timing_source', 'samples'):
+            self.assertIn(token, rb, f'runbook 缺样本级时间轴契约({token})')
 
     def test_xfade_prerequisites_recorded(self):
         """xfade 那两条必需前提不写下来,下次改滤镜图必崩(本次实测连踩两遍)。"""
@@ -1533,10 +1533,9 @@ class TestGroupSeamGap(unittest.TestCase):
         """⑤ runbook + 新集模板 —— 跑一集只读 runbook,那里没有就永远不知道该调什么。"""
         self.assertIn('group_gap_pad', _read(TEMPLATE), '新集模板缺 group_gap_pad')
         rb = _read(RUNBOOK)
-        for kw in ('group_gap_pad', 'trim_edges', '中点', '呼吸'):
-            self.assertIn(kw, rb, f'runbook §3 的组接缝小节缺「{kw}」')
-        # 量法不能只给结论:口径必须是「跨边界的静音段全长」,否则会拿假值 0.212 当读数
-        self.assertIn('静音段全长', rb, 'runbook 没写「取跨边界的静音段全长为可听停顿」这条口径')
+        for kw in ('group_gap_pad', 'clause_gap', 'min_sentence_gap', '语义间隔', '样本数'):
+            self.assertIn(kw, rb, f'runbook 缺计划间隔契约「{kw}」')
+        self.assertIn('speech-plan.json', rb, '间隔必须来自统一朗读计划')
 
 
 class TestHookLengthFlashCouplingDocumented(unittest.TestCase):

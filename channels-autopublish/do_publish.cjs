@@ -1,16 +1,18 @@
 /**
  * 视频号发表（半自动第二段）—— 人工核对 publish.cjs 的预览后跑这一步。
  *
- *   node do_publish.cjs [--account "可燃冰冰冰-"] [--spec spec/epXXX.json]
+ *   node do_publish.cjs [--account "<账号名>"] [--spec spec/epXXX.json]
  *
- * 门控（点之前）：描述非空 + 「发表」在 + **视频标注 = 含AI生成内容**。
+ * 门控（点之前）：文案、书名、话题、封面、AI 标注、位置、排期及上传状态完整。
  * 校验（点之后）：跳到作品列表，且列表里出现本集描述开头 → 才算 OK；否则 exit 11。
  */
 const fs = require('fs');
 const path = require('path');
-const { connect, getPostPage, waitFormFrame, FORM_FRAME_RE } = require('./lib/cdp.cjs');
+const { connect, getPostPage, waitFormFrame } = require('./lib/cdp.cjs');
 const { sleep, safeScreenshot, findButtonIn } = require('./lib/ui.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME, FINDER_ID } = require('./lib/config.cjs');
+const { readForm, formErrors } = require('./lib/form.cjs');
+const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
 
 function argOf(name) {
   const i = process.argv.indexOf(name);
@@ -19,37 +21,44 @@ function argOf(name) {
   return v && !v.startsWith('--') ? v : true;
 }
 const SPEC_PATH = argOf('--spec');
-const SPEC = SPEC_PATH && SPEC_PATH !== true ? JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8')) : null;
+if (SPEC_PATH === true) throw new Error('SPEC_PATH_REQUIRED');
+let SPEC = SPEC_PATH ? resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8'))) : null;
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
+  // 不传 spec 时沿用同账号本次填表的目标，仍核对完整文案与排期。
+  if (!SPEC) {
+    const prepared = JSON.parse(fs.readFileSync(path.join(OUT, 'form_check.json'), 'utf8'));
+    if (prepared.account !== ACCOUNT_NAME) throw new Error('ACCOUNT_MISMATCH');
+    SPEC = resolveChannelsSpec(prepared.spec);
+  }
   console.log('─'.repeat(52));
   console.log(`  发表：${ACCOUNT_NAME}   finderId ${FINDER_ID}   端口 ${ACCOUNT.port}`);
   console.log('─'.repeat(52));
 
   const browser = await connect();
   const page = await getPostPage(browser);
-  await waitFormFrame(page);
-  const curFrame = () => page.frames().find((f) => FORM_FRAME_RE.test(f.url()));
+  const formFrame = await waitFormFrame(page);
+  const curFrame = () => formFrame;
 
-  // 点前门控
-  const gate = await curFrame().evaluate(() => {
-    const ed = document.querySelector('.input-editor');
-    const btns = [...document.querySelectorAll('button')].map((b) => (b.innerText || '').trim());
-    const mark = document.querySelector('.mark-tag-select .select-display');
-    return {
-      descLen: ed ? (ed.textContent || '').length : 0,
-      hasPublish: btns.includes('发表'),
-      markTag: mark ? (mark.innerText || '').trim() : null,
-    };
-  });
+  const cdp = await page.createCDPSession();
+  let gate;
+  try { gate = await readForm(cdp); }
+  finally { await cdp.detach(); }
   console.log('GATE', JSON.stringify(gate));
-  if (!gate.hasPublish) { console.error('NO_PUBLISH_BUTTON 先跑 publish.cjs'); process.exit(10); }
-  if (!gate.descLen) { console.error('DESC_EMPTY 描述为空，拒绝发表'); process.exit(10); }
-  if (gate.markTag !== '含AI生成内容') { console.error(`AI_DECLARE_MISSING 视频标注不是「含AI生成内容」（当前：${gate.markTag}），拒绝发表`); process.exit(10); }
+  const errors = formErrors(gate, SPEC, { requireNoLocation: true });
+  if (errors.length) { console.error('FORM_VERIFY_FAILED', errors.join(',')); await browser.disconnect(); process.exit(10); }
 
   const btn = await findButtonIn(curFrame(), '发表');
   if (!btn) { console.error('PUBLISH_BTN_LOST'); process.exit(10); }
+  const button = await btn.evaluate((element) => ({ disabled: !!element.disabled }));
+  if (button.disabled) { console.error('PUBLISH_BUTTON_DISABLED 上传或表单尚未就绪'); process.exit(10); }
+  if (process.argv.includes('--check-only')) {
+    fs.writeFileSync(path.join(OUT, 'publish_check.json'), JSON.stringify({ result: 'CHECK_OK', at: new Date().toISOString(), gate, button }, null, 2));
+    console.log('PUBLISH_CHECK_OK 已通过提交前校验，未点击发表');
+    await browser.disconnect();
+    return;
+  }
   await btn.click();
   console.log('CLICKED 发表');
 

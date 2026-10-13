@@ -26,7 +26,7 @@ class TestComplianceEvidence(unittest.TestCase):
         self.assertIn("form_check.json", src, 'publish.cjs 不再落 form_check.json —— 合规回读又只剩终端日志')
         anchor = "path.join(OUT, 'form_check.json')"
         self.assertIn(anchor, src, 'form_check.json 的写入点没了(改成别的落盘方式了?那同步改这条判据)')
-        payload = src[src.index(anchor):][:900]
+        payload = src[src.index('const evidence = {'):src.index(anchor)]
         for f in self.FIELDS:
             self.assertIn(f, payload, f'form_check.json 缺 {f} 字段')
 

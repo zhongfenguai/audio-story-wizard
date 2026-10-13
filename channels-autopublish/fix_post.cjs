@@ -9,6 +9,7 @@
  */
 const { connect, evalMain, clickByBox, navigate, resetTab, sleep } = require("./lib/rawcdp.cjs");
 const { PORT } = require('./lib/config.cjs');
+const { setSchedule } = require('./lib/schedule.cjs');
 
 /** 等微应用 iframe 真正挂上（src 属性永远停在 empty.html，只有内容文档 URL 是真的） */
 async function waitFrame(cdp, urlPart, timeoutMs = 45000) {
@@ -93,41 +94,10 @@ async function readForm(cdp) {
   console.log('3) 选「含AI生成内容」', JSON.stringify(r3.box || r3.err));
   await sleep(1200);
 
-  // 3. 定时（可选）
   if (WHEN) {
-    const [dp, tp] = WHEN.split(' ');
-    const [Y, M, D] = dp.split('-').map(Number);
-    const [HH, MM] = tp.split(':');
-    let r = await clickByBox(cdp, FORM_FRAME, fnBtnByText('定时'));
-    console.log('4) 点「定时」', JSON.stringify(r.box || r.err));
-    await sleep(1500);
-    r = await clickByBox(cdp, FORM_FRAME, `(d)=>{const i=[...d.querySelectorAll('input')].find(x=>(x.placeholder||'').includes('请选择发表时间'));return i?i.closest('.weui-desktop-picker__date'):null;}`);
-    console.log('5) 开日期面板', JSON.stringify(r.box || r.err));
-    await sleep(1200);
-    // 翻月
-    for (let i = 0; i < 20; i++) {
-      const hd = await evalMain(cdp, `(function(){const f=${FIND_FORM};const d=f&&f.contentDocument;if(!d)return "[]";const l=[...d.querySelectorAll('.weui-desktop-picker__panel__label')].map(e=>(e.innerText||'').trim());return JSON.stringify(l);})()`);
-      const arr = JSON.parse(hd);
-      const y = parseInt(arr[0]) || 0; const m = parseInt(arr[1]) || 0;
-      if (y === Y && m === M) break;
-      const next = (Y * 12 + M) > (y * 12 + m);
-      await clickByBox(cdp, FORM_FRAME, `(d)=>d.querySelector(${JSON.stringify(next ? '.weui-desktop-btn__icon__right' : '.weui-desktop-btn__icon__left')})`);
-      await sleep(600);
-    }
-    r = await clickByBox(cdp, FORM_FRAME, `(d)=>{const a=[...d.querySelectorAll('.weui-desktop-picker__table a')].find(e=>(e.innerText||'').trim()===${String(D)} && !e.className.includes('faded') && !e.className.includes('disabled'));return a||null;}`);
-    console.log('6) 选日', JSON.stringify(r.box || r.err));
-    await sleep(1000);
-    r = await clickByBox(cdp, FORM_FRAME, `(d)=>{const i=[...d.querySelectorAll('input')].find(x=>(x.placeholder||'').includes('请选择时间'));return i?i.closest('.weui-desktop-picker__dt'):null;}`);
-    console.log('7) 开时间面板', JSON.stringify(r.box || r.err));
-    await sleep(1200);
-    r = await clickByBox(cdp, FORM_FRAME, `(d)=>{const ol=d.querySelector('.weui-desktop-picker__time__hour');return ol?[...ol.querySelectorAll('li')].find(e=>(e.innerText||'').trim()===${JSON.stringify(HH)}):null;}`);
-    console.log('8) 选时', JSON.stringify(r.box || r.err));
-    await sleep(800);
-    r = await clickByBox(cdp, FORM_FRAME, `(d)=>{const ol=d.querySelector('[class*=picker__time__min]');return ol?[...ol.querySelectorAll('li')].find(e=>(e.innerText||'').trim()===${JSON.stringify(MM)}):null;}`);
-    console.log('9) 选分', JSON.stringify(r.box || r.err));
-    await sleep(1000);
-    await clickByBox(cdp, FORM_FRAME, `(d)=>d.querySelector('.input-editor')`);
-    await sleep(800);
+    const schedule = await setSchedule(cdp, WHEN);
+    console.log('SCHEDULE', JSON.stringify(schedule));
+    if (!schedule.ok) throw new Error('SCHEDULE_MISMATCH 回读与目标不符，拒绝提交');
   }
 
   // 3.2 封面：编辑弹窗 → 直接给图片 input 塞文件 → 确定
@@ -165,10 +135,12 @@ async function readForm(cdp) {
 
   const mid = await readForm(cdp);
   console.log('回读（提交前）', JSON.stringify(mid));
+  if (mid.markTag !== '含AI生成内容' || (WHEN && mid.schedule !== WHEN)) throw new Error('FORM_VERIFY_FAILED 标注或排期与目标不符，拒绝提交');
   if (NOSUBMIT) { console.log('NO_SUBMIT 已停在提交前'); cdp.close(); process.exit(0); }
 
   // 4. 发表
   const r4 = await clickByBox(cdp, FORM_FRAME, fnBtnByText('发表'));
+  if (!r4.ok) throw new Error('SUBMIT_CLICK_FAILED ' + JSON.stringify(r4));
   console.log('10) 点「发表」', JSON.stringify(r4.box || r4.err));
   let landed = false;
   for (let i = 0; i < 25; i++) { await sleep(2000); if (/post\/list/.test(await evalMain(cdp, 'location.href'))) { landed = true; break; } }

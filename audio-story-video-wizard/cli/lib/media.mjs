@@ -277,6 +277,11 @@ export function splitChineseCue(text, maxChars = 12) {
   const atoms = [];
   let buffer = '';
   for (const ch of clean) {
+    // 引文前的介绍语与原句分开，避免均分长句时切断引文中的年份或词组。
+    if (/[「『“]/.test(ch) && buffer) {
+      atoms.push(buffer);
+      buffer = '';
+    }
     buffer += ch;
     if (BREAK_AFTER.test(ch)) {
       atoms.push(buffer);
@@ -527,15 +532,48 @@ export function buildAss(cues, opts = {}) {
       if (s >= ws && s < we) s = we;
       if (e > ws && e <= we) e = ws;
     }
-    return e - s >= MIN_VISIBLE ? [s, e] : null;
+    // 独立短单元仍显示完整原窗；被开场大字裁出的短碎片继续隐藏。
+    const minimum = cue.unit_id && s === Number(cue.start) && e === Number(cue.end) ? 0 : MIN_VISIBLE;
+    return e > s && e - s >= minimum ? [s, e] : null;
   };
   for (const cue of cues) {
     const span = visibleSpan(cue);
     if (!span) continue;
     const start = assTime(span[0]);
     const end = assTime(span[1]);
-    if (cue.zh) lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${cue.zh}`);
-    if (cue.en) lines.push(`Dialogue: 0,${start},${end},EN,,0,0,0,,${cue.en}`);
+    if (cue.zh) {
+      let text = cue.zh;
+      if (cue.unit_id) {
+        // 显示换行保留同一时间窗，不能为了行长重新估算朗读时间。
+        const chars = Array.from(text);
+        const maxLines = Math.max(1, Number(opts.zhMaxLines || 2));
+        const length = Math.max(Number(opts.zhMaxChars || 12), Math.ceil(chars.length / maxLines));
+        const rows = [];
+        for (let index = 0; index < chars.length; index += length) rows.push(chars.slice(index, index + length).join(''));
+        const size = Math.min(zh, Math.floor((width - 80) / Math.min(length, chars.length)));
+        text = `{\\an2\\pos(${Math.round(width / 2)},${height - zhMargin})\\fs${size}}${rows.join('\\N')}`;
+      }
+      lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${text}`);
+    }
+    if (cue.en) {
+      let text = cue.en;
+      if (cue.unit_id) {
+        // 英文按词换行，保持与中文同窗；长语义单元不再靠切时间来挤进画面。
+        const words = text.split(/\s+/).filter(Boolean);
+        const target = Math.max(38, Math.ceil(text.length / 2));
+        const rows = [''];
+        for (const word of words) {
+          const row = rows.at(-1);
+          if (row && row.length + 1 + word.length > target && rows.length < 2) rows.push(word);
+          else rows[rows.length - 1] = row ? `${row} ${word}` : word;
+        }
+        const widest = Math.max(...rows.map((row) => row.length));
+        const size = Math.max(12, Math.min(en, Math.floor((width - 80) / (widest * 0.62))));
+        const bottom = height - enMargin + (rows.length > 1 ? 14 : 0);
+        text = `{\\an2\\pos(${Math.round(width / 2)},${bottom})\\fs${size}}${rows.join('\\N')}`;
+      }
+      lines.push(`Dialogue: 0,${start},${end},EN,,0,0,0,,${text}`);
+    }
   }
   return `${header.join('\n')}\n${lines.join('\n')}\n`;
 }

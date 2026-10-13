@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { run, loadEpisode, saveEpisode, readState, confirmedStages, stageTable, EPISODE_DEFAULTS, COLOR_BASELINE, SKILL_ROOT as SKILL_DIR, ttsPython, MOTIF_PACKS, buildTags } from './project.mjs';
 import { Cache, hashInputs, hashFile } from './cache.mjs';
+import { buildSpeechPlan, speechTimingErrors, productionSpeechMode } from './speech-plan.mjs';
 import {
   ffmpeg, probe, measureLoudness, measureBandLevel, freezeStats, parseSrt, buildSrt, buildAss,
   splitChineseCue, redistribute, listImages, imageMagic, ensure, assTime, gradeChain, TITLE_STYLE, BOOK_CARD,
@@ -49,6 +50,22 @@ function mkdirp(dir) {
 /** 安全地把路径塞进 `zsh -ic` 的命令串。 */
 function shQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+/** 三个下游入口共用计划校验，配置或文稿变化后不能沿用旧时间轴。 */
+function currentSpeechErrors(root, episode, stem, cues) {
+  const plan = readJson(path.join(root, 'audio', `${stem}.speech-plan.json`), null);
+  const errors = speechTimingErrors(plan, cues);
+  if (errors.length) return errors;
+  try {
+    const scriptFile = path.join(root, 'SCRIPT.md');
+    const narration = fs.existsSync(scriptFile)
+      ? plainText(parseScript(fs.readFileSync(scriptFile, 'utf8')).narration) : plan.source_text;
+    if (buildSpeechPlan(narration, episode.voice).hash !== plan.hash) {
+      errors.push('朗读计划与当前文稿或节奏配置不一致，请重跑 glm voice');
+    }
+  } catch (error) { errors.push(error.message); }
+  return errors;
 }
 
 /**
@@ -424,10 +441,14 @@ export function cmdVoice(root, args, log) {
   const emotion = episode.voice?.emotion || '';
   const speechRate = String(episode.voice?.speech_rate ?? 0);
   const v = episode.voice || {};
-  // 合成模式(2026-10-08 起产线默认 group):group = 按 `[+X]` 硬切分组(≈27 分钟/集),
-  // sentence = 逐句(≈50 分钟/集,时间戳最精确),whole = 整段一次(最快但偏差大,不用于成片)。
-  // 后端每请求固定 ~175s,压请求数是唯一有效提速手段;实测见 episodes/ep008/review/tts-mode-ab/。
-  const mode = String(v.mode || 'group');
+  // 生产模式由统一朗读计划驱动；存量模式写法在入口完成兼容解析。
+  const requestedMode = String(v.mode || EPISODE_DEFAULTS.voice.mode);
+  // 旧配置也进入统一计划，避免仅新建分集使用正确边界。
+  let mode = requestedMode;
+  if (engine === 'voicestudio') {
+    try { mode = productionSpeechMode(requestedMode); }
+    catch (error) { throw new CommandError(error.message); }
+  }
   const maxPerGroup = String(v.max_per_group ?? 3);
   // 🔴 组间接缝的呼吸补量(2026-10-10 立,用户反馈「停顿上听起来不舒服」):
   //    group × trim_edges 的交互 —— 组内句间自带模型呼吸(切片落在静音中点),
@@ -467,9 +488,30 @@ export function cmdVoice(root, args, log) {
   // atempo 改变 mp3/srt/timing 的内容,不进 key = 改了 pace 却命中旧产物 = 白改。
   const pace = Number(episode.voice?.pace ?? EPISODE_DEFAULTS.voice.pace);
   const paceS = String(pace);
-  const key = hashInputs('voice', [narration, engine, voiceName, rate, pitch, instruct, ref, String(cosySpeed), speaker, gap, emotion, speechRate, episode.voice?.profile_id || '', String(episode.voice?.speed ?? ''), String(episode.voice?.seed ?? ''), String(episode.voice?.num_step ?? ''), String(episode.voice?.guidance ?? ''), mode, maxPerGroup, groupGapPad, minSentenceGap, String(isolateQuotes), pauseTh, pauseTg, paceS, 'split-v6']);
+  const sentenceOverrides = v.sentence_overrides ?? EPISODE_DEFAULTS.voice.sentence_overrides;
+  if (!Array.isArray(sentenceOverrides)) throw new CommandError('voice.sentence_overrides 必须是对象列表');
+  if (sentenceOverrides.length && engine !== 'voicestudio') {
+    throw new CommandError('voice.sentence_overrides 仅支持 voicestudio');
+  }
+  // 局部节奏只影响装配产物，原始音频按合成文本和声音参数复用。
+  const overrideKey = sentenceOverrides.length ? [JSON.stringify(sentenceOverrides)] : [];
+  let speechPlan = null;
+  const planFile = path.join(root, 'audio', `${stem}.speech-plan.json`);
+  if (engine === 'voicestudio') {
+    try { speechPlan = buildSpeechPlan(narration, v); }
+    catch (error) { throw new CommandError(error.message); }
+    const planText = JSON.stringify(speechPlan, null, 2);
+    if (!fs.existsSync(planFile) || fs.readFileSync(planFile, 'utf8') !== planText) {
+      fs.writeFileSync(planFile, planText, 'utf8');
+    }
+    log.info(`朗读计划 ${speechPlan.units.length} 个语义单元，按单元合成与缓存`);
+  }
+  const voiceArtifacts = [mp3, srt, timing, ...(speechPlan ? [planFile] : [])];
+  const key = hashInputs('voice', [narration, engine, voiceName, rate, pitch, instruct, ref, String(cosySpeed), speaker, gap, emotion, speechRate, episode.voice?.profile_id || '', String(episode.voice?.speed ?? ''), String(episode.voice?.seed ?? ''), String(episode.voice?.num_step ?? ''), String(episode.voice?.guidance ?? ''), mode, maxPerGroup, groupGapPad, minSentenceGap, String(isolateQuotes), pauseTh, pauseTg, paceS, 'split-v6', ...overrideKey,
+    ...(speechPlan ? [speechPlan.hash, hashFile(path.join(SKILL_DIR, 'scripts', 'voicestudio_tts.py')),
+      hashFile(path.join(SKILL_DIR, 'scripts', 'regulate_pauses.py'))] : [])]);
   let generated = false;
-  if (!args.flags.force && cache.hits(key, [mp3, srt, timing])) {
+  if (!args.flags.force && cache.hits(key, voiceArtifacts)) {
     log.ok(`命中缓存,跳过合成(${path.relative(root, mp3)})`);
     // 🔴 磁盘上的产物上一轮**已经变速过了**(pace 在 cache key 里,改 pace 会 miss、会重走合成支),
     //    所以这里**什么都不能做** —— 再 atempo 一次就是"每重跑一次慢 18%"(见合成支里的长注释)。
@@ -540,6 +582,8 @@ export function cmdVoice(root, args, log) {
         '--gap', gap,
       ];
       pyArgs.push('--mode', mode);
+      pyArgs.push('--speech-plan', planFile);
+      if (sentenceOverrides.length) pyArgs.push('--sentence-overrides', JSON.stringify(sentenceOverrides));
       if (mode === 'group') {
         pyArgs.push('--max-per-group', maxPerGroup);
         pyArgs.push('--group-gap-pad', groupGapPad);
@@ -550,7 +594,7 @@ export function cmdVoice(root, args, log) {
         pyArgs.push('--pause-threshold', pauseTh);
         pyArgs.push('--pause-target', pauseTg || '0.35');
       }
-      const r = run(ttsPython(), pyArgs);
+      const r = run(ttsPython(), pyArgs, { liveOutput: true, env: { PYTHONUNBUFFERED: '1' } });
       if (!r.ok) throw new CommandError(`VoiceStudio TTS 失败:${r.stderr || r.error}`);
     } else {
       log.info(`edge-tts 合成中…(音色 ${voiceName} / 语速 ${rate} / ${cjkCount(narration)} 字)`);
@@ -567,12 +611,16 @@ export function cmdVoice(root, args, log) {
       if (!result.ok) throw new CommandError(`edge-tts 失败:${result.stderr || result.error}`);
     }
     // 变速只作用于新合成产物；缓存要等变速和时间轴同步完成后再提交。
-    applyVoicePace(mp3, srt, timing, pace, log);
+    if (!speechPlan) applyVoicePace(mp3, srt, timing, pace, log);
     generated = true;
   }
 
-  // 把 SRT 转成带时间戳的 cue 表,并夹掉重叠(edge-tts 的 cue 会轻微交叠)
-  const cues = parseSrt(fs.readFileSync(srt, 'utf8'));
+  // 语义单元保留样本级元数据；其他引擎从 SRT 派生时间轴。
+  const cues = speechPlan ? readJson(timing, []) : parseSrt(fs.readFileSync(srt, 'utf8'));
+  if (speechPlan) {
+    const errors = speechTimingErrors(speechPlan, cues);
+    if (errors.length) throw new CommandError(errors.join('\n'));
+  }
   if (!cues.length) throw new CommandError('edge-tts 没有产出字幕 —— 无法对轴');
   for (let i = 0; i < cues.length - 1; i++) {
     if (cues[i].end > cues[i + 1].start) cues[i].end = cues[i + 1].start;
@@ -584,7 +632,7 @@ export function cmdVoice(root, args, log) {
   }
 
   const info = probe(mp3);
-  if (generated) cache.put(key, { mp3, engine, voice: voiceName, rate, chars: cjkCount(narration) }, [mp3, srt, timing]);
+  if (generated) cache.put(key, { mp3, engine, voice: voiceName, rate, chars: cjkCount(narration) }, voiceArtifacts);
   const chars = cjkCount(narration);
   const measured = info.duration ? (chars / info.duration) * 60 : 0;
   log.ok(`配音完成:${info.duration.toFixed(1)}s · ${cues.length} 句 · 实测 ${measured.toFixed(0)} 字/分`);
@@ -647,6 +695,8 @@ export function cmdVisual(root, args, log) {
   const budget = log.budget;
   mkdirp(path.join(root, 'visual'));
   const imagesDir = path.join(root, 'visual', 'images');
+  const clipsDir = path.join(root, 'visual', 'clips');
+  const clipCount = fs.existsSync(clipsDir) ? fs.readdirSync(clipsDir).filter((file) => file.endsWith('.mp4')).length : 0;
   const size = episode.visual?.size || '768x1344';
   const narrative = [];
 
@@ -698,7 +748,9 @@ export function cmdVisual(root, args, log) {
     ].join('\n')),
   ].filter((line) => line !== '').join('\n'), 'utf8');
   log.ok(`底图提示词已写入:${path.relative(root, path.join(root, 'visual', 'prompts.md'))}(${prompts.length} 条)`);
-  if (isDraft) log.warn('提示词是草稿 —— 请先按节拍改写 `prompts.json` 里的 scene,再出图');
+  if (isDraft && (!clipCount || args.flags.api || args.flags.placeholder)) {
+    log.warn('提示词是草稿 —— 请先按节拍改写 `prompts.json` 里的 scene,再出图');
+  }
 
   if (args.flags.placeholder) {
     fs.mkdirSync(imagesDir, { recursive: true });
@@ -810,7 +862,8 @@ export function cmdVisual(root, args, log) {
     log.info(`底图 ${images.length}/${budget.images} 张`);
     for (const b of bad) log.warn(`魔数(${b.magic})与后缀(.${b.ext})不符:${b.file} —— 下游 ffmpeg 与质检会误判`);
   } else {
-    log.info('还没有底图。三种出图方式:--placeholder(跑通用)/ --api(智谱)/ 手动按 prompts.md 生成后放进 visual/images/');
+    if (clipCount) log.ok(`实拍素材已准备:${clipCount} 段 visual/clips/，按本集实拍方案继续`);
+    else log.info('还没有底图。三种出图方式:--placeholder(跑通用)/ --api(智谱)/ 手动按 prompts.md 生成后放进 visual/images/');
   }
   return 0;
 }
@@ -828,10 +881,18 @@ export function cmdSubtitle(root, args, log) {
 
   const maxChars = Number(episode.subtitle?.max_chars || 12);
   const bilingual = episode.subtitle?.bilingual !== false;
+  const semantic = rawCues.some((cue) => cue.timing_source === 'samples');
+  if (semantic) {
+    const errors = currentSpeechErrors(root, episode, stem, rawCues);
+    if (errors.length) throw new CommandError(errors.join('\n'));
+  } else if (episode.voice?.engine === 'voicestudio') {
+    throw new CommandError('旧配音使用估算时间轴，请先重跑 glm voice 生成语义朗读计划');
+  }
 
-  // 中文按 ≤maxChars 重切,时间按字数比例分配
+  // 语义单元保持完整时间窗；其他引擎沿用原有短字幕分配。
   const rawZh = [];
   for (const cue of rawCues) {
+    if (semantic) { rawZh.push({ ...cue }); continue; }
     const parts = splitChineseCue(cue.text, maxChars);
     if (!parts.length) continue;
     for (const piece of redistribute(cue, parts)) rawZh.push(piece);
@@ -843,10 +904,10 @@ export function cmdSubtitle(root, args, log) {
   for (const cue of rawZh) {
     const prev = zhCues[zhCues.length - 1];
     if (!prev) { zhCues.push({ ...cue }); continue; }
-    if (cue.end - cue.start < MIN_DUR && cue.start - prev.end > 0.05) {
+    if (!semantic && cue.end - cue.start < MIN_DUR && cue.start - prev.end > 0.05) {
       cue.start = Math.max(prev.end + 0.02, cue.end - MIN_DUR);
     }
-    if (cue.end - cue.start < MIN_DUR && (prev.text.length + cue.text.length) <= maxChars * 2) {
+    if (!semantic && cue.end - cue.start < MIN_DUR && (prev.text.length + cue.text.length) <= maxChars * 2) {
       prev.text += cue.text;
       prev.end = cue.end;
       continue;
@@ -854,7 +915,8 @@ export function cmdSubtitle(root, args, log) {
     zhCues.push({ ...cue });
   }
 
-  const cues = zhCues.map((cue) => ({ start: cue.start, end: cue.end, zh: stripCuePunct(cue.text), en: '' }));
+  const cues = zhCues.map((cue) => ({ start: cue.start, end: cue.end, zh: stripCuePunct(cue.text), en: '',
+    ...(semantic ? { unit_id: cue.unit_id, sentence_id: cue.sentence_id, speech_plan_hash: cue.speech_plan_hash } : {}) }));
 
   // 英文:优先读 agent/人工写好的对照文件
   // 🔴 **对齐口径见 alignEnglishByZh —— 句数漂了不再整份静默丢弃**(2026-10-12 ep017/ep019 实案):
@@ -945,6 +1007,8 @@ export function cmdSubtitle(root, args, log) {
     duration: actualDuration,
     titleFrom,
     suppress,
+    zhMaxChars: maxChars,
+    zhMaxLines: Number(episode.subtitle?.max_lines || 2),
   }), 'utf8');
   if (introHeadS > 0) {
     log.info(`开场片头 ${introHeadS.toFixed(1)}s(铺垫 ${layout.leadS.toFixed(1)} + 栏目语 ${layout.sloganS.toFixed(1)}`
@@ -956,7 +1020,7 @@ export function cmdSubtitle(root, args, log) {
 
   // 校验:过长 / 过短(闪烁) / 英文缺行
   // 超过 hardLimit(maxChars+2)才算越界 —— 对标实测最长 14 字,13~14 字的自然短语是允许的
-  const tooLong = cues.filter((c) => c.zh.length > maxChars + 2);
+  const tooLong = cues.filter((c) => c.zh.length > (maxChars + 2) * (semantic ? Number(episode.subtitle?.max_lines || 2) : 1));
   const flicker = cues.filter((c) => c.end - c.start < 0.35);
   log.ok(`字幕已生成:${cues.length} 句 · 中文 ${path.relative(root, zhSrt)} · ASS ${path.relative(root, assFile)}`);
   // 节奏按音频实际时长算,不是按目标时长 —— 否则统计会骗人
@@ -1264,6 +1328,10 @@ export function cmdAssemble(root, args, log) {
   //    `glm check` ②c 保留作双保险(万一自动重建被跳过,判据仍会把成片拦下来)。
   const subTimingF = path.join(root, 'subtitles', `${stem}.timing.json`);
   const voiceTimingF = path.join(root, 'audio', `${stem}.timing.json`);
+  if (episode.voice?.engine === 'voicestudio') {
+    const errors = currentSpeechErrors(root, episode, stem, readJson(voiceTimingF, []));
+    if (errors.length) throw new CommandError(errors.join('\n'));
+  }
   if (fs.existsSync(voiceTimingF)) {
     const stale = !fs.existsSync(ass)
       || !fs.existsSync(subTimingF)
@@ -1275,6 +1343,9 @@ export function cmdAssemble(root, args, log) {
     }
   }
   if (!fs.existsSync(ass)) throw new CommandError('没有字幕 —— 先跑 `glm subtitle`');
+  const syncErrors = subtitleSyncErrors({ voiceTimingFile: voiceTimingF, subTimingFile: subTimingF,
+    voiceTiming: readJson(voiceTimingF, []), subTiming: readJson(subTimingF, []) });
+  if (syncErrors.length) throw new CommandError(syncErrors.join('\n'));
   const subtitleErrors = bilingualSubtitleErrors({
     bilingual: episode.subtitle?.bilingual ?? true,
     assText: fs.readFileSync(ass, 'utf8'),
@@ -2382,9 +2453,9 @@ export function cmdAssemble(root, args, log) {
       foutSt = Math.max(0, avail - fout);
     }
     const srcDur = probe(bgmFile).duration || 0;
-    if (srcDur && srcDur < dur - 0.2) {
-      log.warn(`BGM「${path.basename(bgmFile)}」只有 ${srcDur.toFixed(1)}s,第 ${i + 1} 段要 ${dur.toFixed(1)}s`
-        + ' → 尾段会没声音。换更长的曲子,或把该段截止时间提前。');
+    const repeatBgm = srcDur > 0 && srcDur < dur - 0.2;
+    if (repeatBgm) {
+      log.info(`BGM「${path.basename(bgmFile)}」原长 ${srcDur.toFixed(1)}s，循环填满第 ${i + 1} 段 ${dur.toFixed(1)}s`);
     }
     // 「结尾去人声」2026-10-08:垫底乐如果**自带人声哼唱**,旁白一停它就独奏露出来(用户听到的
     // 结尾"呵呵")。换曲是下策 —— 用户在听的是这首曲子。正解是**只切掉人声所在频段**
@@ -2420,7 +2491,8 @@ export function cmdAssemble(root, args, log) {
         + `adelay=${Math.round(start * 1000)}:all=1[bgm${i}]`);
     }
     sfxLabels.push(`[bgm${i}]`);
-    inputs.push('-i', bgmFile);
+    // 输入重复只补足曲目长度，段内裁剪与片尾去人声、淡出仍使用完整成片时间轴。
+    inputs.push(...(repeatBgm ? ['-stream_loop', '-1'] : []), '-i', bgmFile);
     log.info(`BGM 第 ${i + 1} 段:${path.basename(bgmFile)} @${start.toFixed(1)}s→${stop.toFixed(1)}s`
       + ` (${dur.toFixed(1)}s,vol ${bgmVol})`
       + (dvOn ? ` · 留白段去人声 ${dvLo}~${dvHi}Hz(交叉 ${dvXf}s @${total.toFixed(1)}s)` : '')
@@ -2509,9 +2581,20 @@ export function cmdAssemble(root, args, log) {
  *    并组 0.176/字);其余句子只 warning —— 引号收尾句(ep011/016 实测 0.31~0.36s/字)
  *    可能是收尾拖长,归人耳,不能一棍子打死。
  */
-export function voiceOnsetErrors({ timing, lateOf }) {
+export function voiceOnsetErrors({ timing, lateOf, silences }) {
   const errors = [];
   const warnings = [];
+  const spans = Array.isArray(silences) ? [...silences] : [];
+  const voiceStart = spans[0]?.[0] <= 0.03 ? spans.shift()[1] : 0;
+  const [gapStart, gapEnd] = spans[0] || [];
+  const followingEnd = spans[1]?.[0] ?? Number(timing?.[0]?.end);
+  // 成品缓存也要检查孤立短声，防止起声已包含异常时误判为对齐正常。
+  if (gapStart - voiceStart >= 0.02 && gapStart - voiceStart <= 0.15
+      && gapEnd - gapStart >= 0.20 && gapEnd <= 1.5 && followingEnd - gapEnd >= 0.20) {
+    errors.push(`配音开头存在疑似前导短声(${voiceStart.toFixed(3)}~${gapStart.toFixed(3)}s，`
+      + `随后静音 ${(gapEnd - gapStart).toFixed(3)}s)；听审原始组配音并换 seed 重配，`
+      + '再重建配音时间轴、字幕和预览');
+  }
   if (!Array.isArray(timing) || timing.length <= 3 || typeof lateOf !== 'function') {
     return { errors, warnings };
   }
@@ -2598,7 +2681,10 @@ export function bilingualSubtitleErrors({ bilingual, assText, subTiming }) {
 export function subtitleSyncErrors({ voiceTimingFile, subTimingFile, voiceTiming, subTiming }) {
   const out = [];
   if (!Array.isArray(voiceTiming) || !voiceTiming.length) return out;
-  if (!Array.isArray(subTiming) || !subTiming.length) return out;
+  const semantic = voiceTiming.some((cue) => cue.timing_source === 'samples');
+  if (!Array.isArray(subTiming) || !subTiming.length) {
+    return semantic ? ['语义配音缺少对应字幕时间轴，请重跑 glm subtitle'] : out;
+  }
   try {
     if (fs.statSync(subTimingFile).mtimeMs < fs.statSync(voiceTimingFile).mtimeMs - 1000) {
       out.push('字幕比配音旧(subtitles/timing.json 早于 audio/timing.json)'
@@ -2607,6 +2693,17 @@ export function subtitleSyncErrors({ voiceTimingFile, subTimingFile, voiceTiming
     }
   } catch {
     // 文件缺失交给别的判据报,这里不重复
+  }
+  if (semantic) {
+    const mismatch = voiceTiming.length !== subTiming.length || voiceTiming.some((voice, index) => {
+      const sub = subTiming[index];
+      return !sub || sub.unit_id !== voice.unit_id || sub.speech_plan_hash !== voice.speech_plan_hash
+        || sub.zh !== stripCuePunct(voice.text) || Math.abs(Number(sub.start) - Number(voice.start)) > 0.01
+        || Math.abs(Number(sub.end) - Number(voice.end)) > 0.01
+        || !Number.isFinite(Number(sub.start)) || !Number.isFinite(Number(sub.end));
+    });
+    if (mismatch) out.push('字幕与语义配音的单元或时间窗不一致，请重跑 glm subtitle');
+    return out;
   }
   const subStarts = subTiming.map((c) => Number(c.start) || 0);
   const orphans = voiceTiming.filter((s) => {
@@ -2768,7 +2865,17 @@ export function cmdCheck(root, args, log) {
         warnings.push(`句内停顿判据未能执行:${(r.stderr || r.error || '').slice(0, 160)}`);
       } else {
         const tol = pauseTh * 1.2;
-        const bad = (d.hits || []).filter((h) => h.dur_s > tol);
+        const preserveTexts = new Set((episode.voice?.sentence_overrides || [])
+          .filter((rule) => rule.preserve_pauses === true)
+          .map((rule) => rule.text.replace(/\s+/g, '')));
+        const pauseCues = readJson(audioTiming, []);
+        const isPreserved = (h) => pauseCues[h.sent]?.preserve_pauses === true
+          || preserveTexts.has(String(pauseCues[h.sent]?.text || '').replace(/\s+/g, ''));
+        const checked = (d.hits || []).filter((h) => !isPreserved(h));
+        const bad = checked.filter((h) => h.dur_s > tol);
+        if (preserveTexts.size) {
+          log.info(`局部停顿保留:${(d.hits || []).filter(isPreserved).length} 处按句子配置豁免规整检查`);
+        }
         log.info(`句内停顿 >${pauseTh}s:${bad.length} 处(最长 ${(d.max_s || 0).toFixed(2)}s,`
           + `阈值 ${pauseTh}s / 容差 ${tol.toFixed(2)}s)`);
         if (bad.length) {
@@ -2793,7 +2900,9 @@ export function cmdCheck(root, args, log) {
   //   那个差值恒等于插入的 gap,会把塌陷整个掩盖掉)。扫 audio/<stem>.mp3(纯配音) ——
   //   成片有 BGM 垫底,静音检不出来。
   // ⚠️ 只判 group 模式(其余模式本就逐组裁首尾,没有"组接缝"这回事),且只判 warning。
-  const seamMode = String(episode.voice?.mode || 'group');
+  const seamTiming = readJson(path.join(root, 'audio', `${stem}.timing.json`), []);
+  const seamMode = seamTiming.some((cue) => cue.timing_source === 'samples')
+    ? 'semantic' : String(episode.voice?.mode || 'group');
   if (seamMode === 'group' && fs.existsSync(audioFile)) {
     const seamCues = readJson(path.join(root, 'audio', `${stem}.timing.json`), []);
     if (seamCues.length >= 4) {
@@ -2862,8 +2971,9 @@ export function cmdCheck(root, args, log) {
   const subTiming = readJson(path.join(root, 'subtitles', `${stem}.timing.json`), []);
   if (!subTiming.length) errors.push('没有字幕时间戳 —— 成片可能没有字幕');
   const maxChars = Number(episode.subtitle?.max_chars || 12);
-  const over = subTiming.filter((c) => c.zh && c.zh.length > maxChars + 2);
-  if (over.length) errors.push(`${over.length} 句字幕超过 ${maxChars} 字,可能越出画面`);
+  const over = subTiming.filter((c) => c.zh && c.zh.length > (maxChars + 2)
+    * (c.unit_id ? Number(episode.subtitle?.max_lines || 2) : 1));
+  if (over.length) errors.push(`${over.length} 句字幕超过配置的行数与行长容量,可能越出画面`);
   const flicker = subTiming.filter((c) => c.end - c.start < 0.35);
   if (flicker.length) warnings.push(`${flicker.length} 句短于 0.35s,会闪烁`);
   if (episode.subtitle?.bilingual !== false) {
@@ -2875,6 +2985,9 @@ export function cmdCheck(root, args, log) {
   //    用户听到的"那句有点抖"和结尾"呵呵"都属此类 —— 机器能判就必须判,别留给下一集。
   //    ① 配音时间轴里的空句(纯引号/标点):不发音却占时间 → 紧跟那句人声比字幕晚到(实测 0.77s)。
   const voiceTiming = readJson(path.join(root, 'audio', `${stem}.timing.json`), []);
+  if (episode.voice?.engine === 'voicestudio') {
+    errors.push(...currentSpeechErrors(root, episode, stem, voiceTiming));
+  }
   const emptyCues = voiceTiming.filter((s) => !/[\u4e00-\u9fffA-Za-z0-9]/.test(String(s?.text ?? '')));
   if (emptyCues.length) {
     const waste = emptyCues.reduce((n, s) => n + (Number(s.end) - Number(s.start)), 0);
@@ -2938,7 +3051,7 @@ export function cmdCheck(root, args, log) {
       const hit = silences.find(([a, b]) => a - 0.03 <= t && t <= b + 0.03);
       return hit ? Math.max(0, hit[1] - t) : 0;
     };
-    const onset = voiceOnsetErrors({ timing: voiceForAlign, lateOf });
+    const onset = voiceOnsetErrors({ timing: voiceForAlign, lateOf, silences });
     errors.push(...onset.errors);
     warnings.push(...onset.warnings);
   }
@@ -3508,28 +3621,24 @@ export function cmdFeedback(root, args, log) {
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
 
   // 阶段间隔含等待时间,不等于纯工时 —— 只作节奏参考,真实工时由 --hours 提供
-  const gaps = [];
-  for (let i = 1; i < history.length; i++) {
-    const prev = Date.parse(history[i - 1].at);
-    const cur = Date.parse(history[i].at);
-    if (!Number.isFinite(prev) || !Number.isFinite(cur) || cur < prev) continue;
-    gaps.push({
-      from: history[i - 1].stage,
-      to: history[i].stage,
-      status: history[i].status,
-      note: history[i].note || '',
-      minutes: Number(((cur - prev) / 60000).toFixed(1)),
-    });
-  }
+  // 历史项是阶段状态事件，返工会为下游追加撤销记录，不能据此推断阶段跳转。
+  const events = history.map((entry, index) => {
+    const prev = index ? Date.parse(history[index - 1].at) : Date.parse(entry.at);
+    const cur = Date.parse(entry.at);
+    return { ...entry, minutes: Number.isFinite(cur - prev) && cur >= prev
+      ? Number(((cur - prev) / 60000).toFixed(1)) : 0 };
+  });
 
   const stem = epStem(episode);
   const images = listImages(path.join(root, 'visual', 'images'));
+  const clipsDir = path.join(root, 'visual', 'clips');
+  const clipCount = fs.existsSync(clipsDir) ? fs.readdirSync(clipsDir).filter((file) => /\.(mp4|mov)$/i.test(file)).length : 0;
   const inventory = [
     ['SCRIPT.md', fs.existsSync(path.join(root, 'SCRIPT.md'))],
     [`audio/${stem}.mp3`, fs.existsSync(path.join(root, 'audio', `${stem}.mp3`))],
     [`audio/${stem}.timing.json`, fs.existsSync(path.join(root, 'audio', `${stem}.timing.json`))],
     [`subtitles/${stem}.ass`, fs.existsSync(path.join(root, 'subtitles', `${stem}.ass`))],
-    [`visual/images(${images.length} 张)`, images.length > 0],
+    [clipCount ? `visual/clips(${clipCount} 段)` : `visual/images(${images.length} 张)`, clipCount > 0 || images.length > 0],
     ['renders/preview.mp4', fs.existsSync(path.join(root, 'renders', 'preview.mp4'))],
     [`renders/${stem}.mp4`, fs.existsSync(path.join(root, 'renders', `${stem}.mp4`))],
   ];
@@ -3585,9 +3694,9 @@ export function cmdFeedback(root, args, log) {
     '',
     '### 阶段记录',
     '',
-    '| 离开 | 进入 | 状态 | 间隔(分钟) | 备注 |',
-    '|---|---|---|---|---|',
-    ...gaps.map((g) => `| ${g.from} | ${g.to} | ${g.status} | ${g.minutes} | ${g.note} |`),
+    '| 阶段 | 记录状态 | 距上次记录(分钟) | 备注 |',
+    '|---|---|---|---|',
+    ...events.map((event) => `| ${event.stage} | ${event.status} | ${event.minutes} | ${event.note || ''} |`),
     '',
     '> ⚠️ 间隔含等待时间,只反映节奏,**不等于纯工时**。',
     '',
@@ -3736,10 +3845,13 @@ export function cmdPool(root, args, log) {
   const minClips = Number(episode.visual?.min_clip_count ?? MIN_CLIP_COUNT);
   const need = Number(args.flags.n ?? minClips);
   if (!Number.isInteger(need) || need < 0) throw new CommandError('--n 必须是非负整数');
+  const minDuration = Number(args.flags['min-duration'] ?? episode.visual?.min_clip_duration_s ?? 0);
+  if (!Number.isFinite(minDuration) || minDuration < 0) throw new CommandError('--min-duration 必须是非负有限数字');
   const packAudit = auditMotifPack(pack);
   if (packAudit.errors.length) throw new CommandError(packAudit.errors.join('\n'));
   const clipDir = mkdirp(path.join(root, 'visual', 'clips'));
   const existing = new Set(fs.readdirSync(clipDir).filter((f) => f.endsWith('.mp4')));
+  const excluded = new Set([...existing, ...String(args.flags.exclude || '').split(',').map((file) => file.trim()).filter(Boolean)]);
   const want = Math.max(0, need - existing.size);
 
   const pd = poolDir(pack);
@@ -3759,8 +3871,20 @@ export function cmdPool(root, args, log) {
   const { cache: colorCache } = poolColorCache(pack, (abs) => measureColor(abs));
   const colorOk = (e) => colorVerdict(colorCache[e.file]).ok;
   const res = pickForEpisode({
-    pack, need: want, ledgerText: before, episode: stem, exclude: existing, colorOk,
+    pack, need: want, ledgerText: before, episode: stem, exclude: excluded, colorOk,
+    durationOk: minDuration > 0 ? (entry) => {
+      try { return probe(entry.abs).duration >= minDuration; } catch { return false; }
+    } : undefined,
+    hueOf: (entry) => colorCache[entry.file]?.hue,
+    maxSpread: COLOR_BASELINE.max_spread,
+    fixedHues: [...existing].map((file) => colorCache[file]?.hue),
   });
+
+  if (res.tooShort) log.warn(`${res.tooShort} 条素材短于 ${minDuration}s 或无法读取，已在取料前排除`);
+  if (res.picked.length) {
+    const hues = res.picked.map((entry) => colorCache[entry.file].hue);
+    log.info(`本集素材色相跨度 ${(Math.max(...hues) - Math.min(...hues)).toFixed(1)}°(上限 ${COLOR_BASELINE.max_spread}°)`);
+  }
 
   if (res.outOfWindow) {
     log.warn(`池子 ${pack} 里 ${res.outOfWindow} 条**不在账号色域窗口**（${COLOR_BASELINE.hue[0]}~${COLOR_BASELINE.hue[1]}°），已跳过 —— `

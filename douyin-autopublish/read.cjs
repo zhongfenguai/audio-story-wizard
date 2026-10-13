@@ -9,7 +9,7 @@
  *    （注：数据中心部分接口官方前端用 POST 调用，故本工具有少量只读 POST，
  *      它们只做查询，不会改变账号状态。）
  *
- * 依赖：先跑 `HEADLESS=0 node serve.cjs` 把常驻浏览器起起来（登录态在 profile 里）
+ * 依赖：先跑 `node serve.cjs --headless`，复用 profile 中的登录态。
  *
  * 用法：
  *   node read.cjs hot    [--top 20] [--json]                        # 抖音热榜
@@ -529,7 +529,7 @@ async function cmdHotVideos(browser) {
 (async () => {
   const browser = await connect().catch(() => null);
   if (!browser) {
-    console.error('连不上浏览器。先运行: HEADLESS=0 node serve.cjs');
+    console.error('连不上浏览器。先运行: node serve.cjs --headless');
     process.exit(2);
   }
   const auth = await getAuthCookies(browser);

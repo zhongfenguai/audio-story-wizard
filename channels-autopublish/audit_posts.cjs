@@ -9,6 +9,7 @@ const path = require('path');
 const { connect } = require('./lib/cdp.cjs');
 const { sleep } = require('./lib/ui.cjs');
 const { ACCOUNT_NAME } = require('./lib/config.cjs');
+const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
 
 const LIST_URL = 'https://channels.weixin.qq.com/platform/post/list';
 const SPEC_DIR = path.join(__dirname, 'spec');
@@ -17,7 +18,7 @@ function loadTargets() {
   const out = [];
   for (const f of fs.readdirSync(SPEC_DIR)) {
     if (!f.endsWith('.json')) continue;
-    const s = JSON.parse(fs.readFileSync(path.join(SPEC_DIR, f), 'utf8'));
+    const s = resolveChannelsSpec(JSON.parse(fs.readFileSync(path.join(SPEC_DIR, f), 'utf8')));
     out.push({ ep: f.replace('.json', ''), prefix: s.desc.slice(0, 10), want: s.shortTitle });
   }
   out.push({ ep: 'ep014', prefix: '「一道门，隔着两个世界', want: '一道门，隔开了他和她一辈子' });

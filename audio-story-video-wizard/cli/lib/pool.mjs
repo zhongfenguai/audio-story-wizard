@@ -76,8 +76,11 @@ export function listPool(pack) {
  * @param {string} o.episode     本集集数（如 ep012）
  * @param {Set<string>} [o.exclude] 额外排除的文件名（本集 clips/ 里已有的）
  * @param {(e: {file: string}) => boolean} [o.colorOk] 单条是否落在账号色域窗口；缺省 = 不判色
+ * @param {(e: {abs: string}) => boolean} [o.durationOk] 单条片长是否够用；缺省 = 不限制
+ * @param {(e: object) => number} [o.hueOf] 素材色相；配合 maxSpread 控制整集跨度
+ * @param {number} [o.maxSpread] 整集色相跨度上限
  */
-export function pickForEpisode({ pack, need, ledgerText = '', episode = '', exclude = new Set(), colorOk }) {
+export function pickForEpisode({ pack, need, ledgerText = '', episode = '', exclude = new Set(), colorOk, durationOk, hueOf, maxSpread, fixedHues = [] }) {
   const { entries, missingLedger, files } = listPool(pack);
   // 源 id → 用过它的集（排除 `pool` 这个「还在池子里」的伪集）
   const usedBy = new Map();
@@ -92,20 +95,23 @@ export function pickForEpisode({ pack, need, ledgerText = '', episode = '', excl
   const avail = entries.filter((e) => !exclude.has(e.file));
   const inWindow = colorOk ? avail.filter((e) => colorOk(e)) : avail;
   const dropped = avail.length - inWindow.length;
+  // 片长是准入条件，先过滤再区分新料与复用料，不能用短新料挤掉合格长料。
+  const eligible = durationOk ? inWindow.filter(durationOk) : inWindow;
   const fresh = [];
   const reused = [];
-  for (const e of inWindow) {
+  for (const e of eligible) {
     const others = [...(usedBy.get(String(e.id).trim()) || [])].filter((x) => x !== episode);
     if (others.length) reused.push({ ...e, reusedIn: others });
     else fresh.push({ ...e, reusedIn: null });
   }
-  const picked = chooseFromPool({ fresh, reused, need });
+  const picked = chooseFromPool({ fresh, reused, need, hueOf, maxSpread, fixedHues });
   return {
     picked,
     poolSize: entries.length,
     freshCount: fresh.length,
     reusedCount: reused.length,
     outOfWindow: dropped,
+    tooShort: inWindow.length - eligible.length,
     shortfall: Math.max(0, need - picked.length),
     missingLedger,
     files,
@@ -118,7 +124,35 @@ export function pickForEpisode({ pack, need, ledgerText = '', episode = '', excl
  * @param {{fresh: Array, reused: Array, need: number}} o
  * @returns {Array} picked
  */
-export function chooseFromPool({ fresh = [], reused = [], need = 0 }) {
+export function chooseFromPool({ fresh = [], reused = [], need = 0, hueOf, maxSpread, fixedHues = [] }) {
+  if (hueOf && Number.isFinite(maxSpread)) {
+    const entries = [...fresh, ...reused];
+    const fixed = fixedHues.filter(Number.isFinite);
+    const starts = [...new Set([...entries.map(hueOf), ...fixed].filter(Number.isFinite))].sort((a, b) => a - b);
+    const freshSet = new Set(fresh);
+    let best = [];
+    let bestFresh = -1;
+    let bestSpan = Infinity;
+    // 单条合格仍可能整集跨色域；比较候选窗口，先凑足，再保新料和更小跨度。
+    for (const lower of starts) {
+      if (fixed.some((hue) => hue < lower || hue > lower + maxSpread)) continue;
+      const inWindow = (entry) => {
+        const hue = hueOf(entry);
+        return Number.isFinite(hue) && hue >= lower && hue <= lower + maxSpread;
+      };
+      const picked = chooseFromPool({ fresh: fresh.filter(inWindow), reused: reused.filter(inWindow), need });
+      const freshCount = picked.filter((entry) => freshSet.has(entry)).length;
+      const hues = [...picked.map(hueOf), ...fixed];
+      const span = hues.length ? Math.max(...hues) - Math.min(...hues) : 0;
+      if (picked.length > best.length || (picked.length === best.length
+          && (freshCount > bestFresh || (freshCount === bestFresh && span < bestSpan)))) {
+        best = picked;
+        bestFresh = freshCount;
+        bestSpan = span;
+      }
+    }
+    return best;
+  }
   const picked = fresh.slice(0, need);
   const shortfall = Math.max(0, need - picked.length);
   if (shortfall) picked.push(...reused.slice(0, shortfall));

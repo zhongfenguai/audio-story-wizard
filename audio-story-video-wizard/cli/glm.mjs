@@ -663,11 +663,12 @@ function printHelp() {
 
   script [--pack-only|--force]      出 SCRIPT.md 骨架 / 自检文稿(字数·节拍·禁用项)
   voice  [--force]                  按 voice.engine 配音 + 分句时间戳(默认 VoiceStudio)
-  pool   [--pack sea] [--n 6] [--dry-run]
+  pool   [--pack sea] [--n 6] [--min-duration 20] [--dry-run]
                                    从**素材池**取本集素材 → visual/clips/(并补全局台账)。
                                    --n = **目标总段数**(不是"再取 N 条"):先数 clips/ 已有几条,
                                    再补到 N 条。池子在 assets/pool/<母题包>/ —— 这是素材的唯一正路:
                                    不再每集现搜现下(那是建池时才做的事),也不从上一集 cp
+                                   --exclude <文件名,...> 排除本集抽帧审查不合适的候选
   visual [--placeholder|--api]      底图提示词 + 动效与文字层规范 + 底图
   subtitle                         中英双语字幕(中文自动重切;英文缺对照时出待译清单)
   assemble                         实拍优先合成预览:交叉溶解 + 调色 + 烧录字幕

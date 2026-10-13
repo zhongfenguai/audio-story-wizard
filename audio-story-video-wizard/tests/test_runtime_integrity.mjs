@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Cache } from '../cli/lib/cache.mjs';
 import { parseYaml, stringifyYaml } from '../cli/lib/yaml.mjs';
-import { srtTime, assTime } from '../cli/lib/media.mjs';
+import { srtTime, assTime, splitChineseCue } from '../cli/lib/media.mjs';
 
 test('缓存必须对应当前产物，参数 A → B → A 不能误命中 B', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'glm-cache-'));
@@ -69,4 +69,12 @@ test('字幕时间四舍五入跨秒、跨分时正确进位', () => {
   assert.equal(srtTime(3599.9996), '01:00:00,000');
   assert.equal(assTime(59.999), '0:01:00.00');
   assert.equal(assTime(3599.999), '1:00:00.00');
+});
+
+test('引文起点是字幕自然断点，不能切断一年三百六十日', () => {
+  const text = '读到第二十七回，才听清她说的「一年三百六十日，风刀霜剑严相逼。';
+  const parts = splitChineseCue(text, 12);
+  assert.ok(parts.some((part) => part.includes('一年三百六十日')));
+  assert.equal(parts.join(''), text);
+  assert.ok(parts.every((part) => part.length <= 14));
 });

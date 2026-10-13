@@ -6,6 +6,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:publish": "node --test autopublish/tests/*.test.cjs",
     "test": "node --test audio-story-video-wizard/tests/*.mjs && python3 -m unittest discover -s audio-story-video-wizard/tests",
     "test:media": "GLM_MEDIA_TEST=1 python3 -m unittest discover -s audio-story-video-wizard/tests -p test_media_smoke.py -v",
     "catalog": "node audio-story-video-wizard/scripts/build_publish_catalog.mjs"

@@ -13,6 +13,8 @@
 
 制作入口见 [向导 README](audio-story-video-wizard/README.md)，宿主使用规则见 [SKILL.md](audio-story-video-wizard/SKILL.md)。
 
+抖音与视频号的调用链、扫码与后台运行、批量发布入口见 [发布流程](autopublish/README.md)。
+
 ## 环境与验证
 
 制作 CLI 本身不需要 npm 依赖。发布工具需要 puppeteer-core；依赖版本固定为本工作区已使用的版本。完整工作区要求 Node.js 22.12 或更新版本，另需 Python 3 和 ffmpeg。

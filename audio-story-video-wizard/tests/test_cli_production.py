@@ -463,6 +463,8 @@ class TestVisualAndSubtitle(unittest.TestCase):
     def test_subtitle_splits_cues_and_writes_ass(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
+            config = project / 'episode.yaml'
+            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
             (project / "SCRIPT.md").write_text(GOOD_SCRIPT, encoding="utf-8")
             audio = project / "audio"
             ensure_dir(audio)
@@ -492,6 +494,8 @@ class TestVisualAndSubtitle(unittest.TestCase):
     def test_subtitle_merges_english_when_provided(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
+            config = project / 'episode.yaml'
+            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
             audio = project / "audio"
             ensure_dir(audio)
             stem = "ep"

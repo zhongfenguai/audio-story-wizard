@@ -165,9 +165,14 @@ class TestReferencesAndAssets(unittest.TestCase):
         self.assertIn("权利边界", text)
 
     def test_writer_rules_budget_and_ban(self):
+        """当集预算与实测基线分开，扩写稿沿用已确认的语速。"""
         text = (ROOT / "assets/writer-rules.md").read_text(encoding="utf-8")
         self.assertIn("254~290 字", text)
-        self.assertIn("293~328", text)
+        for rule in ("预算以当集配置为准", "duration_s ÷ 60 × wpm", "扩写范围属于建议",
+                     "沿用当集已确认的语速", "tuodu-format-spec.md"):
+            self.assertIn(rule, text)
+        evidence = (ROOT / "references/tuodu-format-spec.md").read_text(encoding="utf-8")
+        self.assertIn("293~328", evidence, "短条语速实测仍须留在参考文档中")
         self.assertIn("不抄对标账号的金句原文", text)
 
     def test_writer_rules_carry_the_measured_prose_traits(self):
@@ -189,16 +194,13 @@ class TestReferencesAndAssets(unittest.TestCase):
             self.assertIn(banned, (ROOT / rel).read_text(encoding="utf-8"), f"{rel} 未记录禁用开场句")
 
     def test_forward_ratio_is_writing_rule_not_core_metric(self):
-        """转/赞 0.384 必须留档,但**不许再被写成"核心指标"**。
-
-        2026-10-08 实案:复盘模板把「转发/点赞」写死成"本赛道核心指标(对标中位 0.384)",
-        那是小红书口径(藏/赞比 + 破圈比)。抖音 2026 权重里转发排**最后一位**,
-        照它优化是在调一个不涨推荐位的动作。0.384 本身没毛病 —— 它是**写作规则**
-        (落点要不要写成"可以转给某个人")的依据,只是不能当算法权重用。
-        """
+        """转赞实测保留在证据文档，不升级为强制 CTA 或通用核心指标。"""
         text = (ROOT / "assets/writer-rules.md").read_text(encoding="utf-8")
-        self.assertIn("0.384", text, "对标转/赞中位必须留档")
-        self.assertIn("转发", text)
+        evidence = (ROOT / "references/benchmark-playbook.md").read_text(encoding="utf-8")
+        self.assertIn("0.384", evidence, "对标转/赞中位必须留档")
+        self.assertIn("可转发指情绪认同", text)
+        self.assertIn("不为互动指标强行制造问题", text)
+        self.assertIn("无订阅、转发或评论 CTA", text)
 
         for rel in ("SKILL.md", "references/workflow.md", "references/benchmark-playbook.md"):
             doc = (ROOT / rel).read_text(encoding="utf-8")

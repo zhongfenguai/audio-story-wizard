@@ -1,33 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""VoiceStudio 本地 TTS(零样本克隆) — glm 短视频产线配音工位
+"""VoiceStudio 本地克隆配音工位。
 
-与 volc_tts.py 同契约:句级合成、`[+X]` 句中留白哨兵、自建 SRT/timing。
-区别:
-  · 引擎 = 本机 VoiceStudio 后端(http://127.0.0.1:3900),零 API 成本,不联网
-  · 音色 = 克隆档案(profile),经 ep006 A/B 定案(2026-10-07,voicestudio-ab/README.md)
-  · 输出裸人声(effect_preset=raw),radio 链由 assemble 的 toneChainOf 统一施加 —— 与火山工位对称
-  · 合成模式(2026-10-08 起默认 group):
-      group    = 按 `[+X]` 硬切分组,组内 ≤3 句,组内静音锚点切回句级(≈27 分钟/集)
-      sentence = 逐句一次请求,时间戳精确但 ≈50 分钟/集(需要极致精度时显式指定)
-      whole    = 整段一次请求,≈7 分钟但偏差可达 1.7s 且短句被连读吞,**不用于成片**
-    动机:后端每请求有 ~175s 固定成本(与句长无关),压请求数是唯一有效提速手段。
-    实测与 A/B 见 episodes/ep008/review/tts-mode-ab/README.md
+生产由 glm voice 生成统一的 speech-plan，并通过 --speech-plan 传入：
+语义单元独立合成、按单元缓存，先规整和变速，再插入计划间隔；
+SRT 与 timing 从同一份实际 PCM 样本数生成。
 
-前置条件:VoiceStudio.app 已启动、TTS 模型已就绪(首次生成需加载模型 2-4 分钟)。
-音色档案经 /profiles 管理;换音色 = 换 --profile-id。
-
-用法:
-  voicestudio_tts.py --text-file audio/ep006.narration.txt \
-      --profile-id a7d55d25 --speed 0.9 \
-      --out audio/ep006.vs.mp3 --srt audio/ep006.vs.srt --timing audio/ep006.vs.timing.json
-
-  voicestudio_tts.py --text "试听一句" -o /tmp/a.wav
-  voicestudio_tts.py --list-profiles
+本机服务地址由 --api 指定，音色使用 --profile-id。
+group、sentence、whole 保留为原始音频诊断模式；生产流程不反推组内句界。
 """
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -203,25 +188,37 @@ def probe_duration(ff, path):
     raise SystemExit('探测时长失败:' + r.stderr[-300:])
 
 
+def validate_onset(ff, path):
+    """拦住孤立前导短声供听审，不自动删除可能属于首字的声音。"""
+    silences = detect_silences(ff, path, noise=-38, min_d=0.03)
+    voice_start = 0.0
+    if silences and silences[0][0] <= 0.03:
+        voice_start = silences[0][1]
+        silences = silences[1:]
+    if not silences:
+        return
+    start, end = silences[0]
+    following_end = silences[1][0] if len(silences) > 1 else wav_duration(path)
+    # 短声后紧接主语音时可能是弱起音素；只拦住与主语音有明显间隔的形态。
+    if (0.02 <= start - voice_start <= 0.15 and end - start >= 0.20
+            and end <= 1.5 and following_end - end >= 0.20):
+        raise RuntimeError(
+            f'疑似前导短声: {voice_start:.3f}~{start:.3f}s，'
+            f'随后静音 {end - start:.3f}s。原声保留在 {path}；'
+            '请听审并换 seed 重配，仅清缓存不能保证消除异常。'
+        )
+
+
 def trim_edges(ff, src, dst):
-    """裁掉克隆输出**首尾**的静音 —— cue 边界才精确。
-
-    🔴 2026-10-09 修:原来只裁尾(旧名 trim_tail),**头部静音留着**,于是
-    `split_whole` 的 `bounds[0]=0` 把那段空白算进了**组内第一句** ——
-    cue 从组起点起,人声却晚到,听感就是「字幕比配音快」。
-    ep010 硬实测(第 1 组):音频 0 → **0.814s 纯静音**,而第 1 句 cue 从 **0.000** 起
-    → 字幕早 0.81s。group 模式每 ≤3 句一组,**每组开头都吃这一刀**。
-
-    `start_silence=0.02` 是**故意留下的**:起声常是弱起(气声/擦音),
-    裁到 0 会把第一个音素的起振也削掉,反而听起来"吞字"。
-    """
+    """检查原声后裁首尾静音，并保留 20ms 余量保护弱起音素。"""
+    validate_onset(ff, src)
     edge = ('silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02')
     subprocess.run([ff, '-y', '-i', src, '-af',
                     f'{edge},areverse,{edge},areverse',
                     '-ar', '24000', '-ac', '1', dst], capture_output=True)
 
 
-def regulate_wav_file(path, threshold_s, target_s):
+def regulate_wav_file(path, threshold_s, target_s, protected_ranges=()):
     """就地规整一个 wav 的句内静音(压短超长停顿);返回压掉的处数。
 
     🔴 **必须在 `split_whole` 之前调用**(作用于整组音频)。
@@ -241,7 +238,8 @@ def regulate_wav_file(path, threshold_s, target_s):
     with wave.open(path) as w:
         sr, n = w.getframerate(), w.getnframes()
         data = w.readframes(n)
-    fixed, changes = regulate_pcm_bytes(data, sr, threshold_s, target_s)
+    fixed, changes = regulate_pcm_bytes(data, sr, threshold_s, target_s,
+                                       protected_ranges=protected_ranges)
     if not changes:
         return 0
     with wave.open(path, 'wb') as w:
@@ -301,11 +299,11 @@ def list_profiles():
 
 # ---------------------------------------------------------------- 句级缓存
 
-def cache_key(text, a):
+def cache_key(text, a, namespace='trim2'):
     # 🔴 `trim2` 是**缓存代际**,不是可变参数 —— 改了声学后处理(裁首尾静音)必须 bump,
     #    否则旧缓存(只裁过尾的 wav)会被命中,修法等于没上。同 `segKey` bump 的道理。
     #    raw → trim2(2026-10-09:trim_tail 扩成 trim_edges,首尾都裁)。
-    raw = f'{a.profile_id}|{a.speed}|{a.guidance}|{a.seed}|{a.num_step}|trim2|{text}'
+    raw = f'{a.profile_id}|{a.speed}|{a.guidance}|{a.seed}|{a.num_step}|{namespace}|{text}'
     return hashlib.sha1(raw.encode('utf-8')).hexdigest()[:20]
 
 
@@ -316,9 +314,11 @@ def cache_get(dir_, key, dst):
     w, j = os.path.join(dir_, key + '.wav'), os.path.join(dir_, key + '.json')
     if os.path.exists(w) and os.path.exists(j):
         try:
-            dur = json.load(open(j, encoding='utf-8'))['dur']
+            with open(j, encoding='utf-8') as meta:
+                dur = json.load(meta)['dur']
         except Exception:
             return None
+        validate_onset(ffmpeg_bin(), w)
         shutil.copyfile(w, dst)
         return float(dur)
     return None
@@ -507,10 +507,187 @@ def cache_put(dir_, key, src, dur, text, a):
         return
     os.makedirs(dir_, exist_ok=True)
     shutil.copyfile(src, os.path.join(dir_, key + '.wav'))
-    json.dump({'dur': round(dur, 3), 'text': text,
-               'params': dict(profile_id=a.profile_id, speed=a.speed, guidance=a.guidance,
-                              seed=a.seed, num_step=a.num_step)},
-              open(os.path.join(dir_, key + '.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    with open(os.path.join(dir_, key + '.json'), 'w', encoding='utf-8') as meta:
+        json.dump({'dur': round(dur, 3), 'text': text,
+                   'params': dict(profile_id=a.profile_id, speed=a.speed, guidance=a.guidance,
+                                  seed=a.seed, num_step=a.num_step)}, meta, ensure_ascii=False)
+
+
+def resolve_sentence_overrides(sents, overrides):
+    """按完整句子唯一匹配局部节奏配置，先验证再进入音频处理。"""
+    if not isinstance(overrides, list):
+        raise ValueError('sentence_overrides 必须是对象列表')
+    resolved = {}
+    normalized = [re.sub(r'\s+', '', s) for s in sents]
+    for rule in overrides:
+        if not isinstance(rule, dict) or set(rule) - {'text', 'preserve_pauses', 'pace'}:
+            raise ValueError('sentence_overrides 只支持 text、preserve_pauses、pace')
+        text = rule.get('text')
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError('sentence_overrides.text 必须是非空字符串')
+        hits = [i for i, s in enumerate(normalized) if s == re.sub(r'\s+', '', text)]
+        if len(hits) != 1:
+            raise ValueError(f'局部节奏句子必须唯一匹配，实际匹配 {len(hits)} 处: {text}')
+        i = hits[0]
+        if i in resolved:
+            raise ValueError(f'局部节奏重复配置同一句: {text}')
+        preserve = rule.get('preserve_pauses', False)
+        pace = rule.get('pace', 1.0)
+        if not isinstance(preserve, bool):
+            raise ValueError('preserve_pauses 必须是布尔值')
+        if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not math.isfinite(pace) or not 0.5 <= pace <= 2:
+            raise ValueError('局部 pace 必须是 0.5~2 之间的有限数字')
+        resolved[i] = {'preserve_pauses': preserve, 'pace': float(pace)}
+    return resolved
+
+
+def pace_pcm(ff, data, sr, pace):
+    """对单句 PCM 变速不变调，返回实际输出以便按样本数更新时间轴。"""
+    if not math.isfinite(pace) or pace <= 0:
+        raise ValueError('PCM pace 必须为正有限数字')
+    if pace == 1:
+        return data
+    factors = []
+    while pace < 0.5:
+        factors.append(0.5)
+        pace /= 0.5
+    while pace > 2:
+        factors.append(2)
+        pace /= 2
+    factors.append(pace)
+    result = subprocess.run([ff, '-hide_banner', '-loglevel', 'error',
+                             '-f', 's16le', '-ar', str(sr), '-ac', '1', '-i', 'pipe:0',
+                             '-af', ','.join(f'atempo={factor}' for factor in factors),
+                             '-f', 's16le', 'pipe:1'],
+                            input=data, capture_output=True)
+    if result.returncode or not result.stdout or len(result.stdout) % 2:
+        raise RuntimeError('局部变速失败: ' + result.stderr.decode('utf-8', 'replace')[-400:])
+    return result.stdout
+
+
+def load_speech_plan(path, text):
+    """校验计划与文稿一致，禁止缺字、重复单元或无效节奏进入合成。"""
+    with open(path, encoding='utf-8') as source:
+        plan = json.load(source)
+    normalized = re.sub(r'\s+', '', text)
+    if plan.get('version') != 1 or plan.get('strategy') != 'semantic-units' \
+            or plan.get('source_text') != normalized or not plan.get('hash'):
+        raise ValueError('朗读计划版本或来源文稿不匹配')
+    units = plan.get('units')
+    if not isinstance(units, list) or not units:
+        raise ValueError('朗读计划没有单元')
+    seen = set()
+    for unit in units:
+        if not isinstance(unit, dict) or not isinstance(unit.get('id'), str) \
+                or unit['id'] in seen or not isinstance(unit.get('text'), str) \
+                or not re.search(r'[\u4e00-\u9fffA-Za-z0-9]', unit['text']):
+            raise ValueError('朗读单元缺少内容或 id 重复')
+        seen.add(unit['id'])
+        for field, lower, upper in [('pause_before_s', 0, float('inf')), ('pace', 0.5, 2)]:
+            value = unit.get(field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value) or not lower <= value <= upper:
+                raise ValueError(f'朗读单元 {field} 无效')
+        if not isinstance(unit.get('preserve_pauses'), bool):
+            raise ValueError('朗读单元 preserve_pauses 必须为布尔值')
+    pace = plan.get('pace')
+    if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not math.isfinite(pace) or pace <= 0:
+        raise ValueError('朗读计划 pace 必须为正有限数字')
+    if ''.join(unit['text'] for unit in units) != re.sub(r'\[\+\d+(?:\.\d+)?\]', '', normalized):
+        raise ValueError('朗读计划单元与文稿内容不一致')
+    return plan
+
+
+def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
+    """优先复用合格单元；孤立前导短声最多换两次 seed，保留每次拒收原声。"""
+    wav = os.path.join(tmp, f'{unit_id}.wav')
+    candidates = [argparse.Namespace(**{**vars(a), 'seed': a.seed + offset}) for offset in range(3)]
+    invalid = set()
+    # 先检查全部候选缓存，恢复任务时不会先重录已被拒收的原 seed。
+    for take in candidates:
+        key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
+        try:
+            if cache_get(cache_dir, key, wav) is not None:
+                return wav, True, take.seed
+        except RuntimeError as error:
+            if '疑似前导短声' not in str(error):
+                raise
+            invalid.add(take.seed)
+    last_error = None
+    for take in candidates:
+        if take.seed in invalid:
+            continue
+        raw = os.path.join(tmp, f'{unit_id}-seed{take.seed}-raw.wav')
+        with open(raw, 'wb') as target:
+            target.write(synth(text, take.profile_id, take.speed, take.guidance, take.seed, take.num_step))
+        try:
+            trim_edges(ff, raw, wav)
+        except RuntimeError as error:
+            rejected = f'{a.out}.{unit_id}.seed{take.seed}.rejected.wav'
+            shutil.copyfile(raw, rejected)
+            shutil.copyfile(raw, f'{a.out}.{unit_id}.rejected.wav')
+            detail = str(error).split('原声保留在')[0].rstrip('；。 ')
+            last_error = RuntimeError(f'朗读单元 {unit_id} 检查失败: {detail}；原声保留在 {rejected}')
+            if '疑似前导短声' not in str(error):
+                raise last_error from error
+            print(f'  {unit_id} seed {take.seed} 拒收，保留原声并尝试下一候选', flush=True)
+            continue
+        key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
+        cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
+        return wav, False, take.seed
+    raise last_error or RuntimeError(f'朗读单元 {unit_id} 的三个候选均未通过前导短声检查')
+
+
+def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
+    """逐语义单元合成，先处理单元音频，再以样本数装配停顿和时间轴。"""
+    out, cues, sr = bytearray(), [], 24000
+    hits = 0
+    for index, unit in enumerate(plan['units']):
+        # 短句以句号收口；引号只负责文稿结构，不送入克隆模型。
+        text = re.sub(r'[「」『』“”]', '', unit['text']).rstrip('，,：:；;—–―')
+        if not text.endswith(('。', '！', '？', '!', '?', '…')):
+            text += '。'
+        wav, cached, take_seed = obtain_unit_wav(text, unit['id'], a, ff, tmp, cache_dir)
+        if cached:
+            hits += 1
+        if a.pause_threshold > 0 and not unit['preserve_pauses']:
+            regulate_wav_file(wav, a.pause_threshold, a.pause_target)
+        with wave.open(wav) as source:
+            if source.getnchannels() != 1 or source.getsampwidth() != 2 or source.getframerate() != sr:
+                raise ValueError('朗读单元音频必须为 24000Hz 单声道 s16 PCM')
+            data = source.readframes(source.getnframes())
+        data = pace_pcm(ff, data, sr, unit['pace'] * plan['pace'])
+        if not data:
+            raise ValueError(f'朗读单元 {unit["id"]} 音频为空')
+        # 语义间隔在规整和变速之后插入，不能被后处理重新吸附或压短。
+        out += bytes(round(unit['pause_before_s'] / plan['pace'] * sr) * 2)
+        start = len(out) / (2 * sr)
+        out += data
+        end = len(out) / (2 * sr)
+        cues.append({'start': round(start, 6), 'end': round(end, 6), 'text': unit['text'],
+                     'unit_id': unit['id'], 'sentence_id': unit['sentence_id'],
+                     'boundary': unit['boundary'], 'timing_source': 'samples',
+                     'preserve_pauses': unit['preserve_pauses'],
+                     'synth_seed': take_seed,
+                     'speech_plan_hash': plan['hash']})
+        print(f'  [{index + 1}/{len(plan["units"])}] {unit["id"]} {end - start:.3f}s '
+              f'{unit["text"]} {"缓存" if cached else "新合成"} · seed {take_seed}', flush=True)
+    built = os.path.join(tmp, 'built.wav')
+    with wave.open(built, 'wb') as target:
+        target.setnchannels(1); target.setsampwidth(2); target.setframerate(sr)
+        target.writeframes(out)
+    encoded = os.path.join(tmp, 'encoded.mp3')
+    subprocess.run([ff, '-v', 'error', '-y', '-i', built, '-c:a', 'libmp3lame', '-b:a', '128k', encoded],
+                   capture_output=True, check=True)
+    os.replace(encoded, a.out)
+    if a.srt:
+        with open(a.srt, 'w', encoding='utf-8') as target:
+            for index, cue in enumerate(cues, 1):
+                target.write(f'{index}\n{hms(cue["start"])} --> {hms(cue["end"])}\n{cue["text"]}\n\n')
+    if a.timing:
+        with open(a.timing, 'w', encoding='utf-8') as target:
+            json.dump(cues, target, ensure_ascii=False, indent=1)
+    print(f'语义单元合成完成: {len(cues)} 单元，缓存命中 {hits}，样本时长 {len(out) / (2 * sr):.3f}s')
 
 
 def main():
@@ -525,6 +702,7 @@ def main():
     ap.add_argument('-o', '--out')
     ap.add_argument('--srt')
     ap.add_argument('--timing')
+    ap.add_argument('--speech-plan', help='生产朗读计划 JSON，按语义单元独立合成并输出样本级时间轴')
     ap.add_argument('--gap', type=float, default=0.18, help='句间静音秒(默认 0.18,对标账号E)')
     ap.add_argument('--pause-threshold', type=float, default=0.0,
                     help='句内停顿多长算「太长」(秒),超过就压到 --pause-target。'
@@ -535,7 +713,9 @@ def main():
     ap.add_argument('--cache-dir', default=DEFAULT_CACHE,
                     help=f'句级缓存目录(默认 {DEFAULT_CACHE},跨集共享)')
     ap.add_argument('--no-cache', action='store_true', help='不走句级缓存')
-    ap.add_argument('--mode', choices=['group', 'sentence', 'whole'], default='group',
+    ap.add_argument('--sentence-overrides', default='[]',
+                    help='局部节奏 JSON 对象列表；完整句子唯一匹配，仅支持 group 模式')
+    ap.add_argument('--mode', choices=['semantic', 'group', 'sentence', 'whole'], default='group',
                     help='group=[+X] 硬切 + 组内 ≤N 句(默认,产线定案,≈27 分钟/集);'
                          'sentence=逐句一次请求(时间戳最精确,≈50 分钟/集);'
                          'whole=整段一次请求(最快但偏差达 1.7s,不用于成片)')
@@ -573,17 +753,21 @@ def main():
     if not a.out:
         raise SystemExit('缺少 -o/--out')
 
-    try:
-        h = health()
-        print(f"VoiceStudio {h.get('version')} @ {API} · device {h.get('device')}")
-    except Exception as e:
-        raise SystemExit(f'VoiceStudio 后端不可达({API}):{e};请先启动 VoiceStudio.app')
-
-    # 起跑前先报执行预算 —— 撞线要等 7 分半才知道,这里 0 秒可见(2026-10-09 加)
-    check_budget()
-
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or '.', exist_ok=True)
     ff = ffmpeg_bin()
+    if a.speech_plan:
+        try:
+            plan = load_speech_plan(a.speech_plan, text)
+        except (ValueError, OSError) as error:
+            raise SystemExit(str(error))
+        health()
+        check_budget()
+        cache_dir = None if a.no_cache else os.path.abspath(a.cache_dir)
+        with tempfile.TemporaryDirectory(prefix='vs_units_') as tmp:
+            synthesize_speech_plan(plan, a, ff, tmp, cache_dir)
+        return
+    if a.mode == 'semantic':
+        raise SystemExit('semantic 模式需要 --speech-plan，使用 glm voice 生成统一计划')
 
     # `[+1.3]` → 哨兵,语义与 volc_tts 一致:覆盖默认 gap,标记不进 TTS/timing/srt
     marks = {}
@@ -599,6 +783,20 @@ def main():
         m = re.match(r'^\x01(\d+)\x02', s)
         gaps.append(marks[int(m.group(1))] if m else None)
         sents.append(s[m.end():] if m else s)
+
+    try:
+        overrides = resolve_sentence_overrides(sents, json.loads(a.sentence_overrides))
+        if overrides and a.mode != 'group':
+            raise ValueError('sentence_overrides 仅支持 group 模式')
+    except ValueError as e:
+        raise SystemExit(str(e))
+
+    try:
+        h = health()
+        print(f"VoiceStudio {h.get('version')} @ {API} · device {h.get('device')}")
+    except Exception as e:
+        raise SystemExit(f'VoiceStudio 后端不可达({API}):{e};请先启动 VoiceStudio.app')
+    check_budget()
 
     tmp = tempfile.mkdtemp(prefix='vs_tts_')
     cache_dir = None if a.no_cache else os.path.abspath(a.cache_dir)
@@ -634,8 +832,15 @@ def main():
             else:
                 tag = '   ⟳ 缓存'
             # 句内静音规整 —— 必须在下面 split_whole 之前(见 regulate_wav_file 的注释)
+            protected = []
+            if any(overrides.get(i, {}).get('preserve_pauses') for i in g):
+                raw_total = wav_duration(wav)
+                raw_bounds = [0.0, raw_total] if len(g) == 1 else \
+                    split_whole(ff, wav, [sents[i] for i in g], raw_total)
+                protected = [(raw_bounds[k], raw_bounds[k + 1]) for k, i in enumerate(g)
+                             if overrides.get(i, {}).get('preserve_pauses')]
             if a.pause_threshold > 0:
-                k = regulate_wav_file(wav, a.pause_threshold, a.pause_target)
+                k = regulate_wav_file(wav, a.pause_threshold, a.pause_target, protected)
                 n_reg += k
                 if k:
                     tag += f' · 规整 {k} 处'
@@ -648,8 +853,14 @@ def main():
                 split_whole(ff, wav, [sents[i] for i in g], total, report=sil_report)
             for k, i in enumerate(g):
                 x, y = int(bounds[k] * sr), int(bounds[k + 1] * sr)
-                out += data[x * 2:y * 2]
-                d = (y - x) / float(sr)
+                rule = overrides.get(i, {})
+                local_pace = rule.get('pace', 1.0)
+                segment = pace_pcm(ff, data[x * 2:y * 2], sr, local_pace)
+                out += segment
+                d = len(segment) / (2.0 * sr)
+                if rule:
+                    print(f'     局部节奏:句 {i + 1} · 保留停顿 {rule.get("preserve_pauses", False)}'
+                          f' · pace {local_pace} · 实际 {d:.3f}s')
                 cues.append({'start': round(cursor, 3), 'end': round(cursor + d, 3),
                              'text': sents[i]})
                 cursor += d
@@ -693,7 +904,8 @@ def main():
                 for i, c in enumerate(cues, 1):
                     f.write(f'{i}\n{hms(c["start"])} --> {hms(c["end"])}\n{c["text"]}\n\n')
         if a.timing:
-            json.dump(cues, open(a.timing, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            with open(a.timing, 'w', encoding='utf-8') as timing_file:
+                json.dump(cues, timing_file, ensure_ascii=False, indent=1)
         total = probe_duration(ff, a.out)
         chars = len(re.findall(r'[\u4e00-\u9fff]', ''.join(sents)))
         print(f'✓ {a.out} · {total:.2f}s · {len(cues)} 句 · {chars} 字'
@@ -721,6 +933,7 @@ def main():
               f' · profile {a.profile_id} · speed {a.speed} · steps {a.num_step}')
         raw = os.path.join(tmp, 'whole_raw.wav')
         open(raw, 'wb').write(synth(whole_text, a.profile_id, a.speed, a.guidance, a.seed, a.num_step))
+        validate_onset(ff, raw)
         wav = os.path.join(tmp, 'whole.wav')
         subprocess.run([ff, '-y', '-i', raw, '-af',
                         'areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse',

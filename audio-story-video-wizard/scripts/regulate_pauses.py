@@ -1,71 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""句内静音规整器 —— 把模型「自由发挥」出来的超长句内停顿压短。
+"""独立朗读单元内部的长静音规整。
 
-## 为什么需要它（2026-10-09 立 · 2026-10-10 复核）
+使用帧级 RMS 找低电平区间，把超过 threshold 的区间压至 target。
+删除区从静音段前部起删，保留后部目标长度；protected_ranges 按原音频时间保护区间。
 
-配音模型(VoiceStudio 本地克隆音色)会在句内**无标点处**自行停顿。
-听感 =「这句话像被截断了/尾巴没了」。用户原话:「写昆明那里是尾巴」。
-
-**根因不在切片** —— 把原生组 wav 按同逻辑重建切片,与成片逐样本一致,
-切片零字丢失。停顿在模型输出的原始音频里就已经存在。
-
-**逐集实测**(本工具 `--timing` 模式,阈值 0.5s,2026-10-10 重测):
-
-    集      时长      句内停顿>0.5s   最长
-    ep008   52.13s    3 处           0.55s
-    ep009   84.53s    17 处          0.79s
-    ep010   80.41s    17 处          1.03s
-    ep011   78.75s    15 处          1.06s   ← 规整后 0 处
-
-⚠️ 2026-10-10 复核修正:早先散落在 project.mjs / runbook / 本文件的
-「53/48/39/37 处、最长 1.59s」**不可复现**(ep008 实测句内最长只有 0.55s),
-已全部换成上表。那是把**跨句**间隔误算成句内得到的结果。
-
-## 规则:**纯时长阈值,不看标点**
-
-四集实测「贴标点处」与「词中间」的停顿时长分布**完全重叠**
-(同一套静音检测,2026-10-10 重测):
-
-    集     贴标点处(中位/最长)   词中间(中位/最长)
-    ep008  0.41 / 0.54s         0.38 / 0.45s
-    ep009  0.55 / 0.76s         0.41 / 0.65s
-    ep010  0.51 / 0.99s         0.40 / 0.98s
-    ep011  0.44 / 0.61s         0.54 / 0.86s   ← 词中间反而更长
-
-**⇒「看标点判该不该停」这条规则不成立,别再往上加。** 一个 0.8s 的停顿
-不论落在逗号后还是词中间,听感都是"句子断了"。
-
-## 删除区位置:**从静音段前部起删**(v2,2026-10-10)—— 别再改回"中点删"
-
-模型常在字尾后吐一小段**气声/口腔杂音**(不是韵尾:谱平坦度 0.06~0.08,
-是浊音的 30~40 倍),这类杂音紧贴前字、被并进同一个静音段。
-
-旧实现删段**中点** ±drop/2 —— 中点一旦落在杂音块上就把那块**切成半截**,
-留下半个上升沿 = 新的咔哒声。实测 ep011「他写昆明 ‖ 的雨季」:
-静音段 [0.61,1.66] 内嵌两块杂音(0.66~0.69 / 0.75~0.80),
-旧刀口落在 0.76 ⇒ 第二块被砍头,用户反馈「**规整之后更严重**」。
-
-v2 从 `a` 起删 `drop`:`a` 的定义(rms < -38dBFS)就是"这里已无可听语音",
-所以不切字;紧贴字尾的杂音块正好落在 `[a, a+drop]` 里被**整块**吃掉。
-保留段**后部**的 target 静音,总长与旧版一致。
-
-## 作用位置:切片**之前**、在整组 wav 上
-
-`voicestudio_tts.py` group 模式里,`split_whole` 把组内每处静音的**中点**
-当句边界 —— 静音被**一分为二**,句片段里量到的只有半段,时长被腰斩
-(0.86s → 0.43s),阈值判定就废了。所以规整必须作用在**完整的组音频**上。
-
-## 用法
-
-    # 独立后处理(A/B 试听 / 存量抢救)
-    regulate_pauses.py in.mp3 -o out.mp3 --threshold 0.5 --target 0.3
-
-    # 只报告不改(A/B 前的"会动几处"预览)
-    regulate_pauses.py in.mp3 --scan
-
-    # 作为库(产线)
-    from regulate_pauses import regulate_pcm_bytes, scan_pauses
+生产只处理单元内部音频，计划定义的语义间隔在规整和变速完成后插入。
+整片 --scan 和 --timing 用于诊断，不能替代语义边界校验或发音听审。
 """
 import argparse
 import json
@@ -160,7 +101,7 @@ def scan_inner(x, sr, cues, threshold_s, edge_margin_s=0.10,
 
 def regulate_pcm_bytes(data, sr, threshold_s, target_s,
                        amp_thresh=AMP_THRESHOLD, min_s=MIN_SILENCE_S,
-                       merge_gap_s=MERGE_GAP_S):
+                       merge_gap_s=MERGE_GAP_S, protected_ranges=()):
     """把 data(s16le PCM bytes)里 >threshold 的静音压到 target。
 
     返回 (新 bytes, 改动列表)。threshold_s <= 0 时原样返回(显式关掉)。
@@ -173,6 +114,9 @@ def regulate_pcm_bytes(data, sr, threshold_s, target_s,
     for a, b in _runs(x, sr, amp_thresh, min_s, merge_gap_s):
         dur = (b - a) / sr
         if dur <= threshold_s:
+            continue
+        # 保留句的范围以原始组时间为准；跨句静音只要与其重叠，也完整保留。
+        if any(a / sr < end and b / sr > start for start, end in protected_ranges):
             continue
         drop = int(round((dur - target_s) * sr))
         if drop <= 0:

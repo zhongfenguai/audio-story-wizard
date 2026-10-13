@@ -12,6 +12,7 @@ const { connect, waitFormFrame, FORM_FRAME_RE } = require('./lib/cdp.cjs');
 const { sleep, safeScreenshot, findButtonIn } = require('./lib/ui.cjs');
 const { setSchedule } = require('./lib/schedule.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
+const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
 
 function argsOf(name) {
   const out = [];
@@ -21,7 +22,7 @@ function argsOf(name) {
   });
   return out;
 }
-const SPECS = argsOf('--spec').map((p) => JSON.parse(fs.readFileSync(path.resolve(p), 'utf8')));
+const SPECS = argsOf('--spec').map((p) => resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resolve(p), 'utf8'))));
 if (!SPECS.length) { console.error('SPEC_REQUIRED 用 --spec 指定要改时的 spec（可多个）'); process.exit(2); }
 
 const LIST_URL = 'https://channels.weixin.qq.com/platform/post/list';

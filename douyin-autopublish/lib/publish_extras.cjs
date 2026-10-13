@@ -355,6 +355,134 @@ async function uploadCover(page, imgPath, kind = 'v') {
   return changed;
 }
 
+/**
+ * 选择平台「AI封面」推荐结果。
+ * 该能力只存在于创作者中心页面，官方发布 API 没有对应参数，因此必须走页面交互。
+ */
+async function selectSmartCover(page, kind = 'v') {
+  const want = kind === 'v' ? '竖封面' : '横封面';
+  const before = await readSlotCover(page, kind);
+  const open = await page.evaluate((w) => {
+    const visible = (e) => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+    };
+    const slot = [...document.querySelectorAll('[class*="coverControl"]')]
+      .find((s) => ((s.querySelector('[class*="cover-tip"]') || {}).innerText || '').includes(w));
+    if (!slot) return 'NO_SLOT';
+    const btn = [...slot.querySelectorAll('div,span,button')]
+      .find((e) => visible(e) && /^(编辑封面|选择封面|设置封面|上传封面)$/.test((e.innerText || '').trim()));
+    if (!btn) return 'NO_ENTRY';
+    btn.click();
+    return 'OPENED';
+  }, want);
+  if (open !== 'OPENED') {
+    console.log('SMART_COVER_ENTRY_NOT_FOUND', want, open);
+    return false;
+  }
+
+  const modalReady = async () => page.evaluate(() => {
+    const visible = (e) => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      return r.width > 100 && r.height > 100 && s.display !== 'none' && s.visibility !== 'hidden';
+    };
+    return [...document.querySelectorAll('[class*="modal"]')]
+      .some((m) => visible(m) && /封面/.test(m.innerText || ''));
+  });
+
+  let modal = null;
+  for (let i = 0; i < 30 && !modal; i++) {
+    await sleep(500);
+    modal = await modalReady();
+  }
+  if (!modal) {
+    console.log('SMART_COVER_MODAL_NOT_READY', want);
+    return false;
+  }
+
+  // 平台生成是异步的，先切到 AI 封面页，再等待缩略图或生成按钮完成。
+  const tab = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('[class*="modal"]')]
+      .find((x) => x.getBoundingClientRect().width > 100 && /封面/.test(x.innerText || ''));
+    if (!m) return 'NO_MODAL';
+    const el = [...m.querySelectorAll('button,div,span')]
+      .find((x) => (x.innerText || '').trim() === 'AI封面');
+    if (!el) return 'NO_TAB';
+    el.click();
+    return 'CLICKED';
+  });
+  if (tab === 'NO_MODAL' || tab === 'NO_TAB') {
+    console.log('SMART_COVER_TAB_NOT_FOUND', want, tab);
+    await closeCoverModal(page);
+    return false;
+  }
+
+  let candidate = null;
+  let generated = false;
+  for (let i = 0; i < 60 && !candidate; i++) {
+    const state = await page.evaluate(() => {
+      const visible = (e) => {
+        const r = e.getBoundingClientRect();
+        const s = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+      };
+      const m = [...document.querySelectorAll('[class*="modal"]')]
+        .find((x) => visible(x) && /封面/.test(x.innerText || ''));
+      if (!m) return { status: 'NO_MODAL' };
+      const thumbs = [...m.querySelectorAll('img')].filter((img) => {
+        const r = img.getBoundingClientRect();
+        return visible(img) && img.complete && img.naturalWidth > 0
+          && r.width >= 40 && r.width <= 220 && r.height >= 40 && r.height <= 220;
+      });
+      if (thumbs.length) {
+        thumbs[0].click();
+        return { status: 'CANDIDATE', count: thumbs.length };
+      }
+      const generate = [...m.querySelectorAll('button,div,span')]
+        .find((x) => visible(x) && /AI生成封面/.test((x.innerText || '').trim()));
+      const disabled = generate && (generate.disabled
+        || generate.getAttribute('aria-disabled') === 'true'
+        || /disabled/.test(String(generate.className || '')));
+      if (generate && !disabled && !/生成中/.test(generate.innerText || '')) {
+        generate.click();
+        return { status: 'GENERATE_CLICKED' };
+      }
+      return { status: 'WAITING' };
+    });
+    if (state.status === 'CANDIDATE') { candidate = state; break; }
+    if (state.status === 'GENERATE_CLICKED') generated = true;
+    await sleep(generated ? 2000 : 1000);
+  }
+  if (!candidate) {
+    console.log('SMART_COVER_CANDIDATE_TIMEOUT', want);
+    await closeCoverModal(page);
+    return false;
+  }
+
+  const settled = await settleCoverModal(page, want);
+  if (!settled) {
+    await closeCoverModal(page);
+    return false;
+  }
+  await sleep(1500);
+  const after = await readSlotCover(page, kind);
+  const changed = !!after && (!before || before.src !== after.src);
+  console.log((changed ? 'SMART_COVER_APPLIED ' : 'SMART_COVER_NOT_APPLIED ') + want
+    + ' before=' + (before ? before.src.slice(-30) : 'null')
+    + ' after=' + (after ? after.src.slice(-30) : 'null'));
+  return changed;
+}
+
+/** 批量选择平台智能封面；单个槽位失败只告警，避免阻断人工核对流程。 */
+async function selectSmartCovers(page) {
+  const out = { v: await selectSmartCover(page, 'v'), h: await selectSmartCover(page, 'h') };
+  if (!out.v) console.log('⚠️ SMART_COVER_VERTICAL_FAILED 竖封面未确认生效');
+  if (!out.h) console.log('⚠️ SMART_COVER_HORIZONTAL_FAILED 横封面未确认生效');
+  return out;
+}
+
 
 /**
  * 页面是否还有**可见**的封面弹窗。
@@ -393,6 +521,13 @@ async function settleCoverModal(page, want) {
   return !open;
 }
 
+/** 智能封面失败时收起编辑器，避免遮住后续封面或声明操作。 */
+async function closeCoverModal(page) {
+  if (!(await coverModalOpen(page))) return;
+  await page.keyboard.press('Escape').catch(() => {});
+  await sleep(700);
+}
+
 /** 一次传竖+横两张(横版可选)。返回 { v, h }。任一失败都出声（封面静默失败 = 发布后回落到视频帧） */
 async function uploadCovers(page, vertPath, horizPath) {
   const out = { v: false, h: false };
@@ -403,4 +538,7 @@ async function uploadCovers(page, vertPath, horizPath) {
   return out;
 }
 
-module.exports = { selectCollection, setSchedule, uploadCover, uploadCovers, isUploadPage, existingWorkIid };
+module.exports = {
+  selectCollection, setSchedule, uploadCover, uploadCovers,
+  selectSmartCover, selectSmartCovers, isUploadPage, existingWorkIid,
+};

@@ -24,6 +24,7 @@ channels-autopublish/out/
 # 制作产物与大素材由分集目录和素材台账管理。
 episodes/**/audio/
 episodes/**/renders/
+episodes/**/review/**/*.mp4
 episodes/**/visual/clips/
 episodes/**/visual/clips_unused/
 audio-story-video-wizard/episodes/**/renders/
