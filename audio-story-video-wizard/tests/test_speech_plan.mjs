@@ -64,6 +64,41 @@ test('时间轴必须绑定完整计划和真实单元，不能把旧估算时�
   assert.ok(speechTimingErrors(changed, cues).length);
 });
 
+test('读音覆盖保留显示原文，进入计划指纹且必须唯一匹配', () => {
+  const plain = buildSpeechPlan('词语在这里。下一句。');
+  const changed = buildSpeechPlan('词语在这里。下一句。', {
+    pronunciation_overrides: [{ text: '词语在这里。', from: '词语', to: '词、语' }],
+  });
+  assert.equal(changed.units[0].text, '词语在这里。');
+  assert.equal(changed.units[0].tts_text, '词、语在这里。');
+  assert.notEqual(changed.hash, plain.hash);
+  assert.throws(() => buildSpeechPlan('重复。重复。', {
+    pronunciation_overrides: [{ text: '重复。', from: '重复', to: '重、复' }],
+  }), /唯一匹配/);
+  const repeated = buildSpeechPlan('重复。重复。', {
+    pronunciation_overrides: [{ text: '重复。', from: '重复', to: '重、复', all: true }],
+  });
+  assert.deepEqual(repeated.units.map((unit) => unit.tts_text), ['重、复。', '重、复。']);
+});
+
+test('局部生成时长只属于指定单元，不能改变字幕原文或混用重复规则', () => {
+  const plan = buildSpeechPlan('第一个单元。第二个单元。', {
+    unit_overrides: [{ text: '第一个单元。', duration_s: 1.2 }],
+  });
+  assert.equal(plan.units[0].synth_duration_s, 1.2);
+  assert.equal(plan.units[1].synth_duration_s, undefined);
+  assert.equal(plan.units.map((unit) => unit.text).join(''), '第一个单元。第二个单元。');
+  const controls = buildSpeechPlan('特殊词句。普通词句。', {
+    unit_overrides: [{ text: '特殊词句。', guidance: 4, num_step: 64 }],
+  });
+  assert.equal(controls.units[0].synth_guidance, 4);
+  assert.equal(controls.units[0].synth_num_step, 64);
+  assert.equal(controls.units[1].synth_guidance, undefined);
+  for (const duration_s of [true, 0, 31]) {
+    assert.throws(() => buildSpeechPlan('短句。', { unit_overrides: [{ text: '短句。', duration_s }] }));
+  }
+});
+
 test('语义字幕逐单元绑定完整起止时间，不接受看似同刻起步的错误版本', () => {
   const voiceTiming = [{ start: 0, end: 1, text: '完整短句。', unit_id: 'u1',
     speech_plan_hash: 'hash', timing_source: 'samples' }];

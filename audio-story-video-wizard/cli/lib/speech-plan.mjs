@@ -88,6 +88,49 @@ export function buildSpeechPlan(narration, voice = {}) {
   if (units.map((unit) => unit.text).join('') !== source.replace(MARK, '')) {
     throw new Error('朗读计划改变了文稿内容');
   }
+  const pronunciations = voice.pronunciation_overrides ?? defaults.pronunciation_overrides;
+  if (!Array.isArray(pronunciations)) throw new Error('pronunciation_overrides 必须是对象列表');
+  for (const rule of pronunciations) {
+    if (!rule || Object.keys(rule).some((key) => !['text', 'from', 'to', 'all'].includes(key))
+        || !['text', 'from', 'to'].every((key) => typeof rule[key] === 'string' && rule[key].trim())
+        || (rule.all !== undefined && typeof rule.all !== 'boolean')) {
+      throw new Error('读音覆盖需要完整单元 text，以及 from、to');
+    }
+    const hits = units.filter((unit) => unit.text === normalize(rule.text));
+    const from = rule.from.trim(), to = rule.to.trim();
+    if (!hits.length || (hits.length !== 1 && !rule.all)
+        || hits.some((unit) => unit.text.split(from).length !== 2)) {
+      throw new Error('读音覆盖必须唯一匹配单元，且 from 在单元中只出现一次');
+    }
+    for (const unit of hits) {
+      const rules = unit.pronunciations ?? [];
+      if (rules.some((r) => r.from.includes(from) || from.includes(r.from)
+          || r.to.includes(from) || to.includes(r.from))) throw new Error('读音覆盖不能重叠或串联');
+      rules.push({ from, to });
+      unit.pronunciations = rules;
+      unit.tts_text = (unit.tts_text ?? unit.text).replace(from, to);
+    }
+  }
+  const synthesis = voice.unit_overrides ?? defaults.unit_overrides;
+  if (!Array.isArray(synthesis)) throw new Error('unit_overrides 必须是对象列表');
+  for (const rule of synthesis) {
+    if (!rule || Object.keys(rule).some((key) => !['text', 'duration_s', 'guidance', 'num_step'].includes(key))
+        || typeof rule.text !== 'string' || !rule.text.trim()
+        || ['duration_s', 'guidance', 'num_step'].every((key) => rule[key] === undefined)
+        || (rule.duration_s !== undefined && (!Number.isFinite(rule.duration_s) || rule.duration_s < 0.2 || rule.duration_s > 30))
+        || (rule.guidance !== undefined && (!Number.isFinite(rule.guidance) || rule.guidance <= 0 || rule.guidance > 10))
+        || (rule.num_step !== undefined && (!Number.isInteger(rule.num_step) || rule.num_step < 8 || rule.num_step > 128))) {
+      throw new Error('单元生成参数需要完整 text；duration_s 为 0.2~30，guidance 为 (0,10]，num_step 为 8~128 整数');
+    }
+    const hits = units.filter((unit) => unit.text === normalize(rule.text));
+    if (hits.length !== 1 || hits[0].synth_override) {
+      throw new Error('单元生成参数必须唯一匹配，且不能重复设置');
+    }
+    hits[0].synth_override = true;
+    if (rule.duration_s !== undefined) hits[0].synth_duration_s = rule.duration_s;
+    if (rule.guidance !== undefined) hits[0].synth_guidance = rule.guidance;
+    if (rule.num_step !== undefined) hits[0].synth_num_step = rule.num_step;
+  }
   const plan = { version: 1, strategy: 'semantic-units', source_text: source,
     pace: pace > 0 ? pace : 1, sentences, units };
   return { ...plan, hash: createHash('sha256').update(JSON.stringify(plan)).digest('hex') };

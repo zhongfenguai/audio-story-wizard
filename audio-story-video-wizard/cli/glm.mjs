@@ -15,8 +15,8 @@ import {
 } from './lib/project.mjs';
 import { Cache, hashInputs, sha256 } from './lib/cache.mjs';
 import {
-  cmdScript, cmdVoice, cmdVisual, cmdSubtitle, cmdAssemble, cmdCheck, cmdRender, cmdFeedback, cmdCover,
-  cmdPool, nearestPrevEpisodeDir,
+  cmdScript, cmdVoice, cmdVoiceAccept, cmdVisual, cmdSubtitle, cmdAssemble, cmdCheck, cmdRender, cmdFeedback, cmdCover,
+  cmdPool, nearestPrevEpisodeDir, voiceAcceptedUnits,
 } from './lib/commands.mjs';
 import { cmdRun } from './lib/pipeline.mjs';
 import { MIN_CLIP_COUNT, measureColor, colorVerdict } from './lib/assets.mjs';
@@ -137,6 +137,13 @@ function cmdStatus(args) {
     console.log(`    ${b.duration_s}s · ${b.char_budget} 字 · ${b.beats} 节拍 · 每拍 ${b.beat_seconds}s · 每张底图 ${b.image_seconds}s · 字幕约 ${b.subtitle_cues_estimate} 句`);
     if (episode.book && episode.book.name) console.log(`    挂靠 《${episode.book.name}》 ${episode.book.author || ''}`);
     for (const w of b.warnings) console.log(C.yellow(`    ⚠ ${w}`));
+  }
+
+  // 走「人工确认」的配音单元显式披露:机器判不了(识别器词表外音节)不等于读对了。
+  const acceptedVoice = episode ? voiceAcceptedUnits(root, String(episode.episode || 'ep001')) : [];
+  if (acceptedVoice.length) {
+    console.log(C.yellow(`\n  配音人工确认 ${acceptedVoice.length} 处(机器判不了,由人听审放行):`));
+    for (const item of acceptedVoice) console.log(C.dim(`    ${item.unit_id} · ${item.reason}`));
   }
 
   // 2026-10-04:项目级资产不跨集共享 —— 开新集时这两个目录是空的,曾导致 ep004 静默降级
@@ -663,6 +670,10 @@ function printHelp() {
 
   script [--pack-only|--force]      出 SCRIPT.md 骨架 / 自检文稿(字数·节拍·禁用项)
   voice  [--force]                  按 voice.engine 配音 + 分句时间戳(默认 VoiceStudio)
+  voice-accept --unit <id> --reason "<听审依据>" [--seed N] [--candidate <wav>]
+                                    识别器词表外的音节(如 póu)机器判不了时,把「人已听审过的
+                                    那一条原声」登记为放行(绑定单元+音频 SHA256);
+                                    重跑 glm voice 生效,换音频即失效——不是免验收标记
   pool   [--pack sea] [--n 6] [--min-duration 20] [--dry-run]
                                    从**素材池**取本集素材 → visual/clips/(并补全局台账)。
                                    --n = **目标总段数**(不是"再取 N 条"):先数 clips/ 已有几条,
@@ -708,6 +719,7 @@ const COMMANDS = {
   run: production(cmdRun),
   script: production(cmdScript),
   voice: production(cmdVoice),
+  'voice-accept': production(cmdVoiceAccept),
   pool: production(cmdPool),
   visual: production(cmdVisual),
   subtitle: production(cmdSubtitle),

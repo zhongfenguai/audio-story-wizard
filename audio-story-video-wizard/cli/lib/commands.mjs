@@ -57,6 +57,7 @@ function currentSpeechErrors(root, episode, stem, cues) {
   const plan = readJson(path.join(root, 'audio', `${stem}.speech-plan.json`), null);
   const errors = speechTimingErrors(plan, cues);
   if (errors.length) return errors;
+  errors.push(...voiceQualityErrors(root, stem, plan));
   try {
     const scriptFile = path.join(root, 'SCRIPT.md');
     const narration = fs.existsSync(scriptFile)
@@ -66,6 +67,34 @@ function currentSpeechErrors(root, episode, stem, cues) {
     }
   } catch (error) { errors.push(error.message); }
   return errors;
+}
+
+/** 配音下游只接受与当前音频、计划及检测代码绑定的内容验收。 */
+export function voiceQualityErrors(root, stem, plan, policy = null) {
+  const audio = path.join(root, 'audio', `${stem}.mp3`);
+  const report = readJson(`${audio}.quality.json`, null);
+  // 'accepted' = 识别器词表外的音节机器判不了，由绑定音频指纹的人工确认放行
+  //（见 glm voice-accept）；它不是免验收标记——仍要求 checker/plan/音频指纹一致。
+  const ok = (unit) => unit.status === 'pass'
+    || (unit.status === 'accepted' && unit.accept
+        && typeof unit.accept.reason === 'string' && unit.accept.reason.trim());
+  if (report?.version !== 1 || report.audio_sha256 !== hashFile(audio)
+      || report.speech_plan_hash !== plan.hash
+      || report.checker_sha256 !== hashFile(path.join(SKILL_DIR, 'scripts', 'voice_content.py'))
+      || !Array.isArray(report.units) || report.units.length !== plan.units.length
+      || report.units.some((unit, index) => !ok(unit) || (policy && unit.policy !== policy)
+        || unit.unit_id !== plan.units[index].id)) {
+    return ['配音内容缺少有效验收或仍有疑点，请重跑 glm voice；未通过的候选保留供试听'];
+  }
+  return [];
+}
+
+/** 列出走「人工确认」放行的单元，供状态与交付说明显式披露。 */
+export function voiceAcceptedUnits(root, stem) {
+  const report = readJson(path.join(root, 'audio', `${stem}.mp3.quality.json`), null);
+  if (!Array.isArray(report?.units)) return [];
+  return report.units.filter((unit) => unit.status === 'accepted')
+    .map((unit) => ({ unit_id: unit.unit_id, reason: unit.accept?.reason || '' }));
 }
 
 /**
@@ -496,8 +525,20 @@ export function cmdVoice(root, args, log) {
   // 局部节奏只影响装配产物，原始音频按合成文本和声音参数复用。
   const overrideKey = sentenceOverrides.length ? [JSON.stringify(sentenceOverrides)] : [];
   let speechPlan = null;
+  let generationContext = null;
+  let qualityPolicy = null;
   const planFile = path.join(root, 'audio', `${stem}.speech-plan.json`);
   if (engine === 'voicestudio') {
+    const identity = run(ttsPython(), [path.join(SKILL_DIR, 'scripts', 'voicestudio_tts.py'),
+      '--inspect-context', '--inspect-audit', '--profile-id', String(v.profile_id || EPISODE_DEFAULTS.voice.profile_id)]);
+    if (!identity.ok) throw new CommandError(`无法确定配音缓存身份:${identity.stderr || identity.error}`);
+    try {
+      const context = JSON.parse(identity.stdout);
+      generationContext = context.generation_context;
+      qualityPolicy = context.quality_policy;
+      if (!generationContext || !qualityPolicy) throw new Error('缺少身份字段');
+    }
+    catch { throw new CommandError('配音缓存身份不是有效 JSON'); }
     try { speechPlan = buildSpeechPlan(narration, v); }
     catch (error) { throw new CommandError(error.message); }
     const planText = JSON.stringify(speechPlan, null, 2);
@@ -506,12 +547,17 @@ export function cmdVoice(root, args, log) {
     }
     log.info(`朗读计划 ${speechPlan.units.length} 个语义单元，按单元合成与缓存`);
   }
-  const voiceArtifacts = [mp3, srt, timing, ...(speechPlan ? [planFile] : [])];
+  const voiceArtifacts = [mp3, srt, timing, ...(speechPlan ? [planFile, `${mp3}.quality.json`] : [])];
   const key = hashInputs('voice', [narration, engine, voiceName, rate, pitch, instruct, ref, String(cosySpeed), speaker, gap, emotion, speechRate, episode.voice?.profile_id || '', String(episode.voice?.speed ?? ''), String(episode.voice?.seed ?? ''), String(episode.voice?.num_step ?? ''), String(episode.voice?.guidance ?? ''), mode, maxPerGroup, groupGapPad, minSentenceGap, String(isolateQuotes), pauseTh, pauseTg, paceS, 'split-v6', ...overrideKey,
-    ...(speechPlan ? [speechPlan.hash, hashFile(path.join(SKILL_DIR, 'scripts', 'voicestudio_tts.py')),
-      hashFile(path.join(SKILL_DIR, 'scripts', 'regulate_pauses.py'))] : [])]);
+    ...(speechPlan ? [speechPlan.hash, JSON.stringify(generationContext), qualityPolicy,
+      hashFile(path.join(SKILL_DIR, 'scripts', 'voice_identity.py')),
+      hashFile(path.join(SKILL_DIR, 'scripts', 'voicestudio_tts.py')),
+      hashFile(path.join(SKILL_DIR, 'scripts', 'regulate_pauses.py')),
+      hashFile(path.join(SKILL_DIR, 'scripts', 'voice_content.py')),
+      hashFile(path.join(SKILL_DIR, 'assets', 'voice-cache', 'rejected-takes.json'))] : [])]);
   let generated = false;
-  if (!args.flags.force && cache.hits(key, voiceArtifacts)) {
+  if (!args.flags.force && cache.hits(key, voiceArtifacts)
+      && (!speechPlan || !voiceQualityErrors(root, stem, speechPlan, qualityPolicy).length)) {
     log.ok(`命中缓存,跳过合成(${path.relative(root, mp3)})`);
     // 🔴 磁盘上的产物上一轮**已经变速过了**(pace 在 cache key 里,改 pace 会 miss、会重走合成支),
     //    所以这里**什么都不能做** —— 再 atempo 一次就是"每重跑一次慢 18%"(见合成支里的长注释)。
@@ -583,6 +629,9 @@ export function cmdVoice(root, args, log) {
       ];
       pyArgs.push('--mode', mode);
       pyArgs.push('--speech-plan', planFile);
+      const acceptFile = path.join(root, 'audio', `${stem}.voice-accept.json`);
+      if (fs.existsSync(acceptFile)) pyArgs.push('--accept-file', acceptFile);
+      pyArgs.push('--expected-context', JSON.stringify(generationContext));
       if (sentenceOverrides.length) pyArgs.push('--sentence-overrides', JSON.stringify(sentenceOverrides));
       if (mode === 'group') {
         pyArgs.push('--max-per-group', maxPerGroup);
@@ -619,6 +668,7 @@ export function cmdVoice(root, args, log) {
   const cues = speechPlan ? readJson(timing, []) : parseSrt(fs.readFileSync(srt, 'utf8'));
   if (speechPlan) {
     const errors = speechTimingErrors(speechPlan, cues);
+    errors.push(...voiceQualityErrors(root, stem, speechPlan, qualityPolicy));
     if (errors.length) throw new CommandError(errors.join('\n'));
   }
   if (!cues.length) throw new CommandError('edge-tts 没有产出字幕 —— 无法对轴');
@@ -647,6 +697,63 @@ export function cmdVoice(root, args, log) {
   if (Math.abs(measured - wpm) > 25) {
     log.warn(`实测语速 ${measured.toFixed(0)} 与 episode.yaml 的 wpm=${wpm} 差距较大`);
   }
+  return 0;
+}
+
+// ================================================================ voice-accept
+
+/**
+ * `glm voice-accept` —— 「机器判不了、人已听审」的正规出口。
+ *
+ * 场景：识别器词表里没有的音节（实测 póu：连发音正确的系统 TTS 合成「剖」都被
+ * Whisper 听成「吼」，见 配音验收机制备忘）。音节比对永远差 1，换 seed / 相邻复核 /
+ * 二级识别都救不了。此时由人完整听过那一条原声后，把它登记为放行。
+ *
+ * 约束：绑定 unit_id + 音频 SHA256（+当前 checker/policy 由 quality.json 保证）。
+ * 重跑 `glm voice` 时同一候选可复现才接受；音频一换即失效。它不是免验收标记。
+ */
+export function cmdVoiceAccept(root, args, log) {
+  requireGate(root, 'VOICE');
+  const episode = ctx(root);
+  const stem = epStem(episode);
+  const unitId = String(args.flags.unit || '').trim();
+  const reason = String(args.flags.reason || '').trim();
+  if (!unitId) throw new CommandError('用法：glm voice-accept --unit <单元id> --reason "<听审依据>" [--seed N] [--candidate <wav>]');
+  if (!reason) throw new CommandError('必须写 --reason：说明为什么机器判不了、你实际听到了什么');
+  const plan = readJson(path.join(root, 'audio', `${stem}.speech-plan.json`), null);
+  if (!plan || !Array.isArray(plan.units)) throw new CommandError('缺少朗读计划，先跑 `glm voice`');
+  const unit = plan.units.find((u) => u.id === unitId);
+  if (!unit) throw new CommandError(`朗读计划里没有单元 ${unitId}`);
+  const audioDir = path.join(root, 'audio');
+  let candidate = args.flags.candidate ? path.resolve(String(args.flags.candidate)) : '';
+  if (candidate && !fs.existsSync(candidate)) throw new CommandError(`找不到候选音频：${candidate}`);
+  if (!candidate) {
+    const seed = args.flags.seed !== undefined ? String(args.flags.seed) : '';
+    const prefix = `${stem}.mp3.${unitId}.`;
+    const found = fs.readdirSync(audioDir)
+      .filter((f) => f.startsWith(prefix) && f.endsWith('.content-review.wav'))
+      .filter((f) => !seed || f.includes(`.seed${seed}.`))
+      .map((f) => path.join(audioDir, f));
+    if (!found.length) throw new CommandError(`没找到 ${unitId} 的试听候选（audio/${prefix}*.content-review.wav）；先跑 glm voice 让它落盘`);
+    found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    [candidate] = found;
+  }
+  const sha = hashFile(candidate);
+  const file = path.join(audioDir, `${stem}.voice-accept.json`);
+  const data = readJson(file, null) || { version: 1, items: [] };
+  if (data.version !== 1) throw new CommandError(`voice-accept.json 版本不受支持：${data.version}`);
+  if (!Array.isArray(data.items)) data.items = [];
+  data.items = data.items.filter((item) => !(item.unit_id === unitId && item.wav_sha256 === sha));
+  data.items.push({
+    unit_id: unitId, text: unit.text,
+    seed: args.flags.seed !== undefined ? Number(args.flags.seed) : null,
+    wav_sha256: sha, reason, by: String(args.flags.by || 'user'), at: new Date().toISOString(),
+  });
+  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  log.ok(`已登记人工确认：${unitId}（音频 ${sha.slice(0, 12)}…）`);
+  log.info(`   候选：${path.relative(root, candidate)}`);
+  log.info('   下一步：重跑 `glm voice` 让它进入验收报告。请确认你已完整听过这一段——');
+  log.info('   机器判不了不等于读对了，登记前的人耳听审必须真的发生。');
   return 0;
 }
 
@@ -1287,6 +1394,16 @@ export function toneChainOf(voice) {
       ? 'acompressor=threshold=-20dB:ratio=4:attack=6:release=150:makeup=4,'
         + 'highshelf=f=2200:g=-6,lowshelf=f=180:g=2,'
     : 'acompressor=threshold=-18dB:ratio=3:attack=8:release=120:makeup=3,highshelf=f=2500:g=-5,';
+}
+
+/** 放映机床必须配齐快门和落定声。缺了就静默少一条轨，ep024 就是这样漏的。 */
+function requireFlashVoices(sfxCfg, log, episode) {
+  const cover = String(sfxCfg.cover || '');
+  if (!cover.endsWith('movie-projector-1441.mp3')) return;
+  const missing = ['cover_volume', 'tick', 'card'].filter((key) => sfxCfg[key] == null || sfxCfg[key] === '');
+  if (!missing.length) return;
+  strictFail(log, episode,
+    `快闪三声部不完整，缺少 ${missing.join('、')}。放映机床必须同时写 cover_volume、tick、card`);
 }
 
 /** 音效路径解析:绝对 > 项目根相对 > 技能 assets/sfx(裸文件名即指这里)。 */
@@ -2299,6 +2416,7 @@ export function cmdAssemble(root, args, log) {
   // 一律 clamp 到 1 会让轻素材根本听不见。上限 4.0 = +12 dB,后面还有 loudnorm 兜底,不会爆。
   const sfxVol = (v, dflt) => Math.max(0.01, Math.min(4, Number(v ?? dflt)));
   if (intro > 0) {
+    requireFlashVoices(sfxCfg, log, episode);
     const vol = sfxVol(sfxCfg.volume, 0.7);
     const introSfx = resolveSfx(root, sfxCfg.intro, log, episode);
     if (introSfx) {
@@ -2615,7 +2733,8 @@ export function voiceOnsetErrors({ timing, lateOf, silences }) {
   const perChar = timing
     .map((s) => {
       const text = String(s.text ?? '');
-      const n = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+      // 〇（U+3007）不在统一汉字区，但合成时按「零」读。不计入会把年份句误报成拖长。
+      const n = (text.match(/[\u4e00-\u9fff\u3007]/g) || []).length;
       const dur = (Number(s.end) || 0) - (Number(s.start) || 0) - lateOf(Number(s.start) || 0);
       return { v: n >= 2 ? dur / n : 0, n, text };
     })

@@ -39,7 +39,17 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 module.health = lambda: {'version': 'fixture', 'device': 'cpu'}
 module.check_budget = lambda: None
-def synth(text, *args):
+module.generation_context = lambda api, profile: {'engine': 'fixture', 'revision': 'one'}
+class FixtureChecker:
+    def __init__(self, api):
+        self.policy = 'fixture'
+    def close(self):
+        pass
+    def check(self, wav, text, key, cache_dir):
+        return {'status': 'pass', 'heard': text, 'expected': text,
+                'wav_sha256': module.file_hash(wav), 'policy': 'fixture'}
+module.ContentChecker = FixtureChecker
+def synth(text, *args, **kwargs):
     with open('.synth-calls', 'a') as target:
         target.write(json.dumps(text, ensure_ascii=False) + '\\n')
     buffer = io.BytesIO()
@@ -72,6 +82,19 @@ module.main()
             self.assertIn('命中缓存', voice().stdout)
             self.assertEqual(before, ((project / 'audio' / 'ep.mp3').read_bytes(), timing.read_bytes(), timing.stat().st_mtime_ns))
             self.assertEqual(len((project / '.synth-calls').read_text().splitlines()), 3)
+
+            # 缺少内容验收时不能命中整条配音缓存，但已合格原声可以继续复用。
+            quality = project / 'audio' / 'ep.mp3.quality.json'
+            quality.unlink()
+            self.assertNotIn('命中缓存,跳过合成', voice().stdout)
+            self.assertEqual(len((project / '.synth-calls').read_text().splitlines()), 3)
+            report = json.loads(quality.read_text())
+            report['units'][0]['status'] = 'review'
+            quality.write_text(json.dumps(report))
+            result = run_glm(['subtitle'], project)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('内容缺少有效验收', result.stdout + result.stderr)
+            voice()
 
             config.write_text(config.read_text().replace('clause_gap: 0.3', 'clause_gap: 0.45'))
             voice()

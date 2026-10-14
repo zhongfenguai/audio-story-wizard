@@ -93,6 +93,14 @@ const def = defaultEpisode('ep999', '标题占位');
     && EPISODE_DEFAULTS.audio.bgm.tail_fade_lead === 0,
     '新集不带 tail_devoice ⇒ 结尾 BGM 人声哼唱会露出来');
   check('script.enforce_budget 进 DEFAULTS', EPISODE_DEFAULTS.script.enforce_budget === true);
+  check('快闪三声部进 DEFAULTS',
+    EPISODE_DEFAULTS.audio.sfx.cover_volume === 1.3
+    && EPISODE_DEFAULTS.audio.sfx.tick === 'camera-click-1434.mp3'
+    && EPISODE_DEFAULTS.audio.sfx.tick_volume === 2
+    && EPISODE_DEFAULTS.audio.sfx.card === 'page-turn-single-1104.mp3',
+    '缺 tick/card ⇒ glm init 出来的新集继续漏快门和落定声');
+  check('放映机床缺声部会失败', CLI.includes('function requireFlashVoices(')
+    && CLI.includes('快闪三声部不完整'));
 }
 
 // ── 3. 开场白字:推导兜底必须在,且是"画面字 = 旁白字" ──────────────────

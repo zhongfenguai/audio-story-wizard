@@ -17,6 +17,7 @@
  *   node read.cjs mine   [--all] [--deep] [--json]                  # 作品 + 完播率等深度指标
  *   node read.cjs account [--json]                                  # 账号概览
  *   node read.cjs fans   [--days 7|30] [--json]                     # 粉丝画像 + 粉丝趋势
+ *   node read.cjs analysis [--days 90] [--json]                     # 作品分析：条均指标 + 单条表现 + 体裁/垂类
  *   node read.cjs overview [--days 7|30] [--json]                   # 账号总览 + 与同类作者对比
  *   node read.cjs topics [--top 20] [--json]                        # 热门话题榜（选题）
  *   node read.cjs hotvideos [--top 20] [--json]                     # 热门视频榜（选题）
@@ -34,6 +35,13 @@
  *   账号诊断 POST creator.douyin.com/dp/douyin/v1/creator/item/author_diagnosis
  *   热门话题 POST creator.douyin.com/dp/douyin/v1/creator/item/hot_topic
  *   热门视频 POST creator.douyin.com/dp/douyin/v1/creator/item/hot_video
+ *
+ *   ⚠️ 作品分析（数据中心 → 投稿分析）**不含观众画像**（性别/年龄/地域）。Web 端唯一的
+ *      性别/年龄来源是 `fans` 的粉丝画像；单条作品的观众画像只在抖音 App 里（按观看用户算）。
+ *   作品分析 GET  creator.douyin.com/janus/douyin/creator/data/item_analysis/involved_vertical
+ *   作品总览 POST creator.douyin.com/janus/douyin/creator/data/item_analysis/overview
+ *   单条表现 POST creator.douyin.com/janus/douyin/creator/data/item_analysis/item_performance
+ *   体裁垂类 POST creator.douyin.com/janus/douyin/creator/data/item_analysis/content_type
  */
 const fs = require('fs');
 const path = require('path');
@@ -71,6 +79,9 @@ const DASH_ALL_URL = '/janus/douyin/creator/data/overview/dashboard';        // 
 const DIAGNOSIS_URL = '/dp/douyin/v1/creator/item/author_diagnosis';         // POST 账号诊断（与同类作者对比）
 const HOT_TOPIC_URL = '/dp/douyin/v1/creator/item/hot_topic';                // POST 热门话题榜
 const HOT_VIDEO_URL = '/dp/douyin/v1/creator/item/hot_video';                // POST 热门视频榜
+// —— 作品分析（数据中心 → 投稿分析；参数从页面自身请求体实测）——
+const IA_BASE = '/janus/douyin/creator/data/item_analysis';
+const IA_GENRES = [1, 2, 3, 4, 5, 8];   // 时长体裁（页面默认全选）
 
 // ---------------------------------------------------------------- 小工具
 const fmtDur = (ms) => {
@@ -456,6 +467,69 @@ async function cmdFans(browser) {
   });
 }
 
+/** 数据中心 → 投稿分析（作品分析）：条均概览 + 单条表现 + 体裁/垂类。⚠️ 不含观众画像。 */
+const IA_RATIO_KEYS = new Set(['bounce_rate_2s', 'completion_rate_5s', 'cover_click_ratio']);
+const ymd = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+
+async function cmdAnalysis(browser) {
+  const days = Number(opt('--days', 90));
+  const endS = ymd(new Date());
+  const startS = ymd(new Date(Date.now() - days * 864e5));
+  const { verticals, overview, performance, contentType } = await withDataCenter(browser, async (p) => {
+    const v = await getJson(p, `${IA_BASE}/involved_vertical?start_date=${startS}&end_date=${endS}`);
+    const base = { start_date: startS, end_date: endS, genres: IA_GENRES, primary_verticals: v.primary_verticals || [] };
+    return {
+      verticals: v,
+      overview: await postJson(p, `${IA_BASE}/overview`, base),
+      performance: await postJson(p, `${IA_BASE}/item_performance`, { ...base, metric_type: 1 }),
+      contentType: await postJson(p, `${IA_BASE}/content_type`, { ...base, metric_type: 1 }),
+    };
+  });
+  const overviewOut = {};
+  for (const [k, v] of Object.entries(overview || {})) {
+    if (v && typeof v === 'object' && v.metric_name) overviewOut[k] = { name: v.metric_name, value: v.metric_value };
+  }
+  const items = (performance.items || []).map((it) => ({
+    item_id: String(it.item_id),
+    title: it.title || '',
+    publish_time: it.publish_time,                       // 平台返回的本地时间字符串
+    play: it.play_count,
+    avg_play_duration: it.average_play_duration,
+    completion_rate_5s: pct(it.completion_rate_5s),
+    bounce_rate_2s: pct(it.bounce_rate_2s),
+  })).sort((a, b) => String(a.publish_time).localeCompare(String(b.publish_time)));
+  const out = {
+    days, start: startS, end: endS,
+    verticals: verticals.primary_verticals || [],
+    overview: overviewOut,
+    avg_play: performance.avg_value,
+    items,
+    content_type: contentType,
+  };
+  const showVal = (k, v) => {
+    if (v == null) return '-';
+    return IA_RATIO_KEYS.has(k) ? (Number(v) * 100).toFixed(2) + '%' : String(v);
+  };
+  emit(out, () => {
+    console.log(`作品分析（最近 ${days} 天 ${startS}~${endS}）   主垂类 ${(verticals.primary_verticals || []).join('/') || '-'}`);
+    console.log('\n投稿概览（条均）');
+    for (const [k, v] of Object.entries(overviewOut)) console.log(`  ${pad(v.name, 14)} ${showVal(k, v.value)}`);
+    console.log(`\n单条投稿表现（${items.length} 条，播放均值 ${performance.avg_value == null ? '-' : Number(performance.avg_value).toFixed(1)}）`);
+    console.log(table(items.map((w) => [
+      pad(String(w.publish_time).slice(0, 16), 18),
+      pad('播 ' + fmtNum(w.play), 12),
+      pad('均播 ' + (w.avg_play_duration == null ? '-' : Number(w.avg_play_duration).toFixed(1)) + 's', 13),
+      pad('5s完播 ' + w.completion_rate_5s, 15),
+      pad('2s跳出 ' + w.bounce_rate_2s, 15),
+      String(w.title).replace(/\n/g, ' ').slice(0, 26),
+    ])));
+    const g = (contentType.genre_statistics || []).map((x) => `${x.name} ${x.submission_count}条`);
+    const sv = (contentType.secondary_vertical_statistics || []).map((x) => `${x.name} ${x.submission_count}条`);
+    if (g.length) console.log(`\n时长体裁：${g.join(' / ')}`);
+    if (sv.length) console.log(`二级垂类：${sv.join(' / ')}`);
+  });
+}
+
 const DIAG_LABELS = {
   PlayCnt: '播放量', PlayFinishRatio: '完播率', NewFans: '新增粉丝数',
   Interact: '互动指数', PublishActivation: '投稿量',
@@ -545,6 +619,7 @@ async function cmdHotVideos(browser) {
     else if (CMD === 'account') await cmdAccount(browser);
     else if (CMD === 'backup') await cmdBackup(browser);
     else if (CMD === 'fans') await cmdFans(browser);
+    else if (CMD === 'analysis') await cmdAnalysis(browser);
     else if (CMD === 'overview') await cmdOverview(browser);
     else if (CMD === 'topics') await cmdTopics(browser);
     else if (CMD === 'hotvideos') await cmdHotVideos(browser);

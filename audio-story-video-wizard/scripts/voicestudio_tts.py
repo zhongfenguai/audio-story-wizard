@@ -24,6 +24,9 @@ import urllib.error
 import urllib.request
 import wave
 
+from voice_content import ContentChecker, file_hash, pronunciation_syllables
+from voice_identity import generation_context, context_hash
+
 API = 'http://127.0.0.1:3900'
 
 # ---- 执行预算(2026-10-09 定案,依据见 runbook §3)--------------------------------
@@ -124,7 +127,7 @@ def check_budget():
     return budget
 
 
-def synth(text, profile_id, speed, guidance, seed, num_step):
+def synth(text, profile_id, speed, guidance, seed, num_step, engine=None, duration=None):
     """/generate 是 multipart 表单端点,返回 WAV 字节。"""
     boundary = '----glmvoicestudio' + os.urandom(8).hex()
     fields = {
@@ -132,6 +135,10 @@ def synth(text, profile_id, speed, guidance, seed, num_step):
         'effect_preset': 'raw', 'guidance_scale': str(guidance),
         'seed': str(seed), 'num_step': str(num_step), 'language': 'zh',
     }
+    if engine:
+        fields['engine'] = engine
+    if duration is not None:
+        fields['duration'] = str(duration)
     body = b''
     for k, v in fields.items():
         body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
@@ -140,7 +147,7 @@ def synth(text, profile_id, speed, guidance, seed, num_step):
         API + '/generate', data=body, method='POST',
         headers={'Content-Type': f'multipart/form-data; boundary={boundary}'})
     try:
-        with urllib.request.urlopen(req, timeout=570) as r:
+        with urllib.request.urlopen(req, timeout=RECOMMENDED_BUDGET_S + 30) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors='replace')[:300]
@@ -304,7 +311,62 @@ def cache_key(text, a, namespace='trim2'):
     #    否则旧缓存(只裁过尾的 wav)会被命中,修法等于没上。同 `segKey` bump 的道理。
     #    raw → trim2(2026-10-09:trim_tail 扩成 trim_edges,首尾都裁)。
     raw = f'{a.profile_id}|{a.speed}|{a.guidance}|{a.seed}|{a.num_step}|{namespace}|{text}'
+    if getattr(a, 'generation_context', None):
+        raw += '|' + context_hash(a.generation_context)
+    if getattr(a, 'synth_duration_s', None) is not None:
+        raw += '|duration=' + str(a.synth_duration_s)
     return hashlib.sha1(raw.encode('utf-8')).hexdigest()[:20]
+
+
+def spoken_text(text):
+    """合成读音。字幕继续用原稿。
+
+    〇（U+3007）会把年份读成别的字；换成零后，同参数下 2004/2008 恢复。
+    """
+    return text.replace('\u3007', '零')
+
+
+def rejected_take_keys(cache_dir):
+    """显式拒收的原声。只清成品或普通重跑仍会命中这些 key，必须跳过。"""
+    if not cache_dir:
+        return set()
+    path = os.path.join(cache_dir, 'rejected-takes.json')
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding='utf-8') as source:
+        data = json.load(source)
+    takes = data.get('takes') if isinstance(data, dict) else data
+    if not isinstance(takes, list):
+        raise ValueError('rejected-takes.json 的 takes 必须是列表')
+    keys = set()
+    for item in takes:
+        if not isinstance(item, dict) or not isinstance(item.get('key'), str) or not item['key']:
+            raise ValueError('rejected-takes.json 每一项都要有 key')
+        keys.add(item['key'])
+    return keys
+
+
+def load_acceptances(path):
+    """人工确认放行的候选:绑定单元、音频指纹与理由。
+
+    识别器词表外的音节(如 póu)无法用音节比对判定;机器判不了时,由人听审后
+    把「具体这一条原声」登记下来。登记绑定 wav SHA256,重跑时同一候选可复现才放行,
+    换了音频就自动失效,不能当免验收标记。
+    """
+    if not path or not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as source:
+        data = json.load(source)
+    items = data.get('items') if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError('voice-accept.json 的 items 必须是列表')
+    for item in items:
+        if (not isinstance(item, dict) or not isinstance(item.get('unit_id'), str)
+                or not item['unit_id'] or not isinstance(item.get('wav_sha256'), str)
+                or not item['wav_sha256'] or not isinstance(item.get('reason'), str)
+                or not item['reason'].strip()):
+            raise ValueError('voice-accept.json 每一项都要有 unit_id、wav_sha256、reason')
+    return items
 
 
 def cache_get(dir_, key, dst):
@@ -315,7 +377,10 @@ def cache_get(dir_, key, dst):
     if os.path.exists(w) and os.path.exists(j):
         try:
             with open(j, encoding='utf-8') as meta:
-                dur = json.load(meta)['dur']
+                metadata = json.load(meta)
+                dur = metadata['dur']
+            if metadata.get('wav_sha256') and file_hash(w) != metadata['wav_sha256']:
+                return None
         except Exception:
             return None
         validate_onset(ffmpeg_bin(), w)
@@ -509,8 +574,11 @@ def cache_put(dir_, key, src, dur, text, a):
     shutil.copyfile(src, os.path.join(dir_, key + '.wav'))
     with open(os.path.join(dir_, key + '.json'), 'w', encoding='utf-8') as meta:
         json.dump({'dur': round(dur, 3), 'text': text,
+                   'wav_sha256': file_hash(src),
                    'params': dict(profile_id=a.profile_id, speed=a.speed, guidance=a.guidance,
-                                  seed=a.seed, num_step=a.num_step)}, meta, ensure_ascii=False)
+                                  seed=a.seed, num_step=a.num_step),
+                   'generation_context': getattr(a, 'generation_context', None),
+                   'synth_duration_s': getattr(a, 'synth_duration_s', None)}, meta, ensure_ascii=False)
 
 
 def resolve_sentence_overrides(sents, overrides):
@@ -583,6 +651,38 @@ def load_speech_plan(path, text):
                 or not re.search(r'[\u4e00-\u9fffA-Za-z0-9]', unit['text']):
             raise ValueError('朗读单元缺少内容或 id 重复')
         seen.add(unit['id'])
+        duration = unit.get('synth_duration_s')
+        if duration is not None and (isinstance(duration, bool) or not isinstance(duration, (int, float))
+                or not math.isfinite(duration) or not 0.2 <= duration <= 30):
+            raise ValueError('单元生成时长必须在 0.2~30 秒之间')
+        for field, lower, upper in [('synth_guidance', 0, 10), ('synth_num_step', 8, 128)]:
+            value = unit.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < lower or value > upper
+                    or (field == 'synth_guidance' and value == 0)
+                    or (field == 'synth_num_step' and int(value) != value)):
+                raise ValueError('单元生成参数无效: ' + field)
+        rules = unit.get('pronunciations', [])
+        if not isinstance(rules, list):
+            raise ValueError('单元读音覆盖必须是列表')
+        spoken = unit['text']
+        for rule in rules:
+            if (not isinstance(rule, dict) or set(rule) != {'from', 'to'}
+                    or not all(isinstance(rule[k], str) and rule[k] for k in ('from', 'to'))
+                    or spoken.count(rule['from']) != 1):
+                raise ValueError('单元读音覆盖格式或匹配无效')
+            original = ''.join(c for c in rule['from'].replace('〇', '零') if c.isalnum())
+            replacement = ''.join(c for c in rule['to'].replace('〇', '零') if c.isalnum())
+            if original != replacement:
+                from pypinyin import Style, pinyin
+                a_options = pinyin(list(original), style=Style.NORMAL, heteronym=True)
+                b_sounds = pronunciation_syllables(rule['to'])
+                if len(a_options) != len(b_sounds) or any(
+                        sound not in left for left, sound in zip(a_options, b_sounds)):
+                    raise ValueError('读音覆盖必须保持音节内容，不能改写原文含义')
+            spoken = spoken.replace(rule['from'], rule['to'])
+        if unit.get('tts_text', unit['text']) != spoken:
+            raise ValueError('单元合成文本与读音覆盖不一致')
         for field, lower, upper in [('pause_before_s', 0, float('inf')), ('pace', 0.5, 2)]:
             value = unit.get(field)
             if isinstance(value, bool) or not isinstance(value, (int, float)) \
@@ -598,44 +698,155 @@ def load_speech_plan(path, text):
     return plan
 
 
+def unit_cache_path(text, take, cache_dir):
+    """优先取当前身份缓存；仅在已核实的迁移身份下读取存量缓存。"""
+    if not cache_dir:
+        return None
+    key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
+    path = os.path.join(cache_dir, key + '.wav')
+    if os.path.isfile(path) and os.path.isfile(os.path.join(cache_dir, key + '.json')):
+        with open(os.path.join(cache_dir, key + '.json'), encoding='utf-8') as source:
+            metadata = json.load(source)
+        expected = dict(profile_id=take.profile_id, speed=take.speed, guidance=take.guidance,
+                        seed=take.seed, num_step=take.num_step)
+        if (metadata.get('text') == text and metadata.get('params') == expected
+                and metadata.get('synth_duration_s') == getattr(take, 'synth_duration_s', None)
+                and metadata.get('generation_context') == getattr(take, 'generation_context', None)):
+            return key, path
+        return None
+    identity = getattr(take, 'generation_context', None)
+    if getattr(take, 'synth_duration_s', None) is not None:
+        return None
+    baseline = os.path.join(cache_dir, 'legacy-context.json')
+    if not identity or not os.path.isfile(baseline):
+        return None
+    with open(baseline, encoding='utf-8') as source:
+        registered = json.load(source)
+    if registered.get(take.profile_id) != identity:
+        return None
+    legacy = argparse.Namespace(**{**vars(take), 'generation_context': None})
+    old_key = cache_key(text, legacy, namespace='semantic-unit-v1-trim2')
+    path = os.path.join(cache_dir, old_key + '.wav')
+    metadata = os.path.join(cache_dir, old_key + '.json')
+    if os.path.isfile(path) and os.path.isfile(metadata):
+        with open(metadata, encoding='utf-8') as source:
+            previous = json.load(source)
+        expected = dict(profile_id=take.profile_id, speed=take.speed, guidance=take.guidance,
+                        seed=take.seed, num_step=take.num_step)
+        if previous.get('text') == text and previous.get('params') == expected:
+            return old_key, path
+    return None
+
+
+def unit_spoken_text(text):
+    """显示原文保留标点，合成单元去引号并规范化年份。"""
+    text = re.sub(r'[「」『』“”]', '', text).rstrip('，,：:；;—–―')
+    if not text.endswith(('。', '！', '？', '!', '?', '…')):
+        text += '。'
+    return spoken_text(text)
+
+
 def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
-    """优先复用合格单元；孤立前导短声最多换两次 seed，保留每次拒收原声。"""
+    """缓存和新候选都先验收内容；三次不通过则保留试听证据并停止。"""
     wav = os.path.join(tmp, f'{unit_id}.wav')
-    candidates = [argparse.Namespace(**{**vars(a), 'seed': a.seed + offset}) for offset in range(3)]
+    rejected = rejected_take_keys(cache_dir)
+    checker = getattr(a, 'content_checker', None)
+    last_error = None
+
+    def accepted(take, key):
+        """不确定的识别也保留证据，不把它当成内容已通过。"""
+        nonlocal last_error
+        if checker is None:
+            return True
+        report = checker.check(wav, text, key, cache_dir)
+        if report['status'] == 'pass':
+            a.quality_reports[unit_id] = {**report, 'unit_id': unit_id,
+                                         'seed': take.seed, 'cache_key': key}
+            return True
+        # 识别器词表外的音节判不了 → 允许「绑定本条原声的人工确认」放行。
+        digest = file_hash(wav)
+        approval = next((item for item in getattr(a, 'acceptances', ())
+                         if item.get('unit_id') == unit_id
+                         and item.get('wav_sha256') == digest), None)
+        if approval:
+            report['status'] = 'accepted'
+            report['accept'] = {'reason': approval['reason'],
+                                'by': approval.get('by', ''), 'at': approval.get('at', '')}
+            a.quality_reports[unit_id] = {**report, 'unit_id': unit_id,
+                                         'seed': take.seed, 'cache_key': key}
+            print(f'  {unit_id} seed {take.seed} 人工确认放行: {text}'
+                  f'（机器识别 {report.get("heard")}）', flush=True)
+            return True
+        retained = f'{a.out}.{unit_id}.seed{take.seed}.content-review.wav'
+        shutil.copyfile(wav, retained)
+        with open(retained + '.json', 'w', encoding='utf-8') as target:
+            json.dump(report, target, ensure_ascii=False, indent=2)
+        last_error = RuntimeError(f'朗读单元 {unit_id} 内容验收未通过: {text} → {report["heard"]}；'
+                                  f'试听证据 {retained}')
+        print(f'  {unit_id} seed {take.seed} 内容{report["status"]}: '
+              f'{text} → {report["heard"]}，尝试下一候选', flush=True)
+        return False
+    # 已登记的坏声不占用三次候选名额，否则连续拒收会把可用 seed 耗尽。
+    candidates = []
+    offset = 0
+    while len(candidates) < 3 and offset < 12:
+        take = argparse.Namespace(**{**vars(a), 'seed': a.seed + offset})
+        offset += 1
+        key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
+        legacy = argparse.Namespace(**{**vars(take), 'generation_context': None})
+        old_key = cache_key(text, legacy, namespace='semantic-unit-v1-trim2')
+        if key in rejected or old_key in rejected:
+            print(f'  {unit_id} seed {take.seed} 已登记拒收，跳过缓存', flush=True)
+            continue
+        candidates.append(take)
     invalid = set()
     # 先检查全部候选缓存，恢复任务时不会先重录已被拒收的原 seed。
     for take in candidates:
         key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
         try:
-            if cache_get(cache_dir, key, wav) is not None:
-                return wav, True, take.seed
+            hit = unit_cache_path(text, take, cache_dir)
+            if hit and cache_get(cache_dir, hit[0], wav) is not None:
+                if accepted(take, key):
+                    if hit[0] != key:
+                        cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
+                    return wav, True, take.seed
+                invalid.add(take.seed)
         except RuntimeError as error:
             if '疑似前导短声' not in str(error):
                 raise
             invalid.add(take.seed)
-    last_error = None
     for take in candidates:
         if take.seed in invalid:
             continue
+        # 统一内存设备上识别权重与合成权重竞争内存；重录期间释放本任务的识别进程。
+        if checker is not None:
+            checker.close()
         raw = os.path.join(tmp, f'{unit_id}-seed{take.seed}-raw.wav')
         with open(raw, 'wb') as target:
-            target.write(synth(text, take.profile_id, take.speed, take.guidance, take.seed, take.num_step))
+            options = {'engine': a.generation_context['engine']} if getattr(a, 'generation_context', None) else {}
+            if getattr(a, 'synth_duration_s', None) is not None:
+                options['duration'] = a.synth_duration_s
+            target.write(synth(text, take.profile_id, take.speed, take.guidance, take.seed, take.num_step, **options))
         try:
             trim_edges(ff, raw, wav)
         except RuntimeError as error:
-            rejected = f'{a.out}.{unit_id}.seed{take.seed}.rejected.wav'
-            shutil.copyfile(raw, rejected)
+            rejected_path = f'{a.out}.{unit_id}.seed{take.seed}.rejected.wav'
+            shutil.copyfile(raw, rejected_path)
             shutil.copyfile(raw, f'{a.out}.{unit_id}.rejected.wav')
             detail = str(error).split('原声保留在')[0].rstrip('；。 ')
-            last_error = RuntimeError(f'朗读单元 {unit_id} 检查失败: {detail}；原声保留在 {rejected}')
+            last_error = RuntimeError(f'朗读单元 {unit_id} 检查失败: {detail}；原声保留在 {rejected_path}')
             if '疑似前导短声' not in str(error):
                 raise last_error from error
             print(f'  {unit_id} seed {take.seed} 拒收，保留原声并尝试下一候选', flush=True)
             continue
         key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
+        # 缓存保存候选及验收状态，只有通过内容检查的候选才能返回装配。
         cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
-        return wav, False, take.seed
-    raise last_error or RuntimeError(f'朗读单元 {unit_id} 的三个候选均未通过前导短声检查')
+        if accepted(take, key):
+            return wav, False, take.seed
+    if last_error:
+        raise last_error
+    raise RuntimeError(f'朗读单元 {unit_id} 的三个候选均已拒收或未通过前导短声检查')
 
 
 def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
@@ -643,11 +854,40 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
     out, cues, sr = bytearray(), [], 24000
     hits = 0
     for index, unit in enumerate(plan['units']):
+        a.synth_duration_s = unit.get('synth_duration_s')
         # 短句以句号收口；引号只负责文稿结构，不送入克隆模型。
-        text = re.sub(r'[「」『』“”]', '', unit['text']).rstrip('，,：:；;—–―')
-        if not text.endswith(('。', '！', '？', '!', '?', '…')):
-            text += '。'
-        wav, cached, take_seed = obtain_unit_wav(text, unit['id'], a, ff, tmp, cache_dir)
+        # 字幕仍用 unit['text']。〇 只在送进模型和缓存键之前换成零。
+        text = unit_spoken_text(unit.get('tts_text', unit['text']))
+        checker = getattr(a, 'content_checker', None)
+        if checker is not None:
+            checker.pronunciations = unit.get('pronunciations', [])
+            context = []
+            for j in range(max(0, index - 2), min(len(plan['units']), index + 3)):
+                neighbor = plan['units'][j]
+                spoken = unit_spoken_text(neighbor.get('tts_text', neighbor['text']))
+                if j == index:
+                    context.append((None, spoken))
+                    continue
+                chosen = getattr(a, 'quality_reports', {}).get(neighbor['id'], {}).get('seed')
+                seed = chosen if chosen is not None else getattr(a, 'previous_seeds', {}).get(neighbor['id'], a.seed)
+                take = argparse.Namespace(**{**vars(a), 'seed': seed,
+                    'synth_duration_s': neighbor.get('synth_duration_s'),
+                    'guidance': neighbor.get('synth_guidance', a.guidance),
+                    'num_step': neighbor.get('synth_num_step', a.num_step)})
+                hit = unit_cache_path(spoken, take, cache_dir)
+                if not hit:
+                    # 邻居还没生成或不在缓存 → 跳过它，不要整段作废。
+                    # （早先这里 `context = []; break` 会让脚本中段的单元几乎永远拿不到
+                    #  相邻复核：按顺序合成时，它们后面那两句当时根本还没合成。ep022 u49
+                    #  「抔」明明可拼接却被这条挡在门外。）
+                    continue
+                context.append((hit[1], spoken))
+            checker.context = context if len(context) > 1 else []
+        # 局部模型参数只影响本单元，不能泄漏到后续正常单元。
+        take_args = argparse.Namespace(**{**vars(a),
+            'guidance': unit.get('synth_guidance', a.guidance),
+            'num_step': unit.get('synth_num_step', a.num_step)})
+        wav, cached, take_seed = obtain_unit_wav(text, unit['id'], take_args, ff, tmp, cache_dir)
         if cached:
             hits += 1
         if a.pause_threshold > 0 and not unit['preserve_pauses']:
@@ -680,6 +920,14 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
     subprocess.run([ff, '-v', 'error', '-y', '-i', built, '-c:a', 'libmp3lame', '-b:a', '128k', encoded],
                    capture_output=True, check=True)
     os.replace(encoded, a.out)
+    if getattr(a, 'content_checker', None) is not None:
+        with open(a.out + '.quality.json', 'w', encoding='utf-8') as target:
+            json.dump({'version': 1, 'speech_plan_hash': plan['hash'],
+                       'audio_sha256': file_hash(a.out),
+                       'checker_sha256': getattr(a.content_checker, 'checker_sha256',
+                            file_hash(os.path.join(os.path.dirname(__file__), 'voice_content.py'))),
+                       'generation_context': getattr(a, 'generation_context', None),
+                       'units': list(a.quality_reports.values())}, target, ensure_ascii=False, indent=2)
     if a.srt:
         with open(a.srt, 'w', encoding='utf-8') as target:
             for index, cue in enumerate(cues, 1):
@@ -693,6 +941,9 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
 def main():
     ap = argparse.ArgumentParser(description='VoiceStudio 本地克隆 TTS(glm 产线配音工位)')
     ap.add_argument('--text')
+    ap.add_argument('--inspect-context', action='store_true', help='只读打印实际合成身份')
+    ap.add_argument('--inspect-audit', action='store_true', help='同时打印识别验收策略身份')
+    ap.add_argument('--expected-context', help='校验调用方读取的合成身份，避免执行期间漂移')
     ap.add_argument('--text-file')
     ap.add_argument('--profile-id', default=DEFAULTS['profile_id'])
     ap.add_argument('--speed', type=float, default=DEFAULTS['speed'])
@@ -713,6 +964,7 @@ def main():
     ap.add_argument('--cache-dir', default=DEFAULT_CACHE,
                     help=f'句级缓存目录(默认 {DEFAULT_CACHE},跨集共享)')
     ap.add_argument('--no-cache', action='store_true', help='不走句级缓存')
+    ap.add_argument('--accept-file', help='人工确认放行清单(绑定单元与音频指纹)，识别器判不了的生僻音节用')
     ap.add_argument('--sentence-overrides', default='[]',
                     help='局部节奏 JSON 对象列表；完整句子唯一匹配，仅支持 group 模式')
     ap.add_argument('--mode', choices=['semantic', 'group', 'sentence', 'whole'], default='group',
@@ -745,6 +997,12 @@ def main():
     if a.list_profiles:
         list_profiles()
         return
+    if a.inspect_context:
+        context = generation_context(API, a.profile_id)
+        if a.inspect_audit:
+            context = {'generation_context': context, 'quality_policy': ContentChecker(API).policy}
+        print(json.dumps(context, ensure_ascii=False))
+        return
 
     text = a.text or (open(a.text_file, encoding='utf-8').read() if a.text_file else '')
     text = re.sub(r'\s+', ' ', text).strip()
@@ -762,9 +1020,23 @@ def main():
             raise SystemExit(str(error))
         health()
         check_budget()
+        a.generation_context = generation_context(API, a.profile_id)
+        if a.expected_context and json.loads(a.expected_context) != a.generation_context:
+            raise SystemExit('合成身份已变化，请重新执行 glm voice')
+        a.previous_seeds = {}
+        if a.timing and os.path.isfile(a.timing):
+            with open(a.timing, encoding='utf-8') as source:
+                a.previous_seeds = {cue['unit_id']: cue['synth_seed'] for cue in json.load(source)
+                                    if 'unit_id' in cue and 'synth_seed' in cue}
+        a.content_checker = ContentChecker(API)
+        a.acceptances = load_acceptances(a.accept_file)
+        a.quality_reports = {}
         cache_dir = None if a.no_cache else os.path.abspath(a.cache_dir)
-        with tempfile.TemporaryDirectory(prefix='vs_units_') as tmp:
-            synthesize_speech_plan(plan, a, ff, tmp, cache_dir)
+        try:
+            with tempfile.TemporaryDirectory(prefix='vs_units_') as tmp:
+                synthesize_speech_plan(plan, a, ff, tmp, cache_dir)
+        finally:
+            a.content_checker.close()
         return
     if a.mode == 'semantic':
         raise SystemExit('semantic 模式需要 --speech-plan，使用 glm voice 生成统一计划')

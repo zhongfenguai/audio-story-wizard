@@ -28,6 +28,61 @@ def audio(seconds):
 
 @unittest.skipUnless(shutil.which('ffmpeg'), '需要 ffmpeg')
 class TestSpeechPlan(unittest.TestCase):
+    def test_local_model_controls_do_not_leak_into_the_following_unit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(profile_id='fixture', speed=0.9, guidance=2., seed=3,
+                num_step=32, out=str(root / 'out.mp3'), srt=None, timing=None, pause_threshold=0)
+            units = [{'id': f'u{i+1}', 'sentence_id': 's1', 'text': text,
+                'boundary': 'start' if i == 0 else 'sentence', 'pause_before_s': 0,
+                'pace': 1, 'preserve_pauses': False}
+                for i, text in enumerate(['特殊词句。', '普通词句。'])]
+            units[0].update(synth_guidance=4, synth_num_step=64)
+            with mock.patch.object(vt, 'synth', return_value=audio(0.8)) as synth:
+                vt.synthesize_speech_plan({'hash': 'fixture', 'pace': 1, 'units': units},
+                                          args, 'ffmpeg', temp, str(root / 'cache'))
+                self.assertEqual([(c.args[3], c.args[5]) for c in synth.call_args_list], [(4, 64), (2., 32)])
+            self.assertEqual((args.guidance, args.num_step), (2., 32))
+
+    def test_controlled_duration_reaches_model_and_cannot_reuse_default_duration_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(profile_id='fixture', speed=0.9, guidance=2., seed=3,
+                num_step=32, out=str(root / 'out.mp3'), srt=None, timing=None, pause_threshold=0)
+            cache = str(root / 'cache')
+            plan = {'hash': 'fixture', 'pace': 1, 'units': [{'id': 'u1', 'sentence_id': 's1',
+                'text': '完整单元。', 'boundary': 'start', 'pause_before_s': 0, 'pace': 1,
+                'preserve_pauses': False, 'synth_duration_s': 1.2}]}
+            with mock.patch.object(vt, 'synth', return_value=audio(0.8)) as synth:
+                vt.synthesize_speech_plan(plan, args, 'ffmpeg', temp, cache)
+                self.assertEqual(synth.call_args.kwargs['duration'], 1.2)
+            with mock.patch.object(vt, 'synth', side_effect=AssertionError('应复用相同时长缓存')):
+                vt.synthesize_speech_plan(plan, args, 'ffmpeg', temp, cache)
+            plan['units'][0]['synth_duration_s'] = 1.5
+            with mock.patch.object(vt, 'synth', return_value=audio(1.0)) as synth:
+                vt.synthesize_speech_plan(plan, args, 'ffmpeg', temp, cache)
+                self.assertEqual(synth.call_args.kwargs['duration'], 1.5)
+
+    def test_pronunciation_plan_keeps_display_text_and_rejects_content_rewrites(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plan = {'version': 1, 'strategy': 'semantic-units', 'source_text': '一抔净土。',
+                'hash': 'fixture', 'pace': 1, 'units': [{'id': 'u1', 'sentence_id': 's1',
+                'text': '一抔净土。', 'tts_text': '一póu净土。',
+                'pronunciations': [{'from': '抔', 'to': 'póu'}], 'boundary': 'start',
+                'pause_before_s': 0, 'pace': 1, 'preserve_pauses': False}]}
+            path = root / 'plan.json'; path.write_text(json.dumps(plan))
+            try:
+                import pypinyin
+            except ImportError:
+                self.skipTest('需要读音比较依赖')
+            self.assertEqual(vt.load_speech_plan(path, '一抔净土。')['units'][0]['text'], '一抔净土。')
+            plan['units'][0]['pronunciations'][0]['to'] = '新词'
+            plan['units'][0]['tts_text'] = '一新词净土。'
+            path.write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, '不能改写原文'):
+                vt.load_speech_plan(path, '一抔净土。')
+
     def test_rejected_unit_changes_seed_and_reuses_the_selected_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -97,6 +152,42 @@ class TestSpeechPlan(unittest.TestCase):
                 vt.synthesize_speech_plan(plan, args, 'ffmpeg', temp, str(cache))
             self.assertEqual(Path(args.out).read_bytes(), first)
             self.assertEqual(json.loads(Path(args.timing).read_text()), cues)
+
+    def test_ideographic_zero_is_spoken_as_ling_while_subtitle_keeps_the_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(profile_id='test', speed=0.9, guidance=2, seed=3, num_step=32,
+                                   pause_threshold=0, out=str(root / 'out.mp3'),
+                                   srt=str(root / 'out.srt'), timing=str(root / 'out.json'))
+            plan = {'hash': 'hash', 'pace': 1, 'units': [{'id': 'u1', 'sentence_id': 's1',
+                'text': '二〇〇八年，', 'boundary': 'start', 'pause_before_s': 0,
+                'pace': 1, 'preserve_pauses': False}]}
+            with mock.patch.object(vt, 'synth', return_value=audio(0.8)) as synth:
+                vt.synthesize_speech_plan(plan, args, 'ffmpeg', temp, str(root / 'cache'))
+            self.assertEqual(synth.call_args.args[0], '二零零八年。')
+            cue = json.loads(Path(args.timing).read_text())[0]
+            self.assertEqual(cue['text'], '二〇〇八年，')
+
+    def test_registered_bad_take_skips_cache_and_uses_the_next_seed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / 'cache'
+            cache.mkdir()
+            args = SimpleNamespace(profile_id='test', speed=0.9, guidance=2.0, seed=3,
+                                   num_step=32, out=str(root / 'out.mp3'))
+            text = '梭罗的小屋。'
+            bad = SimpleNamespace(**vars(args))
+            key = vt.cache_key(text, bad, namespace='semantic-unit-v1-trim2')
+            (cache / 'rejected-takes.json').write_text(json.dumps({'takes': [{
+                'key': key, 'text': text, 'seed': 3, 'reason': '原声读错'}]}), encoding='utf-8')
+            (cache / f'{key}.wav').write_bytes(audio(0.4))
+            (cache / f'{key}.json').write_text(json.dumps({'dur': 0.4, 'text': text}), encoding='utf-8')
+            with mock.patch.object(vt, 'synth', return_value=audio(0.8)) as synth:
+                _, hit, seed = vt.obtain_unit_wav(text, 'u2', args, 'ffmpeg', temp, str(cache))
+            self.assertFalse(hit)
+            self.assertEqual(seed, 4)
+            self.assertEqual(synth.call_args.args[4], 4)
+            self.assertEqual((cache / f'{key}.wav').read_bytes()[:4], b'RIFF')
 
     def test_invalid_plan_is_rejected_before_audio_generation(self):
         with tempfile.TemporaryDirectory() as temp:

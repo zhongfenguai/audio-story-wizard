@@ -59,6 +59,8 @@ voice:
   pause_target: 0.30
   pace: 0.85                    # 各单元先变速，再按实际样本数装配时间轴
   sentence_overrides: []        # 完整句子唯一匹配，覆盖所属的全部单元
+  pronunciation_overrides: []   # 按完整朗读单元定位，from/to 只影响合成和读音比较
+  unit_overrides: []            # 完整单元 text；可覆盖 duration_s、guidance、num_step
   # 句末间隔取 max(min_sentence_gap, gap + group_gap_pad)；[+X] 显式覆盖。
   group_gap_pad: 0.34
   min_sentence_gap: 0.45
@@ -189,8 +191,12 @@ audio:
     tail_fade_dur: 3.0                       # 铺满 tail_s(3.2s) 略留缓冲,末尾自然收干净
   sfx:                           # 开场音效(可整体删掉 = 无音效;素材与授权见 assets/sfx/LICENSE.md)
     intro: cinematic-trailer-riser-790.mp3   # 铺满开场快闪段,结尾自动淡出;裸文件名解析到技能 assets/sfx
-    cover: movie-projector-1441.mp3          # ⚠️ 2026-10-11 对齐实践:ep006 起**每集**都是它(旧默认 page-turn-single-1104 已废)
-    volume: 1.0                             # 相对人声的音量(0.05~1)
+    cover: movie-projector-1441.mp3          # 快闪床声。用了它就必须同时有 tick 和 card
+    cover_volume: 1.3                        # 别再抬:床声盖过快门后,逐本咔哒听不见
+    tick: camera-click-1434.mp3              # 每切一本一枪
+    tick_volume: 2.0
+    card: page-turn-single-1104.mp3          # 本集书封停住的单声
+    volume: 0.7                              # 开场上升音效;缺 cover_volume 时床声会误用 volume×0.7
 
 # ---- 字幕(中英双语) ----
 subtitle:

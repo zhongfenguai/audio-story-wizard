@@ -4,12 +4,14 @@ import importlib.util
 import json
 import math
 import shutil
+import sys
 import tempfile
 import unittest
 import wave
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'voicestudio_tts.py'
+sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location('onset_tts', SCRIPT)
 vt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vt)

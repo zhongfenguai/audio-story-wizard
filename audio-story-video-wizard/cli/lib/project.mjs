@@ -150,6 +150,8 @@ export const EPISODE_DEFAULTS = {
     pause_target: 0.30,
     pace: 0.85,
     sentence_overrides: [],
+    pronunciation_overrides: [],
+    unit_overrides: [],
     // 句末间隔取 max(min_sentence_gap, gap + group_gap_pad)，显式留白覆盖它。
     group_gap_pad: 0.34,
     min_sentence_gap: 0.45,
@@ -255,6 +257,12 @@ export const EPISODE_DEFAULTS = {
       // ⚠️ 2026-10-11 对齐实践:ep006 起**每一集**都是 movie-projector-1441,
       //    而这里一直写着 page-turn-single-1104 —— init 出来的新集会拿错音效。
       cover: 'movie-projector-1441.mp3',
+      // 放映机床、逐本快门、书封落定声必须一起在。缺 cover_volume 时床声按 volume×0.7，
+      // 缺 tick/card 时对应声部直接不生成（ep024 快闪因此少了 9 枪和落定声）。
+      cover_volume: 1.3,
+      tick: 'camera-click-1434.mp3',
+      tick_volume: 2.0,
+      card: 'page-turn-single-1104.mp3',
       volume: 0.7,
     },
     bgm: {                       // 垫底乐,全程铺 + 尾部淡出
@@ -413,7 +421,7 @@ export function defaultEpisode(name, title) {
     beats: EPISODE_DEFAULTS.beats,
     book: { name: '', author: '' },
     script: { ...EPISODE_DEFAULTS.script },
-    voice: { ...EPISODE_DEFAULTS.voice, sentence_overrides: [] },
+    voice: { ...EPISODE_DEFAULTS.voice, sentence_overrides: [], pronunciation_overrides: [], unit_overrides: [] },
     visual: { skin: EPISODE_DEFAULTS.visual.skin, ...EPISODE_DEFAULTS.visual, zoom: [...EPISODE_DEFAULTS.visual.zoom] },
     // 🔴 `audio` 块此前**整个不在 defaultEpisode 里** —— `glm init` 出来的 yaml 没有 audio:,
     //    ⇒ 垫底乐(audio.bgm)/ 开场音效(audio.sfx)/ 片尾留白(audio.tail_s)全部静默失效
