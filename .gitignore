@@ -31,3 +31,62 @@ episodes/**/visual/clips_unused/
 audio-story-video-wizard/episodes/**/renders/
 audio-story-video-wizard/assets/voice-cache/
 audio-story-video-wizard/assets/pool/**/*.mp4
+audio-story-video-wizard/assets/pool/**/*.jpg
+audio-story-video-wizard/assets/pool/**/*.jpeg
+audio-story-video-wizard/assets/pool/**/*.png
+!audio-story-video-wizard/assets/pool/**/_sheet.png
+
+**/.quark-materials.local.json
+
+# 调研中间产物：报告、脚本、指标留档，下载的媒体不进版本控制（benchmark 累计 1.4G）。
+# 曲库清单（manifest/_calibration/_metrics）在 audio-story-video-wizard/assets/bgm/ 下照常入库，
+# 只有音频本体不入库——candidates 是酷狗试听版，无分发授权。
+benchmark/**/*.mp3
+benchmark/**/*.wav
+benchmark/**/*.m4a
+benchmark/**/*.mp4
+benchmark/**/*.npz
+# 竞品分析抽帧（benchmark/yixi/analysis 下约 4900 张，82M）—— 结论在报告里，帧可重抽
+benchmark/**/frames/
+benchmark/**/subs/
+benchmark/**/plates/
+benchmark/**/covers/
+# 竞品原始下载与抽帧产物（约 230M），结论落在 yixi/*.json 与报告里
+benchmark/yixi/analysis/
+benchmark/yixi/dl/
+
+# ---- 分集素材与审核产物（单集 300M–1.1G，均可用命令重生成）----
+# 视觉原图、归档切片、临时转码、封面候选、抽帧核验：结论与清单入库，媒体不入库。
+episodes/**/visual/images/
+episodes/**/visual/clips_archive/
+episodes/**/assets/covers/
+episodes/**/temp/
+episodes/**/tmp/
+episodes/**/review/**/*.jpg
+episodes/**/review/**/*.jpeg
+episodes/**/review/**/*.png
+episodes/**/review/materials/
+# 候选封面目录只留 manifest 而无图，脱离图片即无意义，整目录不入库。
+episodes/**/review/cover-candidates/
+episodes/**/review/cover-test-*/
+
+# ---- 曲库音频本体（见上方说明，清单入库）----
+audio-story-video-wizard/assets/bgm/candidates/*.mp3
+audio-story-video-wizard/assets/bgm/*.mp3
+
+# ---- 本地工具与下载中转 ----
+# BaiduPCS-Go 二进制、待导入素材包：机器相关，不入库。
+.downloads/
+.tools/
+# 样张与前端调色图，非产线输入。
+vibe_images/
+
+# ---- 样片工程：保留脚本与工程文件，构建产物不入库 ----
+samples/**/build/*.mp4
+samples/**/*.mp4
+samples/**/build/check/
+samples/**/build/*.png
+samples/**/build/*.jpg
+samples/**/assets/*.png
+samples/**/assets/*.jpg
+
