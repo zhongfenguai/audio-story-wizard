@@ -4,7 +4,7 @@
 
 ## 目标形态
 
-9:16 画布，实拍画面与旁白时间轴配合，中英字幕按本集配置生成。目标时长用于预算，成片长度以音频实测为准。新集默认 `book-emotion`：0–4s 报名 + 书名卡，4s 后正文钩子，开场覆盖“报名 + 钩子”，无 9 本书封快闪；旧模板仍按“钩子 → 栏目语 → 书封识别段”排。
+9:16 画布，实拍画面与旁白时间轴配合，中英字幕按本集配置生成。目标时长用于预算，成片长度以音频实测为准。开场统一钩子先行（2026-10-24 定版，与模板无关）：钩子白字 0s 起 → 报名（保留口语报名时）→ 书名 → 9 本书封快闪 → 识别段 → 正文，见 [开场结构](intro-template.md)。
 
 完成前需要文稿门 `glm script --check`、成片门 `glm check`、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测；`glm check` 不替代文稿自检。
 
@@ -176,22 +176,22 @@ ep017 实案(2026-10-11):钩子段补一句后 `[+1.7]` 作废,书名 13.34s 落
 
 **开场实测与参考**
 
-`book-emotion` 的钩子在报名之后：报名 0–4s，正文钩子从 4s 起；`classic` 的钩子仍在栏目语之前。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
+钩子永远在最前（2026-10-24 开场定版）：第一句就是断言钩；口语报名（保留时）写在钩子句之后 0–4s，不抢钩子位。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
 
 | 检查 | 作用 |
 |---|---|
 | 第 2 句起声与5s完播线（classic） | 观察重要信息是否过晚，仅作提醒；首句和转折由本集内容决定 |
 | 最强句的位置 | 人工审阅，开场尽快给出牵引力，不强制固定句式 |
-| `hook_hold_s` 与钩子实测时长 | `book-emotion` 取报名后的正文钩子；`classic` 取第一句；变化后重新测量 |
+| `hook_hold_s` 与钩子实测时长 | 取第一句断言钩的实测时长；变化后重新测量 |
 | 钩子占比 | 仅统计，不设置百分比及格区间 |
 
 首句必须试合成实测，不能由字数推算保证秒数。旧模式曾用1.788秒作参考，但当前间隔来自统一计划、pace与显式留白，不是所有分集共用0.212秒。
 
-`book-emotion` 改报名或正文钩子后，重新测量报名结束点、钩子起声与白字时长；`classic` 改首句、句序或标点后，重新测量钩子段、栏目语与书名留白 `[+X]`，检查快闪段与旁白是否撞车。改正文长度不需要为了钩子占比补句。画面、音色和时长仍沿用本集已确认的配置。
+改第一句断言钩后，重新测量钩子起声与白字时长；改首句、句序或标点后，重新测量钩子段、栏目语与书名留白 `[+X]`，检查快闪段与旁白是否撞车。改正文长度不需要为了钩子占比补句。画面、音色和时长仍沿用本集已确认的配置。
 
 **文案参考：开场具体锚。**
 
-`glm script --check` 对 `classic` 扫**栏目语之前**的所有句，一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning；`book-emotion` 只检查**报名后的第一句正文**长度，不要求数字或书名当锚（具体动作/断言即可）。`glm check` 是成片门，不替代文稿自检。
+`glm script --check` 对 `classic` 扫**栏目语之前**的所有句，一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning；`book-label` 只检查**第一句断言钩**长度（≤20 字），不要求数字或书名当锚（高情绪断言即可）。`glm check` 是成片门，不替代文稿自检。
 
 依据是三条外部证据同指的一件事 —— **开场要"具体",不能抽象**:
 外部短视频方法不能直接作为本频道实测结论；场景、反常问题和原句都可试用，证据边界与实测方法见 `references/opening-hooks.md`。
@@ -490,7 +490,7 @@ node "$GLM_ENTRY" visual --dry-run
 node "$GLM_ENTRY" visual
 ```
 
-VISUAL 先从夸克按需补齐视频与摄影图，验真并生成 review/materials/contact-sheet.jpg，再等待人工确认。某个目录低清时继续其他目录和分页；预算耗尽时报告未查完的范围与剩余缺口。需要登录时只要求恢复可用会话，不让用户承担搜索和选渠道的工作。
+VISUAL 先从本地素材池（`glm pool`）补齐视频与摄影图，缺口再从夸克按需补齐，验真并生成 review/materials/contact-sheet.jpg，再等待人工确认。某个目录低清时继续其他目录和分页；预算耗尽时报告未查完的范围与剩余缺口。需要登录时只要求恢复可用会话，不让用户承担搜索和选渠道的工作。
 
 Chrome 会话报 `SESSION`（Apple Events 不可用）时，不改用 GUI 自动化、不读 cookie、不换素材来源；先用本机 `share_url` 建临时 `mode: share` 配置，`GLM_QUARK_CONFIG=... glm visual` 直连分享。分享模式的节点边界、预算定向和下载失败语义见 [夸克摄影素材流程](quark-material-spec.md) 的「会话阻塞：分享直连」节；分享也不可用时报告实测阻塞，等用户决定来源。
 
@@ -859,11 +859,13 @@ glm check
 
 写稿审阅统一见 [写手规则](../assets/writer-rules.md) 和 [写作与审稿](writing-and-review.md)。
 
-- 新集默认 `book-emotion`：报名 + 钩子 → 一个书中场景 + 1 句核心原句 → “你可能也”镜像 → 重新定义 → 许可。
-- `book-emotion` 不追求 50% 摘抄；旧模板 `mainline` 等可参考原文占比 50% 以上（仅作编辑建议，不规定处数）。
-- 认知细节、对举按需加入，六拍仅作起稿参考；不要求末段出现“你/我”或声明落点类型。
-- `book-emotion` 结尾用重新定义 + 许可；旧模板可原句收尾，先看它是否承接前文；不得拼接或改写成伪引文。
-- 机器检查报名、首句/单句/末句长度、引文标记、CTA 和人称参考区间，不能证明出处真实。事实、语境、说话人和删除测试由人工审核。
+- 新集默认 `book-label`（语录稿）：断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾。书做封面/tag/原句钉，正文不叙事、不出现作者生平。
+- 语录稿不追原文占比；原句钉是必须项（1–2 句可核原句），旧模板 `mainline` 等只读兼容，不再作为新集选项。
+- 五功能保留；不要求固定拍数；时长 45–80 秒按内容定。
+- 语录稿结尾用许可/身份确认，不派行为指令；不得拼接或改写成伪引文。
+- 机器检查原句钉在场、首句/单句长度、引文标记、CTA、重新定义次数和许可收尾特征，不能证明出处真实。事实、语境、说话人和逐句删除测试由人工审核。
+
+选题与选书按 [选题与选书](selection.md)：先定伤口题，再按书型 A/B/C/D 选书选钉；BRIEF 至少 3 个候选，写清书型、情绪断言钩子、核心原句（原句钉）、书名标签测试、备选与失败条件。旧模板只读兼容。
 
 ## §8 渲染
 
@@ -886,19 +888,19 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | 2 | 栏目语那句旁白 | `intro_slogan_s` 必须保持 **`auto`** | 填死秒数会和句子长度脱节,快闪起点错位 |
 | 3 | `body_groups` | 素材时长门槛(配额 = 段长÷份数) | 素材不够长 → 回绕重播 + 段尾黑屏 |
 | 4 | `visual.size` / `canvas` | `check` 的分辨率断言 | 成片尺寸对不上,机检报错 |
-| 5 | `hook_text`(钩子字) | `book-emotion` = 报名后的正文钩子；`classic` = SCRIPT.md 第一句 | 画面说 A、旁白说 B |
+| 5 | `hook_text`(钩子字) | = SCRIPT.md 第一句断言钩（显式配置优先，所有模板同一口径） | 画面说 A、旁白说 B |
 | 6 | 加了/换了 `sfx.tick` 素材 | 确认**衰减 <30ms**(包络峰值掉到 -20dB 的时间) | 相邻两枪重叠,又变成"咔咔咔" |
 | 7 | ~~换书目 → 重做尾卡~~ **尾卡已整体取消(2026-10-08 用户裁决,永久)**:`audio.end_card` 不再配置,结尾 = 末帧冻帧 + BGM 淡出,不再出现「大家都在搜索」搜索卡。ep008 是最后一集有尾卡。历史:`assets/search-card.png` 曾按书目重做(ep007 串过集) | ~~成片尾卡给上一本书导流~~(已随尾卡一起消失) |
 | 8 | 换了书目 | **重抓读者声库**:`scripts/fetch_reader_comments.py <书名> --min-chars 70`,细筛后出 `epXXX/review/reader-voice/READER_VOICE.md` | 上一集的读者感悟措辞串进这一集(同 #7 尾卡串集教训) |
 | 9 | 读者素材进稿 | **不带归属语**。`glm script` 已自动拦「有人读完写道 / 还有人写 / 评论区有人…」并判 **error**;要当讲书人自己的感慨说 | ep009 v2 三处归属语连着出现 = 听感变成念评论区,被当场砍掉 |
 | 10 | 稿件字数/时长 | `duration_s` 是**计划值**(下游一律以音频为时间基准),稿子定稿后按实际长度回填;`script.enforce_budget: false` 连参考提示都关掉 | 为了凑时长去删读者素材 —— 用户 2026-10-08:不需要在原有基础上去压字数 |
-| 11 | 引了书里的原句 | 必须用**直角引号「」**包起来(讲书人自己的话不要用) | `glm script` 靠「」识别可核原句；`book-emotion` 至少 1 句，旧模板参考 50% 摘抄；不标就算不出 |
-| 12 | 原文或段落组织改了 | 重跑 `glm script --check`，核对 `review/QUOTE_CHECK.md`；`book-emotion` 至少 1 句原句，旧模板参考 50%；认知、对举按需，段数可变 | 不为配比拆引文或补空槽；文稿改动撤销 SCRIPT 与下游旧确认 |
+| 11 | 引了书里的原句 | 必须用**直角引号「」**包起来(讲书人自己的话不要用) | `glm script` 靠「」识别可核原句；语录稿必须有 1–2 句原句钉，逐条核；旧模板只读 |
+| 12 | 原文或段落组织改了 | 重跑 `glm script --check`，核对 `review/QUOTE_CHECK.md`；旧模板只读 | 不为配比拆引文或补空槽；文稿改动撤销 SCRIPT 与下游旧确认 |
 | 13 | **改了 `cli/` 里的生产逻辑**(分段/分句/混音/字幕) | **四处一起改**:① 代码 ② `tests/` 加不变式 ③ **本 runbook 对应章节** ④ **`assets/episode-template.yaml`**(新集默认) | ep009 连修 4 个 bug 全是"代码改了、框架没跟" —— 模板和 runbook 里 `tail_devoice` 是 0 处,`SKILL.md` 的 `segKey` 还停在 v5(代码已 v7,且文档内一处写 v6 一处写 v5 自相矛盾)。**新集会原样再踩一遍** |
 | 14 | 改了**分句**逻辑(`voicestudio_tts.split_sentences`) | 配音缓存 key 的版本串(现 `'split-v2'`) | 同文本命中旧产物 = 白改,重跑也听不出区别 |
 | 15 | 改了**画面分段/分桶**逻辑 | `segKey` 输入依赖（模式、分段参数与超采样倍率）及实现版本；同步缓存行为测试 | 命中旧缓存,成片仍是老分段 |
 | 16 | 给 BGM 加了新能力(如 `tail_devoice`) | 老集想用要**逐集补配置**,代码不会自动生效 | 默认关闭 = 老集继续有问题(ep006/007/008 待补) |
-| 17 | **改了开场钩子句** | `book-emotion`：① `visual.hook_text` = 报名后的正文钩子 ② `visual.hook_hold_s` = 该钩子实测时长；`classic`：① `hook_text` = 新第一句前两个分句 ② `hook_hold_s` = 新第一句实测时长 ③ **先试合成量首句**（`references/opening-hooks.md` 音频与画面联动；旧模式1.788s仅作参考） | ① 只改文稿不改这两处 = 画面白字跟旁白不是一句、字比声音早消失(`glm check` 会报"白字挂 X s、第一句实际说 Y s") ② **按字数估首句时长必错**:同字数差 40%、去标点反而变长、随分组漂移 → 不实测就会写出一条永远过不了「第 2 句起声 ≤2.0s」的第一句(ep014 实测:旧读数 1.792s → 新分组 1.372s) |
+| 17 | **改了开场钩子句** | ① `visual.hook_text` = 新第一句断言钩 ② `visual.hook_hold_s` = 新第一句实测时长 ③ **先试合成量首句**（`references/opening-hooks.md` 音频与画面联动；旧模式1.788s仅作参考） | ① 只改文稿不改这两处 = 画面白字跟旁白不是一句、字比声音早消失(`glm check` 会报"白字挂 X s、第一句实际说 Y s") ② **按字数估首句时长必错**:同字数差 40%、去标点反而变长、随分组漂移 → 不实测就会写出一条永远过不了「第 2 句起声 ≤2.0s」的第一句(ep014 实测:旧读数 1.792s → 新分组 1.372s) |
 | 18 | 改了复盘口径(`cli/lib/metric-profiles.mjs`) | ① `assets/episode-template.yaml` 的 `publish.platform` 注释 ② `references/workflow.md` FEEDBACK 段 ③ `tests/test_cli_production.py` 的 TestFeedback | 复盘表和文档口径分叉 —— 抖音会用小红书的指标指导优化,方向是反的(2026-10-08 实案) |
 | 19 | 改 **`cli/lib/text.mjs` 的 `CTA_PATTERNS`**(禁 CTA 判据) | `assets/writer-rules.md`「预算与口播」禁用项 | `tests/test_cli_production.py::test_check_rejects_forward_cta_variants` | **判据窄于规则 = 规则没定**。ep004~007 带病出片,根因是 pattern 只写 `转发给`、实际措辞是「转给她」;改词表必须把**真实句式**写进测试,别只测教科书写法 |
 | 20 | 改 **`cmdFeedback` 的落盘 / `GENERATED_MARK`** | 本文 §14 纪律 4;`episodes/*/review/FEEDBACK.md`(手写 DOU+ 诊断) | `TestFeedback` 的 `test_handwritten_feedback_is_not_overwritten` | **要挡的是所有会写 `FEEDBACK.md` 的路径**(含无平台数据那次)。命令的输出全是局部 `lines.push`,新分支很容易落在提前 `return` 之后 —— 改完逐个分支确认都过那道标记检查 |
@@ -935,6 +937,7 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | 39 | 改**画面运镜平滑度 / 字幕逐字节奏**（2026-10-17 立；用户反馈原话「图片还是一抖一抖的，**机器感**很重」，对标「对标账号A」逐帧实测） | ① `EPISODE_DEFAULTS.visual.zoom_supersample`（框架默认 **3**）② `EPISODE_DEFAULTS.subtitle.progressive_char_s`（**0.09**，对标 0.08）+ `progressive_fade_ms`（**90**，≈3 帧）③ `commands.mjs::supersampled()` / `fpsNormalize()` ④ `glm check` 第 ⑤⑥ 条判据 ⑤ `tests/test_motion_smoothness.mjs` | 🔴 **画面抖、节奏不匀、逐字过慢，机器一条都不报** —— 成片照出、`check` 照过，只有人眼能发现，所以必须钉成判据。两条根因：A `zoompan` 把裁剪窗口**取整到整像素**（缓推每帧只挪 0.33px ⇒ 几帧不动后"咯噔"跳 1px）；B 低帧率素材（24fps）直接 `fps=30` 是**复制帧**，源帧 3:2 抽拉。ep027 实测：开场 7.9s 内 ≥0.5px 跳帧 **16 → 1 次**（剩下的 1 次是书封转场本身）；帧差变异系数 **0.664 → 0.450**，周期性 1.2~1.45 尖峰整段消失；渲染只慢 32%（1.6s→2.1s / 5s 素材），补帧反而更快（帧间差异小、编码更省）。⚠️ **新加 zoompan 必须走 `supersampled()`** —— 直接写 `scale=${cw}:${ch}` 就是退回抖；⚠️ `zoom_supersample: 1` = 显式退回旧行为，`check` 会 warn |
 
 | 40 | 夸克 `SESSION` / Apple Events 不可用（2026-10-20 立） | ① `references/quark-material-spec.md` 的「会话阻塞：分享直连」节 ② 本文 §4 ③ `SKILL.md` 的「降级路径」 ④ `tests/test_doc_sync.py::TestMaterialProductionContract` ⑤ `tests/test_quark.py` 的 share 路径行为测试 | 下一集又把“会话不可用”当成素材源不可用，去点 GUI、读 cookie 或换图库，或者把可用的分享链接浪费掉。分享模式不适用个人网盘节点与目录别名；全量索引预算耗尽只表示未查完 |
+| 41 | 改**成片视觉包装规格**（字幕字号/描边、品牌水印、顶栏胶囊；2026-10-24 竞品复测立） | ① `cli/lib/media.mjs` 的 `TITLE_STYLE` / `WATERMARK_STYLE` / `buildAss` 的 Style 行（动态字幕 78 号 + Outline 4 无阴影、水印 64/36 号带描边——**唯一口径**，封面 `cover.mjs::buildCoverAss` 的字号/MarginV 从 TITLE_STYLE 取）② `scripts/render_bookplate.py`（胶囊几何 944/1080 × 386/1920 @y292、遮罩 `RGBA(18,22,28,124)`、1.5px 高光描边、书名 50/作者 35 @720 基准、长书名收缩保护；**黑胶转盘动效不动**）③ `commands.mjs::cmdAssemble` 的 bookplate overlay（**直接 alpha 叠，无模糊层**）+ 钩子/栏目语 drawtext `borderw=4` ④ `references/benchmark-notes.md` §三 ⑤ `review/bookplate-align-preview.png` 新旧对照 | 旧值（字幕 66 号细边、水印 34 号、胶囊 33% + gblur 毛玻璃）实为「示例账号」轻版口径；33% 深色在近白天空 ΔL<50、卡片"隐身"，毛玻璃模糊与对标账号A实片不符（实片是深色透底、无模糊）。改任何字号/透明度后必须：重跑 `assemble`（书名卡缓存按脚本内容哈希自动失效）+ **人眼看亮景与暗景各一段**（见 §10） |
 
 ---
 
@@ -948,6 +951,9 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 3. **书名角标有没有溢出** —— 虽然已统一走 ASS,长书名仍要抽帧看一眼。
 4. **整体节奏** —— "停顿"不是留白也不是静音,是**节奏落差**:前面狂切,到这里突然停住。
    对标全片 `silencedetect -38dB` **零静默段**(垫乐全程铺着),别去找"该在哪里留白"。
+5. **胶囊卡在亮景下还显不显眼** —— 机器不判"卡片存在感"(2026-10-24 ep033 樱花亮景实案:
+   33% 遮罩在近白天空上 ΔL≈45,机检全绿但卡片隐身)。定稿前抽**最亮的一帧**看胶囊边界,
+   校准口径见 §9 表第 41 条。
 
 ---
 
@@ -1013,10 +1019,10 @@ node do_publish.cjs            # 点「发布」并回报
 写稿规则见 `assets/writer-rules.md` §五;`glm check` 会读 SCRIPT.md 的「标题:」行,
 缺《书名》**报错拦截**。
 
-🔴 **book-emotion = 新集默认**(2026-10-23 落地):
-- 规则全文见 `assets/writer-rules.md` 与 `references/script-review-checklist.md`。默认 `script.template: book-emotion`：报名 + 钩子 → 一个书中场景 + 1 句核心原句 → 镜像 → 重新定义/许可；旧模板 `mainline`、`six-beat`、`testimony`、`object-chain` 保留兼容。
-- `book-emotion` 至少 1 句可核原句，不追求 50% 摘抄；旧模板可参考 50% 以上，仅作建议。认知、对举按需；段数按主线调整。
-- `glm script --check` 不按拍数、认知槽、落点类型或人称密度拦截；机检不能证明原句真实。
+🔴 **book-label = 新集默认，也是新集唯一模板**(2026-10-23 语录稿定稿):
+- 规则全文见 `assets/writer-rules.md` 与 `references/script-review-checklist.md`。默认 `script.template: book-label`（语录稿）：断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾；书做封面/tag/原句钉，正文不叙事。旧模板 `mainline`、`six-beat`、`testimony`、`object-chain` 只读兼容。
+- 语录稿必须有 1–2 句可核原句钉，逐字核版本/篇目/页码；流传语不戴「」。旧模板的原文占比建议只适用于旧集回看。
+- `glm script --check` 不按拍数或人称密度拦截；机检不能证明原句真实。
 - 改稿前回退 SCRIPT 撤销下游旧确认，保留旧产物作对照；新稿人工定稿后再重建配音、字幕和预览。
 
 **发布封面**：新集默认`video-frame`，流程和完整参数见[发布封面](cover-design.md)与[风格与素材](style-pack.md)。

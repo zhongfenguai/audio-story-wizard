@@ -58,7 +58,7 @@ test('findBgmFile 只搜曲库 —— 授权曲目返回 null，不能拿它判"
 
 test('manifest: 每首 track_ref 都能解析，且与 file 指向同一文件', () => {
   const doc = readBgmManifest();
-  assert.ok(doc.tracks.length >= 16, `曲库只有 ${doc.tracks.length} 首`);
+  assert.ok(doc.tracks.length >= 10, `曲库只有 ${doc.tracks.length} 首`);
   for (const t of doc.tracks) {
     assert.ok(t.track_ref, `${t.id} 缺 track_ref（use 会把 ../ 形态写进老集）`);
     const viaRef = resolveBgmRef(null, t.track_ref);

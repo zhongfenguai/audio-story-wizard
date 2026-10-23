@@ -4,12 +4,12 @@
 episode: example
 title: "示例书名或主题"
 format: tuodu
-duration_s: 65
+duration_s: 65   # 语录稿 45–80s 按内容定；对标中位 50s、最大爆款 78/87s
 wpm: 248
 beats: 5
 script:
   framework: 2
-  template: book-emotion   # 有书脊的情绪服务；五段功能结构，见 references/script-review-checklist.md
+  template: book-label   # 语录稿：书做封面/tag/原句钉；旧模板只读兼容
   enforce_budget: true
 voice:
   engine: voicestudio
@@ -50,9 +50,10 @@ visual:
   hook_hold_s: null            # 自动取第一句实际时长；数字才显式覆盖。
   intro_word_s: 0
   grade: film-faded-teal
-  skin: faded-film-teal
-  color_palette: teal         # 账号默认；不从书目或检索分类推导。
-  material_source: quark       # 按需取料；节点配置留在本机。
+  skin: faded-film-warm
+  color_palette: warm         # 账号默认；不从书目或检索分类推导。
+  material_source: pool        # 优先从本地素材池（pool）取料；按需补充使用 quark（material_source: quark）。
+  motif_pack: sunset           # 本地素材母题包（sunset / sea / river / example_pack / solitude 等）
   material_max_pages: 60
   material_max_candidates: 400
   material_max_seconds: 180
@@ -64,6 +65,7 @@ visual:
   grain: 3
   vignette: "PI/9"
   intro_cover: true
+  intro_flash: null           # 快闪时机: after_hook(默认,报名+书名后) | start(0s起) | mention(提到书名) | 指定秒数(如 6.7) | false(关闭)
   watermark: true
   watermark_name: 示例账号
   watermark_en: "— EXAMPLE BOOKS —"
@@ -84,7 +86,7 @@ audio:
     tail_fade_lead: 0.0
     tail_fade_dur: 3.0
   sfx:
-    intro: cinematic-trailer-riser-790.mp3
+    intro: null                  # 片头音效默认关（ep033 实案：riser 撞治愈系钢琴前奏）；需要时显式配
     cover: movie-projector-1441.mp3
     cover_volume: 1.3
     tick: camera-click-1434.mp3

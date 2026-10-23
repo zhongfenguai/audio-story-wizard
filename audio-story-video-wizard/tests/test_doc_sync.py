@@ -34,6 +34,7 @@ WORKFLOW = ROOT / 'references' / 'workflow.md'
 BENCHMARK = ROOT / 'references' / 'benchmark-playbook.md'
 BRIEF = ROOT / 'assets' / 'brief-template.md'
 REVIEW = ROOT / 'references' / 'writing-and-review.md'
+SELECTION = ROOT / 'references' / 'selection.md'
 
 
 def _read(p):
@@ -1241,13 +1242,13 @@ class TestWritingPolicyEntries(unittest.TestCase):
     """当前写作入口应引用同一规则，禁止残留互斥的强制槽位。"""
 
     def test_entrypoints_link_the_writing_rules(self):
-        for path in (SKILL, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW):
+        for path in (SKILL, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW, SELECTION):
             text = path.read_text(encoding='utf-8')
             self.assertIn('writer-rules.md', text, path.name)
 
     def test_active_guidance_does_not_restore_removed_gates(self):
         paths = [RULES, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW, RUNBOOK,
-                 SKILL, TEMPLATE, ROOT / 'assets/writing-pack-manifest.md']
+                 SKILL, TEMPLATE, SELECTION, ROOT / 'assets/writing-pack-manifest.md']
         forbidden = [r'≥4\s*处', r'至少四处', r'认知槽\s*≥1', r'认知槽.{0,12}=\s*error',
                      r'末句必须收在', r'最后一句必须收在', r'末拍要有["“]你',
                      r'藏/赞.{0,8}0\.80%', r'29\s*倍']

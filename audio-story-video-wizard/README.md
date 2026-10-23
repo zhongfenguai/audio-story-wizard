@@ -2,7 +2,7 @@
 
 用于制作音频优先的竖屏书评和金句视频：文案、配音、素材、字幕、预览、成片检查与交付。可作为 Agent Skill 使用，也可以直接运行 Node CLI。
 
-当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从夸克按需准备，背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用1段首镜实拍与至少8张正文摄影图；video为全视频模式，static为显式静图模式。配音引擎、时长、版式及字幕参数集中在episode.yaml；默认值来自EPISODE_DEFAULTS，本集已确认的覆盖优先。默认65秒、248字/分、book-emotion，段落数量按内容决定；不从上一集自动继承预算。
+当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从本地素材池准备（或从夸克按需补充），背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用1段首镜实拍与至少8张正文摄影图；video为全视频模式，static为显式静图模式。配音引擎、时长、版式及字幕参数集中在episode.yaml；默认值来自EPISODE_DEFAULTS，本集已确认的覆盖优先。默认65秒、248字/分、book-label，段落数量按内容决定；不从上一集自动继承预算。
 
 ## 开始
 
@@ -101,7 +101,8 @@ node --test tests/*.mjs
 - [SKILL.md](SKILL.md)：宿主入口、流程及授权边界。
 - [生产手册](references/production-runbook.md)：制作步骤与排障。
 - [运行契约](references/runtime-contract.md)：缓存、返工、退出码与恢复。
-- [写作与审稿](references/writing-and-review.md)：选材、文稿与核实。
+- [写作与审稿](references/writing-and-review.md)：文稿、核实与返工。
+- [选题与选书](references/selection.md)：处境先行、书型分层、立项卡与候选。
 - [风格与素材](references/style-pack.md)：账号观感、色域与准入。
 - [夸克摄影素材流程](references/quark-material-spec.md)：本机配置、取料、预算与恢复。
 - [状态规范](references/state-schema.md)：状态结构与更新规则。

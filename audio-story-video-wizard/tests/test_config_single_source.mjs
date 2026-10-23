@@ -88,6 +88,9 @@ const def = defaultEpisode('ep999', '标题占位');
   check('bgm.track 与模板同源(old-old-love-1038)',
     EPISODE_DEFAULTS.audio.bgm.track === 'old-old-love-1038.mp3',
     'DEFAULTS 落后于模板 ⇒ init 出来的新集拿错曲子');
+  check('sfx.intro 默认关闭(ep033 实案:riser 撞治愈系前奏)',
+    EPISODE_DEFAULTS.audio.sfx.intro === null,
+    '默认开片头音效 ⇒ 每个新集都会复刻 ep033 的 0–2s 发闷问题;要音效的集显式配');
   check('bgm 自带去人声三项(模板已定为默认)',
     Array.isArray(EPISODE_DEFAULTS.audio.bgm.tail_devoice)
     && EPISODE_DEFAULTS.audio.bgm.tail_fade_lead === 0,
@@ -135,23 +138,23 @@ const def = defaultEpisode('ep999', '标题占位');
     CLI.includes('function subtitleSuppressWindows('));
   check('屏蔽窗口只含三段(钩子白字/栏目语/书名开窗)',
     /subtitleSuppressWindows[\s\S]{0,1200}?\[hookFrom, hookFrom \+ hookHold\][\s\S]{0,200}?sloganFrom \+ layout\.sloganS[\s\S]{0,200}?wordFrom \+ layout\.wordS/.test(CLI)
-      && CLI.includes("const hookFrom = isBookEmotion ? Number(layout.hookStart || 0) : 0"),
+      && CLI.includes('const hookFrom = 0; // 钩子先行:白字从 0s 画起'),
     '屏蔽范围被改宽 ⇒ 钩子旁白又会全程没字幕(ep017/018/019 实案)');
   check('cmdSubtitle 传的是窗口而不是整个片头',
     !CLI.includes('subtitleFrom: introHeadS') && CLI.includes('suppress,'),
     'subtitleFrom: introHeadS = 一刀切整个开场');
 
-  // ── 4b. book-emotion 开场合成必须走独立分支，不能只改布局 ──
-  check('cmdAssemble 有 book-emotion 独立开场分支',
-    /book_emotion_intro[\s\S]{0,6000}?pieces\.push\(\{ file: introFile, dur: intro \}\)/.test(CLI),
-    '只改 introLayout 不够：合成层仍会拼 9 本书封快闪');
-  check('book-emotion 不再要求真实书封',
-    CLI.includes('!layout.bookEmotion && realCovers.length < 2'),
-    '新集没有 assets/covers 时，book-emotion 仍会被旧硬门槛拦住');
-  check('book-emotion 钩子白字从 hookStart 画',
-    /book_emotion_intro[\s\S]{0,5000}?hookFrom/.test(CLI)
-      && CLI.includes("between(t,${hookFrom.toFixed(2)}"),
-    '合成层没画正文钩子白字，或又从 0s 开始画');
+  // ── 4b. 开场统一钩子先行(2026-10-24 定版):合成层只走一条路 ──
+  check('开场只此一套:报名先行分支(book_emotion_intro)已删',
+    !CLI.includes('book_emotion_intro'),
+    '报名先行分支复活 ⇒ 又出现两套开场范式');
+  check('显式关快闪时不要求书封(intro_flash:false 可用)',
+    CLI.includes('flashWanted && realCovers.length < 2'),
+    '关掉快闪的集仍被书封硬门槛拦住');
+  check('钩子白字从 0s 画(钩子先行)',
+    CLI.includes('const hookFrom = 0; // 钩子先行,白字从 0s 起')
+      && CLI.includes('between(t,${hookFrom.toFixed(2)}'),
+    '白字不从 0s 起 ⇒ 钩子先行被破坏');
 }
 
 // ── 5. 切句边界:全局最优分配(不再是逐边界掷硬币)────────────────────

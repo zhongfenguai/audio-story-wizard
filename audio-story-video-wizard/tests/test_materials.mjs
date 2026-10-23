@@ -14,6 +14,7 @@ function fixture(t, { images = 2 } = {}) {
   fs.mkdirSync(path.join(root, 'assets', 'covers'), { recursive: true });
   for (const n of [1, 2]) fs.writeFileSync(path.join(root, 'assets', 'covers', `${n}.jpg`), `cover-${n}`);
   const episode = defaultEpisode('example', '测试');
+  episode.visual.material_source = 'quark';
   episode.visual.min_image_count = images;
   episode.visual.images = images;
   const calls = [];

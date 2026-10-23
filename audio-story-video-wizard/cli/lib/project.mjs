@@ -109,8 +109,8 @@ export const EPISODE_DEFAULTS = {
   duration_s: 65,
   wpm: 248,
   beats: 5,
-  // 段数是写作参考；book-emotion 用五段功能结构，不强制槽位。
-  script: { framework: 2, template: 'book-emotion', enforce_budget: true },
+  // 语录稿：书做封面/tag/原句钉，“你”的判断句链做正文；旧模板只读兼容。
+  script: { framework: 2, template: 'book-label', enforce_budget: true },
   // 停顿在单元处理后插入，时间轴以实际PCM样本装配。
   voice: {
     name: 'zh-CN-XiaoxiaoNeural', rate: '+4%',
@@ -142,7 +142,8 @@ export const EPISODE_DEFAULTS = {
     min_image_count: 8,
     skin: 'faded-film-teal',
     color_palette: 'teal',
-    material_source: 'quark',
+    material_source: 'pool',
+    motif_pack: 'sunset',
     material_max_pages: 60,
     material_max_candidates: 400,
     material_max_seconds: 180,
@@ -176,6 +177,7 @@ export const EPISODE_DEFAULTS = {
     grain: 3,
     vignette: 'PI/9',
     intro_cover: true,
+    intro_flash: null,
     watermark: true,
     watermark_name: '示例账号',
     watermark_en: '— SAMPLE READS BOOKS —',
@@ -187,7 +189,9 @@ export const EPISODE_DEFAULTS = {
     tail_silence_s: 0,
     tail_s: 3.2,
     sfx: {
-      intro: 'cinematic-trailer-riser-790.mp3',
+      // 片头音效默认关：riser 轰鸣会压在治愈系钢琴前奏和人声起音上(2026-10-23 ep033
+      // 实案，0–2s 发闷发脏的根因)。要片头音效的集在 episode.yaml 显式配。
+      intro: null,
       cover: 'movie-projector-1441.mp3',
       cover_volume: 1.3,
       tick: 'camera-click-1434.mp3',

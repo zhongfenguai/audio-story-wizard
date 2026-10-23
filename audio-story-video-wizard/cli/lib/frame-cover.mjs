@@ -101,6 +101,10 @@ export function coverSelectionErrors(root, episode, selections, duration = Infin
     if (presentation.hasFlash && at >= presentation.flashStart && at < presentation.flashEnd) {
       errors.push(`${name} 选帧秒数 (${at}s) 落在开场书封快闪区间 (${presentation.flashStart.toFixed(2)}s ~ ${presentation.flashEnd.toFixed(2)}s)，禁止选作本集封面`);
     }
+    // 封面口径:只用正文素材帧。识别段书封停留 + 开场溶解期间画面仍是书封,横竖都不许选。
+    if (presentation.bookCoverEnd > 0 && at >= presentation.flashEnd && at < presentation.bookCoverEnd) {
+      errors.push(`${name} 选帧秒数 (${at}s) 落在片头书封展示段 (${presentation.flashEnd.toFixed(2)}s ~ ${presentation.bookCoverEnd.toFixed(2)}s)，封面只能用正文素材帧，请选 ${presentation.bookCoverEnd.toFixed(2)}s 之后`);
+    }
     if (name === 'vertical' && episode.visual?.bookplate !== false && at < presentation.bookplateReady) {
       errors.push(`竖版封面需等待顶栏书名卡完整淡入 (${presentation.bookplateReady.toFixed(2)}s)，当前 ${at}s`);
     }
@@ -156,6 +160,13 @@ export function renderFrameCovers({ root, source = '', selections, outDir, suffi
   });
 }
 
+/** 封面可用起点:书封段(快闪+停留+开场溶解)结束之后才是正文素材帧。 */
+export function coverFrameFloor(root, episode, duration = Infinity) {
+  const p = introPresentation(root, episode, String(episode?.episode || 'ep001').trim(), duration);
+  return { hasFlash: p.hasFlash, flashStart: p.flashStart, flashEnd: p.flashEnd,
+    bookCoverEnd: p.bookCoverEnd, bookplateReady: p.bookplateReady };
+}
+
 /** 候选只写review，每组带缩略图；不会覆盖正式封面或冒记已选用。 */
 export function renderFrameCandidates({ root, source = '', times }) {
   const src = frameCoverSource(root, source);
@@ -166,6 +177,7 @@ export function renderFrameCandidates({ root, source = '', times }) {
   const outDir = path.join(root,'review','cover-candidates',src.version.slice(0,16));
   const rejected = [];
   const episode = loadEpisode(root);
+  const floor = coverFrameFloor(root, episode, src.info.duration);
   const groups = times.flatMap((at, index) => {
     const errors = coverSelectionErrors(root, episode, {vertical:{at},horizontal:{at}}, src.info.duration);
     if (errors.length) { rejected.push({ at, reason:errors.join('；') }); return []; }
@@ -179,9 +191,9 @@ export function renderFrameCandidates({ root, source = '', times }) {
     }
     return [{ at, files:outputs.map(({file})=>file) }];
   });
-  writeArtifactRecord(path.join(outDir,'candidates.json'), { preview_version:src.version, groups, rejected });
+  writeArtifactRecord(path.join(outDir,'candidates.json'), { preview_version:src.version, floor, groups, rejected });
   if (!groups.length) throw new Error('全部候选帧未通过，请另选时间点；原因见review中的candidates.json');
-  return { outDir, groups, rejected };
+  return { outDir, groups, rejected, floor };
 }
 
 /** 供机检与发布入口共用的源视频版本验证。 */

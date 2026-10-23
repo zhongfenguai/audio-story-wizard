@@ -5,7 +5,7 @@
  * 不留给"Agent 记得"。
  */
 
-import { splitChineseCue, bookEmotionHookCues } from './media.mjs';
+import { splitChineseCue, bookLabelHookCues } from './media.mjs';
 import { buildTags, EPISODE_DEFAULTS } from './project.mjs';
 
 export function cjkCount(text) {
@@ -296,22 +296,26 @@ export function resolveScriptTemplate(episode) {
   return resolveFramework(episode) === 1 ? 'six-beat' : 'mainline';
 }
 
-const SCRIPT_TEMPLATES = ['book-emotion', 'mainline', 'six-beat', 'testimony', 'object-chain'];
+const SCRIPT_TEMPLATES = ['mainline', 'book-label'];
+// 旧模板只读兼容：旧集仍可检查，但不再作为新集选项。
+const LEGACY_TEMPLATES = ['six-beat', 'testimony', 'object-chain'];
 
-/** 只用于写稿机检：去掉停顿标记后按中文句末标点切句。 */
+/** 只用于写稿机检：去掉停顿标记后按中文句末标点切句；分号也是换气点(误解三连靠它分拍)。 */
 function splitNarrationSentences(text) {
   return String(text)
     .replace(/\[\+\s*[\d.]+\s*\]/g, '')
-    .split(/[。！？!?]/)
+    .split(/[。！？!?；;]/)
     .map((sentence) => sentence.trim())
     .filter(Boolean);
 }
 
-/** book-emotion 的正文钩子：报名句之后的第一句；报名/钩子解析与合成层共用同一函数。 */
-function bookEmotionHookSentence(script, episode) {
-  const sentences = script.beats.flatMap((beat) => splitNarrationSentences(beat.text));
+/** book-label 的正文钩子：报名句之后的第一句；报名/钩子解析与合成层共用同一函数。 */
+function bookLabelHookSentence(script, episode) {
+  // 先把「」原句钉整段摘掉：引文不是钩子，带引文切句还会把引出行切成碎 cue。
+  const sentences = script.beats
+    .flatMap((beat) => splitNarrationSentences(beat.text.replace(/「[^」]*」/g, '。')));
   const cues = sentences.map((text, index) => ({ start: index, end: index + 1, text, zh: text }));
-  const { hook } = bookEmotionHookCues(episode, cues, { maxHookCues: 1, maxHookChars: 100 });
+  const { hook } = bookLabelHookCues(episode, cues, { maxHookCues: 1, maxHookChars: 100 });
   return hook.map((cue) => cue.text || cue.zh).join('。');
 }
 
@@ -351,9 +355,17 @@ export function validateScript(script, episode, budget) {
 
   const fullText = script.narration;
   const template = resolveScriptTemplate(episode);
-  const isBookEmotion = template === 'book-emotion';
-  if (!SCRIPT_TEMPLATES.includes(template)) {
-    errors.push(`未知文稿模板:${template} —— 可选 ${SCRIPT_TEMPLATES.join(' / ')}`);
+  const isBookLabel = template === 'book-label';
+  const isSupported = SCRIPT_TEMPLATES.includes(template);
+  const isLegacy = LEGACY_TEMPLATES.includes(template);
+  if (!isSupported && !isLegacy) {
+    errors.push(`未知文稿模板:${template} —— 新集只支持 ${SCRIPT_TEMPLATES.join(' / ')}；旧模板只读`);
+  } else if (isLegacy) {
+    warnings.push(`旧模板 ${template} 只读兼容；新集请用 ${SCRIPT_TEMPLATES.join(' / ')}`);
+  } else if (template === 'mainline') {
+    // 开场已统一为钩子先行(2026-10-24):新集直接用 book-label,开场与 ep033 验收范式一致。
+    warnings.push('mainline 不再用于新集 —— 开场已统一为钩子先行(报名放钩子后)，新集直接用 book-label 即可'
+      + '（机检走语录稿口径，见 references/intro-template.md）');
   }
   for (const { re, why } of BANNED_PATTERNS) {
     if (re.test(fullText)) errors.push(`命中禁用项:${why}`);
@@ -367,7 +379,7 @@ export function validateScript(script, episode, budget) {
   }
   // 开场共鸣问句与概念钩子只做提示(2026-10-16 放开限制，允许心理概念/群体共鸣起手)
   if (script.beats.length && script.beats[0].text) {
-    const openerText = isBookEmotion ? bookEmotionHookSentence(script, episode) : script.beats[0].text;
+    const openerText = isBookLabel ? bookLabelHookSentence(script, episode) : script.beats[0].text;
     for (const { re, why } of GENERIC_OPENER_PATTERNS) {
       if (re.test(openerText)) {
         warnings.push(`第 1 节拍提示${why}:"${openerText.slice(0, 24)}…" —— 建议结合心理概念、情感痛点或精炼原句，避免空洞泛化`);
@@ -387,12 +399,12 @@ export function validateScript(script, episode, budget) {
       const idx = beat1.indexOf(s);
       if (idx > 0) { cut = idx; break; }
     }
-    const hookPart = isBookEmotion
-      ? bookEmotionHookSentence(script, episode)
+    const hookPart = isBookLabel
+      ? bookLabelHookSentence(script, episode)
       : cut > 0 ? beat1.slice(0, cut) : beat1;
     const anchors = OPENING_ANCHOR_PATTERNS.filter((p) => p.re.test(hookPart)).map((p) => p.why);
-    // book-emotion 的钩子是具体动作/断言，不要求数字或书名当锚；旧模板仍保留这条提示。
-    if (!isBookEmotion && hookPart.trim() && !anchors.length) {
+    // book-label 的钩子是具体动作/断言，不要求数字或书名当锚；旧模板仍保留这条提示。
+    if (!isBookLabel && hookPart.trim() && !anchors.length) {
       warnings.push(`开场钩子段一个具体锚都没有("${hookPart.trim().slice(0, 20)}…")`
         + ' —— 数字和书名只提供结构参考，未命中不代表开场无效。'
         + '请人工检查是否已经建立明确处境，不为统计硬补数字或人名'
@@ -420,7 +432,7 @@ export function validateScript(script, episode, budget) {
   const tailSource = lastBeatText ? plainText(lastBeatText) : String(fullText);
   const tailPlain = tailSource.replace(/\[\+\s*[\d.]+\s*\]/g, '').replace(/\s+/g, '');
   const endsWithExcerpt = /」[。！？…~～·、,，"'）)]*$/.test(tailPlain);
-  if (!isBookEmotion && tailPlain && !endsWithExcerpt) {
+  if (!isBookLabel && tailPlain && !endsWithExcerpt) {
     warnings.push('结尾可优先选用承接全文的原书原句；自撰收尾请人工确认是否自然，不为收原句硬接');
   }
   let quoteDepth = 0;
@@ -440,28 +452,33 @@ export function validateScript(script, episode, budget) {
   }
 
   const excerpt = excerptStats(fullText, script.chars);
-  if (!isBookEmotion && excerpt.ratio < EXCERPT_TARGET_RATIO) {
+  if (!isBookLabel && excerpt.ratio < EXCERPT_TARGET_RATIO) {
     warnings.push(`原文摘抄占比 ${(excerpt.ratio * 100).toFixed(1)}%(「」内 ${excerpt.chars}/${script.chars} 字)`
       + `，写作目标为 ${EXCERPT_TARGET_RATIO * 100}% 以上，仅作编辑建议；不为凑比例拆引文或删必要背景`);
   }
-  if (isBookEmotion && excerpt.count === 0) {
-    warnings.push('book-emotion 至少保留 1 句可核原句 —— 书是证据，不是主角');
+  if (isBookLabel && excerpt.count === 0) {
+    errors.push('语录稿没有原句钉 —— 必须有 1–2 句「」标记的可核书中原句(放中段，不当钩子或收尾)');
+  }
+  if (isBookLabel && excerpt.count > 2) {
+    warnings.push(`语录稿原句钉 ${excerpt.count} 处，超过 2 处 —— 钉多了就成讲书稿，删到 1–2 句`);
   }
 
-  if (isBookEmotion) {
-    const firstBeatText = String(script.beats[0]?.text || '');
+  if (isBookLabel) {
+    // 开场统一钩子先行(2026-10-24 定版):第一句必须是情绪断言;报名(「今天分享的是…《书名》」)
+    // 是开场标准结构,放钩子句之后 —— 只有报名抢在第一句才提示。
+    const firstSentence = splitNarrationSentences(String(script.beats[0]?.text || '').replace(/「[^」]*」/g, '。'))[0] || '';
     const slogan = String(episode?.visual?.intro_slogan || '今天分享的是').trim();
     const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
-    const announced = Boolean((slogan && firstBeatText.includes(slogan))
-      || (bookName && firstBeatText.includes(bookName)));
-    if (!announced) {
-      warnings.push('book-emotion 第一段没有报名语或书名 —— 固定开场是报名 + 书名卡');
+    const announced = Boolean((slogan && firstSentence.includes(slogan))
+      || (bookName && firstSentence.includes(bookName)));
+    if (announced) {
+      warnings.push('第一句是报名/书名 —— 钩子先行：第一句给情绪断言，报名(「今天分享的是…《书名》」)放钩子说完之后');
     }
 
-    const hookSentence = bookEmotionHookSentence(script, episode);
+    const hookSentence = bookLabelHookSentence(script, episode);
     const hookChars = cjkCount(hookSentence);
     if (hookChars > 20) {
-      warnings.push(`4s 后第一句正文 ${hookChars} 字，超过 20 字 —— 先给具体动作/断言，别先讲书名由来`);
+      warnings.push(`第一句断言钩 ${hookChars} 字，超过 20 字 —— 断言钩要一口说完，先给判断不给铺垫`);
     }
 
     const withoutQuotes = fullText.replace(/「[^」]*」/g, '。');
@@ -471,26 +488,44 @@ export function validateScript(script, episode, budget) {
       .filter(({ chars }) => chars > 22);
     if (longSentences.length) {
       const longest = Math.max(...longSentences.map(({ chars }) => chars));
-      warnings.push(`book-emotion 有 ${longSentences.length} 句超过 22 字(引文除外)，最长 ${longest} 字 —— 先拆句再配音`);
+      warnings.push(`语录稿有 ${longSentences.length} 句超过 22 字(引文除外)，最长 ${longest} 字 —— 先拆句再配音`);
     }
 
-    if (endsWithExcerpt) {
-      warnings.push('book-emotion 末句是引文 —— 请确认后面还有一句许可/落点，不要把书句当收尾');
-    } else {
-      const lastSentence = sentences[sentences.length - 1] || '';
-      const lastChars = cjkCount(lastSentence);
-      if (lastChars > 15) {
-        warnings.push(`最后一句 ${lastChars} 字，超过 15 字 —— 许可/落点要能截图`);
+    const lastSentence = sentences[sentences.length - 1] || '';
+    const lastChars = cjkCount(lastSentence);
+    if (lastChars > 15) {
+      warnings.push(`最后一句 ${lastChars} 字，超过 15 字 —— 许可/身份收尾要能截图`);
+    }
+
+    // 重新定义计数：「不是 A，是 B」每条 2–3 次；三次同形连排单独报警。
+    const redefineCount = (withoutQuotes.match(/不(是|再|用|必)[^。！？]{0,18}?(是|才|而在于|而是)/g) || []).length;
+    if (redefineCount === 0) {
+      warnings.push('没有检测到「不是 A，是 B」式重新定义 —— 语录稿主引擎，参考 2–3 次');
+    } else if (redefineCount > 3) {
+      warnings.push(`重新定义 ${redefineCount} 次，超过 3 次 —— 密集使用会稀释每一句的力度`);
+    }
+    const redefineRuns = sentences
+      .map((s) => /不(是|再|用|必)[^。！？]{0,18}?(是|才|而在于|而是)/.test(s));
+    for (let i = 0; i + 2 < redefineRuns.length; i += 1) {
+      if (redefineRuns[i] && redefineRuns[i + 1] && redefineRuns[i + 2]) {
+        warnings.push('连续三句同形「不是…是…」排比 —— 第三次请换句式');
+        break;
       }
+    }
+
+    // 许可/身份收尾：末 3 句里要有一句许可(不必/不用/可以)或身份确认(你本就/你值得/别怕)。
+    const tail3 = sentences.slice(-3).join('');
+    if (!/(不必|不用|不需要|别怕|你本就|你值得|本来就该|没有人可以)/.test(tail3)) {
+      warnings.push('末 3 句没有检测到许可/身份收尾(不必…/你本就…) —— 不给任务清单，给允许');
     }
 
     const youCount = (withoutQuotes.match(/你/g) || []).length;
     const taCount = (withoutQuotes.match(/(?<!其)[他她]/g) || []).length;
-    if (youCount < 5 || youCount > 8) {
-      warnings.push(`“你”出现 ${youCount} 次，book-emotion 参考 5~8 次(不硬插)`);
+    if (youCount < 4) {
+      warnings.push(`“你”出现 ${youCount} 次，语录稿参考 ≥4 次(“你”是主语)`);
     }
     if (taCount > 8) {
-      warnings.push(`“他/她”出现 ${taCount} 次，book-emotion 参考 ≤8 次(书线不要压过你线)`);
+      warnings.push(`“他/她”出现 ${taCount} 次，语录稿参考 ≤8 次(不要写成第三人称讲书)`);
     }
   }
 
@@ -528,13 +563,14 @@ export function validateScript(script, episode, budget) {
 /** 起稿模板只提供组织参考；完稿可以合并、删减或重排段落。 */
 export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   const presets = {
-    'book-emotion': [
-      ['开场', '0-4s 报名 + 书名卡；4s 第一句正文给具体动作/断言，不先讲书名由来'],
-      ['场景', '一个书中场景：谁 + 做了什么 + 结果；不讲全书'],
-      ['证据', '1 句可核原句 + 1 个生活细节/类比；原文是证据，不是主角'],
-      ['镜像', '“你可能也……”2 个具体场景；不写抽象名词'],
-      ['重新定义与许可', '不是 A，是 B；最后一句 ≤15 字，无 CTA'],
+    'book-label': [
+      ['断言钩', '第一句就是关于“你”的高情绪断言，≤20 字；报名(今天分享的是…《书名》)放钩子句之后、快闪之前'],
+      ['误解三连', '「见你 X，就觉得你 Y」三拍同构，制造委屈感；可选但推荐'],
+      ['原句钉', '1–2 句可核书中原句，「」标记，放中段；作者姓名全稿只出现这一次'],
+      ['重新定义', '不是 A，是 B / 你不是 A，是 B；2–3 次，禁三连同形连排'],
+      ['许可收尾', '许可或身份确认；不派行为指令，不写 CTA；最后一句 ≤15 字'],
     ],
+    // 旧模板只读兼容，新集不再使用。
     mainline: [
       ['开场', '用具体场景、反常问题或有力原句进入本集核心处境'],
       ['正文', '先选能连续推进的原文；背景、认知细节和生活连接有需要才加'],
@@ -556,7 +592,7 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   };
   const template = resolveScriptTemplate(episode);
   if (!Object.hasOwn(presets, template)) throw new Error(`未知文稿模板:${template}`);
-  const isBookEmotion = template === 'book-emotion';
+  const isBookLabel = template === 'book-label';
   return [
     `# SCRIPT — ${episode.title || episode.episode || '未命名'}`,
     '', '## 发布信息(不进旁白)', '',
@@ -565,10 +601,10 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
     `- 建议时段:视频号 ${episode.publish?.channels_window || '18:00'} / 抖音 ${episode.publish?.window || '18:00'}`,
     '', '## 旁白', '',
     `<!-- 字数参考:${budget.char_budget} 字，计划 ${budget.duration_s}s @ ${episode.wpm} 字/分；不为凑预算增删内容 -->`,
-    isBookEmotion
-      ? '<!-- 原文是证据：至少 1 个书中场景 + 1 句可核原句；占比仅作建议，不追求 50% -->'
+    isBookLabel
+      ? '<!-- 语录稿：书做封面/tag/原句钉；正文是替“你”说话的判断句链，不叙事、不出现作者生平(引出钉子的一次除外) -->'
       : '<!-- 原文占比目标50%以上，仅作建议；段数可调整，认知、对举按需，原句优先收尾 -->',
-    '<!-- 原书原句用「」标记，改写与自撰不加；引文及事实逐条核对出处 -->',
+    '<!-- 如引用原书原句，用「」标记；改写与自撰不加；引文及事实逐条核对出处 -->',
     benchmarkNotes ? `<!-- 对标侧重:${benchmarkNotes} -->` : null,
     ...presets[template].flatMap(([name, hint], i) => [`### 节拍 ${i + 1} · ${name}`, `<!-- ${hint} -->`, '', '']),
   ].filter((line) => line !== null).join('\n');
@@ -576,17 +612,17 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
 
 /** 写作包清单 —— 让写手不接触原始对话也能开工。 */
 export function renderPackManifest(episode, budget, benchmark) {
-  const isBookEmotion = resolveScriptTemplate(episode) === 'book-emotion';
+  const isBookLabel = resolveScriptTemplate(episode) === 'book-label';
   return [
     `# 写作包 — ${episode.title || episode.episode}`,
     '',
-    `- pack_version: v2`,
+    `- pack_version: v4`,
     `- 生成时间:${new Date().toISOString()}`,
     '',
     '## 1. 写手规则',
     '',
-    isBookEmotion
-      ? '见 [写手规则](writer-rules.md) 与 [写稿审稿清单](script-review-checklist.md)：书做证据、“你”做主语；本文件为生成时快照，规则修改后重新打包'
+    isBookLabel
+      ? '见 [写手规则](writer-rules.md)、[写稿审稿清单](script-review-checklist.md) 与 [选题与选书](selection.md)：书做标签、“你”做主语；本文件为生成时快照，规则修改后重新打包'
       : '见 [写手规则](writer-rules.md)，以原文为主线，先读选句与审核要求；本文件为生成时快照，规则修改后重新打包',
     '本集方向见 [BRIEF](../BRIEF.md)，引用与事实见 [QUOTE_CHECK](../review/QUOTE_CHECK.md)',
     '',
@@ -596,7 +632,7 @@ export function renderPackManifest(episode, budget, benchmark) {
     `- 语速预算:${episode.wpm} 字/分；成片以音频实测为准`,
     `- 中文字数预算:${budget.char_budget} 字(±10%)`,
     `- 起稿段数参考:${budget.beats}；允许合并、删减和重排，不要求槽位齐全`,
-    ...(isBookEmotion ? ['- 结构：报名 → 钩子 → 书中场景 → 证据 → 镜像 → 转折/许可；不固定拍数'] : []),
+    ...(isBookLabel ? ['- 结构：断言钩 → 误解三连(可选) → 原句钉 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数'] : []),
     `- 画面预算:${budget.images} 张或段；独立于最终文稿段数，以素材模式和音频实测安排`,
     `- 挂靠:${episode.book?.name ? `《${episode.book.name}》 ${episode.book.author || ''}` : '(待定)'}`,
     '',
@@ -610,13 +646,13 @@ export function renderPackManifest(episode, budget, benchmark) {
     '',
     '- 返回完整一稿，写进 `SCRIPT.md` 的 `## 旁白` 下，用三级标题分段；标题名称和段数按内容决定',
     '- 存疑事实标注,不编造引文',
-    isBookEmotion
-      ? '- 原文是证据：至少 1 个书中场景 + 1 句可核原句；不规定引文处数，不为凑比例拆引文'
+    isBookLabel
+      ? '- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，不写书中情节；必须有 1–2 句可核原句钉'
       : '- 原文占比目标50%以上，仅作编辑建议；不规定引文处数，不为凑比例拆引文',
-    isBookEmotion
-      ? '- 结尾用重新定义 + 许可；原句不是硬要求，最后一句 ≤15 字'
+    isBookLabel
+      ? '- 结尾用许可/身份确认；不派行为指令；最后一句 ≤15 字'
       : '- 优先用承接全文的原书原句收尾；认知、对举按需，不强加人称和回问',
-    '- 原句用「」标记，改写与自撰明确区分；引用和事实逐条写入 review/QUOTE_CHECK.md，待核内容不进旁白',
+    '- 如引用原书原句，用「」标记，逐条写入 review/QUOTE_CHECK.md；语录稿的原句钉是必需项，待核内容不进旁白',
     '- 选句同时检查单句是否有力量、上下文是否连贯；删掉某段更顺，就删除该段',
     '',
   ].join('\n');

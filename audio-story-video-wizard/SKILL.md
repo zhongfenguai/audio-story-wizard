@@ -7,7 +7,7 @@ description: 制作音频优先的竖屏书评、金句和有声故事视频，�
 
 把一本书或一个主题制作成可验收、可恢复的竖屏短视频。宿主无关：支持读写文件、执行命令的 Agent 可以执行；能力不足时按降级路径交付。
 
-新集默认混合模式：1 段首镜实拍视频与至少 8 张正文摄影静图。`visual.mode` 显式选择 hybrid、video 或 static；全视频是正式可选模式，纯静图需显式选择或授权兜底。素材数量、色域和模式的统一说明见 [风格与素材](references/style-pack.md)。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中英双语字幕。默认目标 65 秒、预算语速 248 字/分、`script.template: book-emotion`；本集已确认的 episode.yaml 覆盖默认，成片长度以音频实测为准，不从上一集自动继承时长。
+新集默认混合模式：1 段首镜实拍视频与至少 8 张正文摄影静图。`visual.mode` 显式选择 hybrid、video 或 static；全视频是正式可选模式，纯静图需显式选择或授权兜底。素材数量、色域和模式的统一说明见 [风格与素材](references/style-pack.md)。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中英双语字幕。默认目标 65 秒、预算语速 248 字/分、`script.template: book-label`；本集已确认的 episode.yaml 覆盖默认，成片长度以音频实测为准，不从上一集自动继承时长。
 
 ## 交互与授权
 
@@ -64,25 +64,27 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 
 | 阶段或问题 | 阅读入口 | 执行要求 |
 |---|---|---|
+| 选题与选书 | [选题与选书](references/selection.md)、[需求模板](assets/brief-template.md) | 先定伤口题，再按书型 A/B/C/D 选书选钉；BRIEF 至少 3 个候选；书做封面/tag/原句钉，正文不叙事 |
 | BRIEF | [需求模板](assets/brief-template.md)、[阶段流程](references/workflow.md) | 确认书目、主题、目标时长和范围 |
 | BENCHMARKS | [对标方法](references/benchmark-playbook.md)、[对标账号A对标规范](references/benchmark-notes.md) | 区分实测、推算与未知，OCR 引用人工核对 |
-| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[文笔工序](references/narration-craft.md)、[写手规则](assets/writer-rules.md) | 新集默认 book-emotion：报名 + 钩子 + 一个书中场景 + 1 句核心原句 + 镜像 + 重新定义/许可；事实和摘抄有可追溯来源 |
+| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[文笔工序](references/narration-craft.md)、[写手规则](assets/writer-rules.md)、[句型库](assets/quote-style-patterns.md) | 新集默认 book-label（语录稿）：断言钩 + 误解三连（可选）+ 原句钉 + 重新定义 + 许可/身份收尾；书做背书位，事实可追溯 |
 | VOICE | [配音选型](references/voice-selection.md)、生产手册 §3 | 保留已确认的音色；修改参数后重建音频与时间轴 |
-| VISUAL | [风格与素材](references/style-pack.md)、[素材交接规范](references/quark-material-spec.md)、[开场结构](references/intro-template.md)、生产手册 §4 | 主动从夸克按需补齐，输出联系表；按账号观感验收，不与内容题材绑定；BENCHMARKS 的视觉母题只作参考，不作选材判据 |
+| VISUAL | [风格与素材](references/style-pack.md)、[素材交接规范](references/quark-material-spec.md)、[开场结构](references/intro-template.md)、生产手册 §4 | 先从本地素材池补齐，缺口再从夸克按需补齐，输出联系表；按账号观感验收，不与内容题材绑定；BENCHMARKS 的视觉母题只作参考，不作选材判据 |
 | SUBTITLE | 生产手册 §5 | 配音变化后重建；英文用中文原文或起声时间锚定 |
 | PREVIEW / FINAL_RENDER | 生产手册 §6、[运行契约](references/runtime-contract.md) | 机检、抽帧、完整试听后再确认 |
 | HyperFrames 替代路线 | [渲染注意事项](references/hyperframes-pitfalls.md) | local() 字体需用 scripts/check_font_face_local.py 检查 |
 | FEEDBACK | [复盘流程](references/workflow.md) | 使用本集 publish.platform；未知数据留空，不编造指标 |
 | 状态字段 | [状态规范](references/state-schema.md) | 进度不替代真实产物；返工撤销旧确认 |
 
-写作默认走 `book-emotion`，具体要求见 [写手规则](assets/writer-rules.md) 和 [写稿审稿清单](references/script-review-checklist.md)：书是证据、“你”是主语；报名 + 钩子 + 一个书中场景 + 1 句核心原句 + 镜像 + 重新定义/许可；不硬凑六拍，不追求 50% 摘抄。引文与事实须核实，机器通过不代表人工定稿。
+写作默认走 `book-label`（语录稿），具体要求见 [写手规则](assets/writer-rules.md) 和 [写稿审稿清单](references/script-review-checklist.md)：书做背书位、“你”是主语；断言钩 + 误解三连（可选）+ 原句钉（1–2 句可核原句）+ 重新定义（2–3 次）+ 许可/身份收尾；正文不叙事、不出现作者生平。选题先定伤口题，再按书型选书选钉：散文/随笔优先，心理/自助标题最直接，文学小说同样按语录稿做。完整口径见 [选题与选书](references/selection.md)。书名与事实须核实，机器通过不代表人工定稿。
 
 ## 生产约束
 
 - 时长预算：中文字数 = duration_s ÷ 60 × wpm。改时长或语速预算后重新检查文稿。
+- 选题与选书按 [选题与选书](references/selection.md)：BRIEF 至少 3 个候选，记录书型、书名标签测试、备选和失败条件；`book-label` 是新集唯一模板，旧模板只读兼容。
 - 配音引擎支持 voicestudio、volc 和 edge-tts。VoiceStudio 按统一计划合成语义单元，缓存与新候选都经内容验收后装配样本级时间轴；身份漂移、识别失败和候选耗尽时停止交付，契约见运行契约。
 - 机器不能判定的读音只能在真实人耳听审后使用 voice-accept，记录绑定原声音频；不是免验收。共享配音判据变更前先审计存量验收，迁移和覆盖配置见 [运行契约](references/runtime-contract.md)。切换引擎或音色先确认，已有授权沿用。
-- 新集使用 glm visual 主动从夸克按需准备视频与摄影原图，glm color 检查本集色域。背景按账号统一观感选择，不与书目或文稿题材绑定；分类不决定调色板。本地 glm pool（`--pack` 取视频，`--images` 取摄影图）仅是可选缓存入口。来源与 SHA256 随正式选用记录，书封末张必须对应本集书目。不得以“是否出现书中元素”或“匹配度”为由拒收、换料或要求补拍。
+- 新集素材优先从本地素材池准备（`glm pool`：`--pack` 取视频，`--images` 取摄影图），缺口再由 glm visual 从夸克按需补充，glm color 检查本集色域。背景按账号统一观感选择，不与书目或文稿题材绑定；分类不决定调色板。来源与 SHA256 随正式选用记录，书封末张必须对应本集书目。不得以“是否出现书中元素”或“匹配度”为由拒收、换料或要求补拍。
 - 一集内同一实拍素材只使用一次。开场占用的文件不再排进正文；素材短于分段时长要补料或调整结构。
 - 混合模式与纯静图模式的摄影图使用 Ken Burns 缓推、交叉溶解和可配置颗粒层。素材模式由 visual.mode 决定，不能因候选文件存在而切换；未选用的候选放 review。
 - 缺素材先在预算内检索其他目录和分页、下载验真，完成后再交画面验收；无法继续时说明实测阻塞与剩余缺口。英文、字体与音效缺失须明确报告，不能以命令退出正常推断成片完整。
@@ -97,7 +99,7 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
   `publish_safe: false` 的曲目是网友上传版（无授权），只能内部试听，用进成片会被平台声纹比对静音。
 - 不手工调整缓存代际来掩盖错误。改变分段实现时同步检查 commands.mjs 中 segKey 的真实依赖。
 - 画面缓推与字幕逐字是"去机器感"的两条口径：zoompan 的输入必须走 `supersampled()` 上采样（`visual.zoom_supersample`，默认 3），低帧率素材由 `fpsNormalize()` 混合补帧；字幕逐字走固定打字速度（`subtitle.progressive_char_s`，默认 0.09s/字）加 `\t(\alpha)` 淡入。改任一条要同步 `tests/test_motion_smoothness.mjs` 与 runbook 联动表 #39 —— 画面抖与逐字过慢都**不报错**，只有人眼能发现。
-- 发布封面使用 glm cover，从当前视频生成候选后独立选择横竖帧；不固定截第几秒，不另做书封排版。严禁选帧落在开场书封快闪区间（classic 防截错书单，代码级硬拦截；book-emotion 无快闪）；竖版需在顶栏磨砂胶囊完整淡入后选帧，生成与校验均拦截过早选帧；钩子文案单行容量 ≤14 字（支持自动标点折行与 \\N）。选帧和版本校验见 [发布封面](references/cover-design.md)。音效试听使用 scripts/sfx_audition.py。成品响度和峰值以成片实测为准。
+- 发布封面使用 glm cover，从当前视频生成候选后独立选择横竖帧；不固定截第几秒，不另做书封排版。严禁选帧落在开场书封快闪区间（代码级硬拦截；显式 `intro_flash: false` 关闭快闪时无该区间）；竖版需在顶栏胶囊完整淡入后选帧，生成与校验均拦截过早选帧；钩子文案单行容量 ≤14 字（支持自动标点折行与 \\N）。选帧和版本校验见 [发布封面](references/cover-design.md)。音效试听使用 scripts/sfx_audition.py。成品响度和峰值以成片实测为准。
 - 新能力落地标准：口径保持单一真相源，同时接入配置默认、命令入口、成品判据、行为测试和对应参考文档。默认值在 EPISODE_DEFAULTS，模板只说明参数。
 
 ## 降级路径

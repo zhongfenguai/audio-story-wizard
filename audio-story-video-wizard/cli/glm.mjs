@@ -645,7 +645,7 @@ function printHelp() {
                             撞到「判据在人类手里」的步骤就停下并交代需要你做什么
                             (默认停在 PREVIEW 等你看片;--dry-run 只打印计划不执行)
 
-  script [--pack-only|--force]      出 SCRIPT.md 骨架 / 自检文稿(字数·节拍·禁用项)
+  script [--check|--pack-only|--force]      出 SCRIPT.md 骨架 / 自检文稿(字数·节拍·禁用项)
   voice  [--force]                  按 voice.engine 配音 + 分句时间戳(默认 VoiceStudio)
                                     --cooldown N  VoiceStudio 两次新合成之间歇 N 秒散热(默认 15,
                                     0 关闭;也可设 GLM_VOICE_COOLDOWN),不改音频与验收

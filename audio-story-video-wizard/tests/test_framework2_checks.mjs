@@ -7,13 +7,14 @@ import { buildSpeechPlan } from '../cli/lib/speech-plan.mjs';
 
 const episode = defaultEpisode('sample', '示例');
 const budget = deriveBudget(episode);
+const mainlineEpisode = { ...episode, script: { ...episode.script, template: 'mainline' } };
 function script(paragraphs) {
   return parseScript('## 旁白\n' + paragraphs.map((text, i) => `### 第${i + 1}段\n${text}`).join('\n'));
 }
 
 test('无认知、对举、第二人称和落点标签的原文稿可以通过', () => {
   const parsed = script(['「山里有一条河，河边有一盏灯。灯亮了一夜，天就亮了。」']);
-  const result = validateScript(parsed, episode, budget);
+  const result = validateScript(parsed, mainlineEpisode, budget);
   assert.deepEqual(result.errors, []);
   assert.equal(result.excerpt.count, 1);
   assert.ok(result.excerpt.ratio >= 0.5);
@@ -23,7 +24,7 @@ test('无认知、对举、第二人称和落点标签的原文稿可以通过',
 test('段数从一到九都不受预算中的六拍限制，全文可进入朗读计划', () => {
   for (const count of [1, 3, 5, 9]) {
     const parsed = script(Array.from({ length: count }, (_, i) => `「第${i + 1}天，灯照着那条河。」`));
-    const result = validateScript(parsed, episode, budget);
+    const result = validateScript(parsed, mainlineEpisode, budget);
     assert.deepEqual(result.errors, []);
     assert.ok(!result.warnings.some((message) => /节拍数|槽位数/.test(message)));
     const plan = buildSpeechPlan(parsed.narration, episode.voice);
@@ -42,6 +43,16 @@ test('少摘抄与自撰收尾仅提醒，框架回退不能恢复旧硬门槛',
   }
 });
 
+test('mainline 提示不再用于新集（开场已统一钩子先行），book-label 不提示（ep033 模板漂移的护栏）', () => {
+  const text = '灯在窗边亮着，河水带走了最后一片叶子。';
+  const mainline = validateScript(script([text]), mainlineEpisode, budget);
+  assert.deepEqual(mainline.errors, []);
+  assert.ok(mainline.warnings.some((message) => message.includes('钩子先行')),
+    'mainline 无提示 ⇒ 新集又会在不知情下用旧模板与讲书稿机检口径');
+  const bookLabel = validateScript(script([text]), episode, budget);
+  assert.ok(!bookLabel.warnings.some((message) => message.includes('不再用于新集')));
+});
+
 test('空段、禁用 CTA 与错配引号仍被拒绝', () => {
   for (const [text, expected] of [['', '空'], ['记得点赞关注。', 'CTA'],
     ['「原句未结束。', '引文标记'], ['先关闭」再打开「', '引文标记'],
@@ -51,63 +62,90 @@ test('空段、禁用 CTA 与错配引号仍被拒绝', () => {
   }
 });
 
-test('新集默认 book-emotion，起稿为五段功能结构', () => {
-  assert.equal(episode.script.template, 'book-emotion');
+test('新集默认 book-label，起稿为语录稿五功能结构', () => {
+  assert.equal(episode.script.template, 'book-label');
   const md = renderScriptTemplate(episode, budget);
   const parsed = parseScript(md);
   assert.equal(parsed.beats.length, 5);
-  assert.match(md, /报名/);
-  assert.match(md, /重新定义与许可/);
+  assert.match(md, /断言钩/);
+  assert.match(md, /误解三连/);
+  assert.match(md, /原句钉/);
+  assert.match(md, /重新定义/);
+  assert.match(md, /许可收尾/);
 });
 
-test('book-emotion 对报名、首句、末句和原句做提示', () => {
+test('语录稿报名降级为提示，原句钉是阻塞；句长/末句是提示', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名', author: '作者' },
     visual: { ...episode.visual, intro_slogan: '今天分享的是' },
-    script: { ...episode.script, template: 'book-emotion' },
+    script: { ...episode.script, template: 'book-label' },
   };
+  const b = { ...budget, duration_s: 65, char_budget: 269 };
   const good = script([
-    '今天分享的是，作者《测试书名》。全镇都劝他别接这个案子。他还是接了。',
-    '他叫阿迪克斯，南方小镇的律师。那年，他要替一个黑人辩护。全镇都反对，孩子在学校也被人追着骂。',
-    '书里说：「勇敢就是，在你还没开始的时候就知道自己注定会输，但依然义无反顾地去做。」',
-    '你可能也有一件这样的事。所有人都说算了，你还在硬扛。',
-    '不是因为你觉得自己会赢，是你过不去自己那一关。不必现在就赢。先对得起自己。',
+    '别人说你孤僻，说你清高，说你不好接近。他们只是没见过，你不想陪笑的样子。',
+    '见你一个人吃饭，就觉得你可怜；见你拒绝饭局，就觉得你不合群。',
+    '作者在《测试书名》里写：「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。你不是不爱说话，是说了也没人懂。',
+    '不用向谁解释。把热闹还给热闹，把自己还给自己。',
   ]);
-  const goodResult = validateScript(good, ep, { ...budget, duration_s: 65, char_budget: 269 });
+  const goodResult = validateScript(good, ep, b);
   assert.deepEqual(goodResult.errors, []);
-  assert.ok(!goodResult.warnings.some((message) => message.includes('第一段没有报名语')));
-  assert.ok(!goodResult.warnings.some((message) => message.includes('第一句正文')));
+  assert.ok(!goodResult.warnings.some((message) => message.includes('口语报名')));
+  assert.ok(!goodResult.warnings.some((message) => message.includes('断言钩')));
+  assert.ok(!goodResult.warnings.some((message) => message.includes('超过 22 字')));
   assert.ok(!goodResult.warnings.some((message) => message.includes('最后一句')));
+  assert.ok(!goodResult.warnings.some((message) => message.includes('重新定义')));
+  assert.ok(!goodResult.warnings.some((message) => message.includes('许可/身份收尾')));
 
   const bad = script([
-    '今天分享的是，测试书名。这是一个非常非常长而且没有任何具体动作和物件的抽象句子用来测试超过二十二个字的提示。',
-    '这一段没有原句，也没有具体场景，只是在反复说明一个抽象的道理。',
-    '最后这一句故意写得很长很长，用来确认末句超过十五个字时会给出提示。',
+    '别人总是说你不合群说你不爱说话说你太难接近说你心里有事所以没人愿意靠近你。',
+    '见你一个人吃饭，就觉得你可怜。',
+    '作者在《测试书名》里写：「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。',
+    '不用向谁解释。把热闹还给热闹把自己还给自己这句话故意写得很长用来超过十五字。',
   ]);
-  const badResult = validateScript(bad, ep, { ...budget, duration_s: 65, char_budget: 269 });
-  assert.ok(badResult.warnings.some((message) => message.includes('第一句正文')));
+  const badResult = validateScript(bad, ep, b);
+  assert.ok(badResult.warnings.some((message) => message.includes('第一句断言钩')));
   assert.ok(badResult.warnings.some((message) => message.includes('超过 22 字')));
-  assert.ok(badResult.warnings.some((message) => message.includes('至少保留 1 句可核原句')));
   assert.ok(badResult.warnings.some((message) => message.includes('最后一句')));
+
+  const announced = script([
+    '今天分享的是，作者《测试书名》。别人说你孤僻，说你清高。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。不用向谁解释。',
+  ]);
+  const announcedResult = validateScript(announced, ep, b);
+  assert.deepEqual(announcedResult.errors, []);
+  assert.ok(announcedResult.warnings.some((message) => message.includes('钩子先行')),
+    '报名打头抢钩子位要提示');
+  const announcedAfterHook = script([
+    '别人说你孤僻，说你清高。今天分享的是，作者《测试书名》。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。不用向谁解释。',
+  ]);
+  const afterHookResult = validateScript(announcedAfterHook, ep, b);
+  assert.deepEqual(afterHookResult.errors, []);
+  assert.ok(!afterHookResult.warnings.some((message) => message.includes('钩子先行')),
+    '报名放钩子后是标准结构，不提示');
 });
 
-test('book-emotion 跨节拍找钩子，且不把“其他”和引文里的“你”算进人称', () => {
+test('book-label 跨节拍找钩子，且不把“其他”和引文里的“你”算进人称', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名', author: '作者' },
     visual: { ...episode.visual, intro_slogan: '今天分享的是' },
-    script: { ...episode.script, template: 'book-emotion' },
+    script: { ...episode.script, template: 'book-label' },
   };
   const b = { ...budget, duration_s: 65, char_budget: 269 };
 
   const cross = parseScript([
     '## 旁白', '### 第1段', '今天分享的是，作者《测试书名》。',
     '### 第2段', '这是一个超过二十个字而且没有动作的钩子句子用来测试跨节拍检测。',
-    '### 第3段', '他叫阿迪克斯。',
+    '### 第3段', '书里说：「一句可核的原句。」你不是不合群，是不想陪笑。不用向谁解释。',
   ].join('\n'));
   const crossResult = validateScript(cross, ep, b);
-  assert.ok(crossResult.warnings.some((m) => m.includes('第一句正文')), '跨节拍的钩子也要被检查');
+  assert.ok(crossResult.warnings.some((m) => m.includes('第一句断言钩')), '跨节拍的钩子也要被检查');
 
   const otherText = '其他人都走了，其他人都不知道，其他人都忘了，其他人都没来，其他人都走了，其他人都不知道，其他人都忘了，其他人都没来，其他人都走了。';
   const quotes = parseScript([
@@ -129,29 +167,89 @@ test('book-emotion 跨节拍找钩子，且不把“其他”和引文里的“�
     '### 第4段', '不必现在就赢。先对得起自己。',
   ].join('\n'));
   const ratioResult = validateScript(ratioScript, ep, b);
-  assert.ok(!ratioResult.warnings.some((m) => m.includes('原文摘抄占比')), 'book-emotion 有 1 句原句就够了，不追 10% 比例');
+  assert.ok(!ratioResult.warnings.some((m) => m.includes('原文摘抄占比')), '语录稿不追原文比例，原句钉按处数计');
 });
 
-test('book-emotion 末句是引文时提示缺许可', () => {
+test('语录稿必须有 1–2 句原句钉：缺钉阻塞，钉多提示', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名' },
     visual: { ...episode.visual, intro_slogan: '今天分享的是' },
-    script: { ...episode.script, template: 'book-emotion' },
+    script: { ...episode.script, template: 'book-label' },
   };
-  const parsed = parseScript([
-    '## 旁白', '### 第1段', '今天分享的是，作者《测试书名》。全镇都反对。',
-    '### 第2段', '「勇敢就是，在你还没开始的时候就知道自己注定会输，但依然义无反顾地去做。」',
-  ].join('\n'));
-  const result = validateScript(parsed, ep, { ...budget, duration_s: 65, char_budget: 269 });
-  assert.ok(result.warnings.some((m) => m.includes('末句是引文')), '引文收尾要提示补许可');
+  const b = { ...budget, duration_s: 65, char_budget: 269 };
+
+  const noPin = script([
+    '别人说你孤僻，说你清高。',
+    '你不是不合群，是不想陪笑。',
+    '不用向谁解释。把自己还给自己。',
+  ]);
+  const noPinResult = validateScript(noPin, ep, b);
+  assert.ok(noPinResult.errors.some((m) => m.includes('没有原句钉')),
+    '语录稿缺原句钉必须是阻塞错误，没有钉就成纯鸡汤号');
+
+  const onePin = script([
+    '别人说你孤僻，说你清高。',
+    '书里说：「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。不用向谁解释。',
+  ]);
+  const onePinResult = validateScript(onePin, ep, b);
+  assert.ok(!onePinResult.errors.some((m) => m.includes('原句钉')), '1 句原句钉即可');
+  assert.ok(!onePinResult.warnings.some((m) => m.includes('超过 2 处')));
+
+  const threePins = script([
+    '别人说你孤僻，说你清高。',
+    '「第一句原句。」「第二句原句。」「第三句原句。」',
+    '你不是不合群，是不想陪笑。不用向谁解释。',
+  ]);
+  const threePinsResult = validateScript(threePins, ep, b);
+  assert.ok(!threePinsResult.errors.some((m) => m.includes('原句钉')), '钉多是提示不是阻塞');
+  assert.ok(threePinsResult.warnings.some((m) => m.includes('超过 2 处')));
+});
+
+test('语录稿重新定义与许可收尾的机检', () => {
+  const ep = {
+    ...episode,
+    book: { name: '测试书名' },
+    visual: { ...episode.visual, intro_slogan: '今天分享的是' },
+    script: { ...episode.script, template: 'book-label' },
+  };
+  const b = { ...budget, duration_s: 65, char_budget: 269 };
+
+  const noRedefine = script([
+    '别人说你孤僻，说你清高。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你一个人吃饭，一个人走路，一个人回家。',
+    '不用向谁解释。把自己还给自己。',
+  ]);
+  const noRedefineResult = validateScript(noRedefine, ep, b);
+  assert.ok(noRedefineResult.warnings.some((m) => m.includes('没有检测到「不是 A，是 B」式重新定义')));
+
+  const noPermission = script([
+    '别人说你孤僻，说你清高。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。',
+    '你要学会独处，你要享受孤独。',
+  ]);
+  const noPermissionResult = validateScript(noPermission, ep, b);
+  assert.ok(noPermissionResult.warnings.some((m) => m.includes('许可/身份收尾')),
+    '派任务收尾要被提示，许可收尾才不报');
+
+  const tripleRun = script([
+    '别人说你孤僻，说你清高。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。你不是不爱说话，是没人懂。你不是高冷，是累了。不用向谁解释。',
+  ]);
+  const tripleRunResult = validateScript(tripleRun, ep, b);
+  assert.ok(tripleRunResult.warnings.some((m) => m.includes('连续三句同形')),
+    '三连同形连排要被提示');
 });
 
 test('template 解析：显式优先，旧集缺省回 mainline，未知模板报错', () => {
   assert.equal(resolveScriptTemplate({ ...episode, script: { framework: 1 } }), 'six-beat');
   assert.equal(resolveScriptTemplate({ ...episode, script: { framework: 1, template: 'mainline' } }), 'mainline');
   assert.equal(resolveScriptTemplate({ ...episode, script: { framework: 2 } }), 'mainline');
-  assert.equal(resolveScriptTemplate({ ...episode, script: { framework: 2, template: 'book-emotion' } }), 'book-emotion');
+  assert.equal(resolveScriptTemplate({ ...episode, script: { framework: 2, template: 'book-label' } }), 'book-label');
   const invalid = validateScript(script(['一句。']), {
     ...episode, script: { ...episode.script, template: 'nope' },
   }, budget);

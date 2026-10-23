@@ -53,7 +53,7 @@ def make_project(tmp: str, duration: int = 54, framework: int = 1) -> Path:
         assert "framework: 2" in text, "init 默认应是 framework 2(默认翻转的接线护栏)"
         text = text.replace("framework: 2", f"framework: {framework}", 1)
         # 显式 template 优先于 framework；旧框架用例要同时切回 six-beat，才是在测兼容路径。
-        text = text.replace("template: book-emotion", "template: six-beat", 1)
+        text = text.replace("template: book-label", "template: six-beat", 1)
         yaml_path.write_text(text, encoding="utf-8")
     yaml_path = project / "episode.yaml"
     yaml_path.write_text(yaml_path.read_text().replace("mode: hybrid", "mode: video", 1))
@@ -182,12 +182,12 @@ class TestScriptCommand(unittest.TestCase):
             self.assertIn("## 旁白", text)
             self.assertIn("### 节拍 6", text, "应按 beats=6 生成 6 个节拍")
 
-    def test_init_defaults_to_book_emotion_template(self):
+    def test_init_defaults_to_book_label_template(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp, framework=2)
             text = (project / 'episode.yaml').read_text(encoding='utf-8')
             self.assertIn('framework: 2', text)
-            self.assertIn('template: book-emotion', text)
+            self.assertIn('template: book-label', text)
             result = run_glm(['script'], project)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             skeleton = (project / 'SCRIPT.md').read_text(encoding='utf-8')
@@ -430,10 +430,19 @@ class TestScriptCommand(unittest.TestCase):
             self.assertIn('script-review-checklist.md', snapshot_text)
             self.assertNotIn('../references/script-review-checklist.md', snapshot_text,
                              '写作包内 writer-rules 的 checklist 链接必须是包内相对路径')
+            self.assertIn('selection.md', snapshot_text)
+            self.assertNotIn('../references/selection.md', snapshot_text,
+                             '写作包内 writer-rules 的 selection 链接必须是包内相对路径')
             checklist = project / 'writing-pack' / 'script-review-checklist.md'
             self.assertTrue(checklist.exists(), '写作包没带审稿清单，manifest 链接会是死链')
             self.assertEqual(checklist.read_bytes(), (ROOT / 'references' / 'script-review-checklist.md').read_bytes())
+            selection = project / 'writing-pack' / 'selection.md'
+            self.assertTrue(selection.exists(), '写作包没带选题选书口径，manifest 链接会是死链')
+            self.assertEqual(selection.read_bytes(), (ROOT / 'references' / 'selection.md').read_bytes())
             text = manifest.read_text(encoding='utf-8')
+            self.assertIn('writer-rules.md', text)
+            self.assertIn('script-review-checklist.md', text)
+            self.assertIn('selection.md', text)
             self.assertIn('writer-rules.md', text)
             self.assertIn('script-review-checklist.md', text)
 

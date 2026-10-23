@@ -49,4 +49,4 @@ npm run catalog
 
 本工作区使用 Git 管理源码、分集配置和文稿。账号凭据、浏览器登录态、运行日志、生成音频、成片和素材池视频保留在本机，不随仓库同步；在其他机器使用时需另行准备这些文件。
 
-新集素材运行 `glm visual`：优先从夸克按需准备，背景保持账号观感，不跟书目或文稿题材绑定；操作与本机配置见 [素材流程](audio-story-video-wizard/references/quark-material-spec.md)。
+新集素材运行 `glm visual`：优先从本地素材池（`pool`）按需准备，或从夸克补充，背景保持账号观感，不跟书目或文稿题材绑定；操作与本机配置见 [素材流程](audio-story-video-wizard/references/quark-material-spec.md)。

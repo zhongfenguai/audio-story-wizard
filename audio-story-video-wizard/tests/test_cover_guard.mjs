@@ -54,8 +54,15 @@ test('introPresentation: 仅当书封数 > 1 时计算快闪窗口，精准对�
     // flashEnd = 3.0 + 0.54 = 3.54
     assert.equal(Math.round(win.flashEnd * 100) / 100, 3.57);
     assert.equal(win.bookplateStart, win.flashEnd);
+    // 书封段 = 快闪结束 + 识别段书封停留(flash_hold_s 1.3) + 开场溶解(intro_dissolve_s 1.0)
+    assert.equal(Math.round(win.bookCoverEnd * 100) / 100, Math.round((win.flashEnd + 1.3 + 1.0) * 100) / 100);
     assert.ok(coverSelectionErrors(tmp, ep, {vertical:{at:win.bookplateReady - 0.001}}).length);
-    assert.deepEqual(coverSelectionErrors(tmp, ep, {vertical:{at:win.bookplateReady}}), []);
+    assert.ok(coverSelectionErrors(tmp, ep, {vertical:{at:win.bookplateReady}}).some((e)=>e.includes('书封展示段')),
+      '书名卡淡入时画面仍是书封，不能当封面');
+    assert.ok(coverSelectionErrors(tmp, ep, {horizontal:{at:win.bookCoverEnd - 0.001}}).some((e)=>e.includes('书封展示段')),
+      '横版同样只能用正文素材帧');
+    assert.deepEqual(coverSelectionErrors(tmp, ep,
+      {vertical:{at:win.bookCoverEnd}, horizontal:{at:win.bookCoverEnd}}), []);
     assert.ok(coverSelectionErrors(tmp, ep, {horizontal:{at:win.flashEnd - 0.001}}).length,
       '最后一帧快闪也不能选作封面');
     assert.equal(introPresentation(tmp, {...ep,visual:{...ep.visual,montage_s:0}}, ep.episode).hasFlash, false);
@@ -172,15 +179,18 @@ publish:
       });
     }, /horizontal 选帧秒数.*落在开场书封快闪区间/);
 
-    // 2. renderFrameCandidates 生成候选帧 -> 自动过滤快闪区间帧并记录原因
+    // 2. renderFrameCandidates 生成候选帧 -> 自动过滤快闪与书封段，并记录原因
     const candResult = renderFrameCandidates({
       root: tmp,
-      times: [0.5, 2.1, 3.0],
+      times: [0.5, 2.1, 3.0, 5.0],
     });
-    assert.equal(candResult.rejected.length, 2);
+    assert.equal(candResult.rejected.length, 3);
     assert.equal(candResult.rejected[1].at, 2.1);
     assert.ok(candResult.rejected[1].reason.includes('落在开场书封快闪区间'));
+    assert.equal(candResult.rejected[2].at, 3.0);
+    assert.ok(candResult.rejected[2].reason.includes('落在片头书封展示段'));
     assert.equal(candResult.groups.length, 1);
+    assert.equal(candResult.groups[0].at, 5.0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

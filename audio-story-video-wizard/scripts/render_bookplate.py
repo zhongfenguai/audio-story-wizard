@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-render_bookplate.py — 生成对标级“大圆角磨砂胶囊 + 老式黑胶唱机慢速自转动效”顶栏书名卡（兼容 3D 微缩图书模式）。
+render_bookplate.py — 生成对标级“大圆角深色透底胶囊 + 老式黑胶唱机慢速自转动效”顶栏书名卡（兼容 3D 微缩图书模式）。
 全集通用：从 episode.yaml 读书名、作者。
 产物：
 1. 默认（老式黑胶慢速自转）：带透明通道的 6 秒无缝循环 QuickTime Animation (.mov) 与首帧 PNG。
 2. 备选（3D微缩立体实体书）：带透明通道的高清静态 PNG。
+2026-10-24 对标复测：胶囊为 ~33% 深色透底玻璃(无毛玻璃模糊)；文字白字黑描边(书名/作者均放大加粗)。
 """
 
 import os
@@ -143,17 +144,21 @@ def render_bookplate(episode_dir, output_file, width=1080, height=1920, mode="vi
     cy = int(round(height * (292.0 / 1920.0)))
     corner_radius = int(round(40 * (cw / 628.0)))
 
-    # 1. 构建轻薄透光毛玻璃胶囊底板 (对标真实原片：温润通透，背景枝叶与阳光依稀可见)
+    # 1. 构建深色透底玻璃胶囊底板 (2026-10-24 竞品复测:对标账号A原片是深色透底、无毛玻璃模糊,
+    #    背景轮廓清晰可辨;旧的"毛玻璃透光"说法与实片不符,模糊层在 commands.mjs 合成侧,已同步移除。
+    #    不透明度从实测中线 ~33% 上调到 ~49%(alpha 124):我方素材含大量樱花/天空级高亮场景,
+    #    33% 深色在近白背景上分离度不足(ΔL≈45),49% 保证近白天空 ΔL≥100 且仍 51% 透景)
     base_card = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     card_mask = Image.new("L", (cw, ch), 0)
     ImageDraw.Draw(card_mask).rounded_rectangle([0, 0, cw, ch], radius=corner_radius, fill=255)
-    card_bg = Image.new("RGBA", (cw, ch), (18, 22, 28, 85))  # 轻薄通透磨砂底色 (alpha≈85, ~33% 弱透底，67% 透景光)
+    card_bg = Image.new("RGBA", (cw, ch), (18, 22, 28, 124))  # 深色透底玻璃 (alpha≈124, ~49% 遮底，51% 透景)
     base_card.paste(card_bg, (0, 0), card_mask)
 
-    # 胶囊卡边缘微弱白银描边
+    # 胶囊卡边缘细高光描边:定义卡片边界,暗景下提供"玻璃卡"存在感(1.5px@1080,随分辨率缩放)
     border_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     ImageDraw.Draw(border_layer).rounded_rectangle(
-        [0, 0, cw - 1, ch - 1], radius=corner_radius, outline=(255, 255, 255, 55), width=1
+        [0, 0, cw - 1, ch - 1], radius=corner_radius, outline=(255, 255, 255, 85),
+        width=max(1, int(round(width / 1080.0 * 1.5)))
     )
     base_card.paste(border_layer, (0, 0), border_layer)
 
@@ -198,21 +203,28 @@ def render_bookplate(episode_dir, output_file, width=1080, height=1920, mode="vi
 
     # 右侧字体排版（行楷书法，固定字号不随字数伸缩，右半区纵向居中）
     font_path = find_calligraphy_font()
-    # 严格固定字号：720p 基准下固定书名 44px，作者 26px（仅随屏幕分辨率等比缩放，严格不随字数增减伸缩）
+    # 2026-10-24 对标复测(小红书对标账号A):书名墨高 ≈70px@1080、作者 ≈53px@1080,且都带黑描边。
+    # 720p 基准:书名 50px(1080p=75px,墨高 ≈67)、作者 35px(1080p=52.5,墨高 ≈43);
+    # 长书名按 right_w 等比收缩防溢出(短书名仍严格固定字号,不随字数伸缩)。
     scale = width / 720.0
-    title_size = int(round(44 * scale))
-    author_size = int(round(26 * scale))
-    font_title = ImageFont.truetype(font_path, title_size) if font_path else ImageFont.load_default()
-    font_author = ImageFont.truetype(font_path, author_size) if font_path else ImageFont.load_default()
+    title_size = int(round(50 * scale))
+    author_size = int(round(35 * scale))
 
     right_start = left_bound + int(round(18 * scale))
     right_w = cw - right_start - int(round(26 * scale))
 
+    font_title = ImageFont.truetype(font_path, title_size) if font_path else ImageFont.load_default()
     tb = font_title.getbbox(title_text)
     tw = tb[2] - tb[0]
+    if tw > right_w:  # 长书名收缩适配,杜绝压出胶囊右缘
+        title_size = max(24, int(title_size * right_w / tw))
+        font_title = ImageFont.truetype(font_path, title_size) if font_path else ImageFont.load_default()
+        tb = font_title.getbbox(title_text)
+        tw = tb[2] - tb[0]
     th = tb[3] - tb[1]
     tx = right_start + max(0, (right_w - tw) // 2)
 
+    font_author = ImageFont.truetype(font_path, author_size) if font_path else ImageFont.load_default()
     ab = font_author.getbbox(author_text)
     aw = ab[2] - ab[0]
     ah = ab[3] - ab[1]
@@ -225,24 +237,24 @@ def render_bookplate(episode_dir, output_file, width=1080, height=1920, mode="vi
     ay = ty + th + gap
 
     card_draw = ImageDraw.Draw(base_card)
-    # 标题文字增强立体抗虚化阴影（确保在浅色白雪、晨雾、逆光天空等高亮背景下依然 100% 锐利可辨）
-    for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1), (2, 2), (-1, -1), (1, -1), (-1, 1)]:
-        card_draw.text((tx + dx, ty + dy), title_text, font=font_title, fill=(0, 0, 0, 130))
-    card_draw.text((tx + 2, ty + 2), title_text, font=font_title, fill=(0, 0, 0, 220))
-    card_draw.text((tx, ty), title_text, font=font_title, fill=(255, 255, 255, 255))
-    # 作者文字带柔和阴影
-    for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1)]:
-        card_draw.text((ax + dx, ay + dy), author_text, font=font_author, fill=(0, 0, 0, 120))
-    card_draw.text((ax, ay), author_text, font=font_author, fill=(240, 238, 230, 240))
+    # 对标对标账号A:白字 + 黑描边(描边取代旧的多次偏移阴影;亮背景下依然锐利,且形态与竞品一致)
+    title_stroke = max(2, int(round(3 * scale)))
+    card_draw.text((tx, ty), title_text, font=font_title, fill=(255, 255, 255, 255),
+                   stroke_width=title_stroke, stroke_fill=(8, 8, 10, 255))
+    author_stroke = max(1, int(round(2 * scale)))
+    card_draw.text((ax, ay), author_text, font=font_author, fill=(250, 248, 242, 255),
+                   stroke_width=author_stroke, stroke_fill=(8, 8, 10, 255))
 
     png_path = output_file if output_file.endswith(".png") else output_file + ".png"
     mov_path = output_file.replace(".png", ".mov") if output_file.endswith(".png") else output_file + ".mov"
 
-    # 导出胶囊区域的圆角矩形遮罩 (用于 ffmpeg 局部毛玻璃精确融合，杜绝四角矩形模糊毛刺)
-    mask_path = output_file.replace(".mov", "_mask.png").replace(".png", "_mask.png")
-    mask_card = Image.new("L", (cw, ch), 0)
-    ImageDraw.Draw(mask_card).rounded_rectangle([0, 0, cw, ch], radius=corner_radius, fill=255)
-    mask_card.save(mask_path, "PNG")
+    # 清理历史毛玻璃遮罩产物(2026-10-24 起合成侧不再做局部模糊,遮罩已无用)
+    legacy_mask = output_file.replace(".mov", "_mask.png").replace(".png", "_mask.png")
+    if os.path.exists(legacy_mask):
+        try:
+            os.remove(legacy_mask)
+        except Exception:
+            pass
 
     # 若为 3D 微缩立体书，清理旧 mov 并直接交付超高清 PNG
     if active_mode == "book3d":

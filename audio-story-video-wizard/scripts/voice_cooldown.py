@@ -33,7 +33,10 @@ def with_cooldown(synth, seconds, sleep=time.sleep):
 def main():
     seconds = float(sys.argv[1])
     voicestudio_tts.synth = with_cooldown(voicestudio_tts.synth, seconds)
-    sys.argv = [voicestudio_tts.__file__, *sys.argv[2:]]
+    args = sys.argv[2:]
+    if args and (args[0].endswith('voicestudio_tts.py') or os.path.basename(args[0]) == os.path.basename(voicestudio_tts.__file__)):
+        args = args[1:]
+    sys.argv = [voicestudio_tts.__file__, *args]
     voicestudio_tts.main()
 
 

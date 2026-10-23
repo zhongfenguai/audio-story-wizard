@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { run, ttsPython } from './project.mjs';
+import { run, ttsPython, EPISODE_DEFAULTS } from './project.mjs';
 
 // ---------------------------------------------------------------- 二进制定位
 //
@@ -434,12 +434,16 @@ export const TITLE_STYLE = {
  *   - 行1 英文品牌名：— SAMPLE READS BOOKS — (大写衬线体加宽字偶距，y≈1525 @ 1080x1920)
  *   - 行2 中文栏目背书：内容书评感悟 ｜ 示例账号 (文楷/行楷斜体，y≈1590 @ 1080x1920)
  *   - 底部安全区：留足 ≥320px 避开抖音/视频号/小红书底部评论输入框与交互条
+ *
+ * 🔴 2026-10-24 竞品复测(小红书对标账号A vs 抖音示例账号同机位截图逐像素对比)：
+ *   对标账号A英文行大写高 ≈46px@1080、中文行墨高 ≈29px@1080,且两行都带 2.5~3.5px 黑描边;
+ *   旧值(34/30,无描边)实为「示例账号」轻版口径,英文行只有对标一半大 —— 据此上调。
  */
 export const WATERMARK_STYLE = {
   enFont: 'Times New Roman',
   zhFont: 'Xingkai SC',
-  enSizeRatio: 34 / 1080,      // 34px @ 1080w
-  zhSizeRatio: 30 / 1080,      // 30px @ 1080w
+  enSizeRatio: 64 / 1080,      // 64px @ 1080w(大写高 ≈43px,Times 大写高 ≈0.67em)
+  zhSizeRatio: 36 / 1080,      // 36px @ 1080w(行楷墨高 ≈29px)
   enMarginRatio: 0.205,        // y≈1526 @ 1920h
   zhMarginRatio: 0.172,        // y≈1590 @ 1920h
   defaultName: '示例账号',
@@ -501,9 +505,10 @@ export function buildAss(cues, opts = {}) {
   const wmEn = opts.watermarkEn || WATERMARK_STYLE.defaultEn;
   const wmZh = opts.watermarkZh || `内容书评感悟 ｜ ${wmName}`;
 
-  // 字号按画幅缩放:1080 宽对应 66 号中文(720宽=44px) / 36 号英文(720宽=24px)
+  // 字号按画幅缩放:1080 宽对应 78 号中文(2026-10-24 对标上调:对标账号A大字幕墨高 ≈70px@1080,
+  // 旧 66 号墨高仅 ≈57px;行楷墨高比 ≈0.87)。78 号下 14 字上限行 ≈1092px,吃进 40px 边距仍不出画。
   const scale = width / 1080;
-  const zh = zhSize || Math.round(66 * scale);
+  const zh = zhSize || Math.round(78 * scale);
   const en = enSize || Math.round(36 * scale);
   // 当开启底部水印时，动态中文字幕上移至 y≈1440 (marginV≈0.250H)，与水印 Line 1(y≈1525) 保持 85px 舒适空隙
   const zhMargin = marginV || Math.round(height * (watermark ? 0.250 : 0.185));
@@ -547,11 +552,11 @@ export function buildAss(cues, opts = {}) {
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: Card,${zhFont},10,&HE0FFFFFF,&HE0FFFFFF,&HCCFFFFFF,&H00000000,0,0,0,0,100,100,0,0,1,1,0,5,0,0,0,1`,
-    `Style: ZH,${zhFont},${zh},${zhColor},${zhColor},&H20000000,&H60000000,-1,0,0,0,100,100,0,0,1,1.5,2,2,40,40,${zhMargin},1`,
+    `Style: ZH,${zhFont},${zh},${zhColor},${zhColor},&H20000000,&H60000000,-1,0,0,0,100,100,0,0,1,4,0,2,40,40,${zhMargin},1`,
     `Style: EN,${enFont},${en},${enColor},${enColor},&H20000000,&H60000000,0,1,0,0,100,100,0,0,1,1.2,1.5,2,40,40,${enMargin},1`,
     ...(watermark ? [
-      `Style: WM_EN,${opts.watermarkEnFont || enFont || WATERMARK_STYLE.enFont},${wmEnSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,-1,0,0,0,100,100,2,0,1,1.5,2,2,40,40,${wmEnMargin},1`,
-      `Style: WM_ZH,${opts.watermarkZhFont || zhFont || WATERMARK_STYLE.zhFont},${wmZhSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,0,1,0,0,100,100,1,0,1,1.2,1.5,2,40,40,${wmZhMargin},1`,
+      `Style: WM_EN,${opts.watermarkEnFont || enFont || WATERMARK_STYLE.enFont},${wmEnSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,-1,0,0,0,100,100,2,0,1,3.5,0,2,40,40,${wmEnMargin},1`,
+      `Style: WM_ZH,${opts.watermarkZhFont || zhFont || WATERMARK_STYLE.zhFont},${wmZhSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,0,1,0,0,100,100,1,0,1,2.5,0,2,40,40,${wmZhMargin},1`,
     ] : []),
     `Style: T1,${zhFont},${titleSize},${enColor},${enColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,1.5,1,8,40,40,${titleMargin},1`,
     `Style: T2,${zhFont},${authorSize},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,1,1,8,40,40,${authorMargin},1`,
@@ -761,8 +766,8 @@ export function imageMagic(file) {
 
 export const BOOKPLATE_FADE_S = 0.4;
 
-/** 读出 book-emotion 的报名段与正文钩子段；报名段 = 含栏目语或书名的 cue。 */
-export function bookEmotionHookCues(episode, cues, options = {}) {
+/** 读出 book-label 的报名段与正文钩子段；报名段 = 含栏目语或书名的 cue。 */
+export function bookLabelHookCues(episode, cues, options = {}) {
   const list = Array.isArray(cues) ? cues : [];
   const slogan = String(episode?.visual?.intro_slogan || '今天分享的是').trim();
   const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
@@ -773,23 +778,38 @@ export function bookEmotionHookCues(episode, cues, options = {}) {
       || hasBook(text)
       || (bookName && [...Array(Math.max(1, bookName.length - 1))].some((_, i) => text.includes(bookName.slice(i, i + 2)))),
   );
-  const first = list.findIndex((cue) => {
-    const text = textOf(cue);
-    // 开头就是引文的，不能因为引文里提到书名就被当成报名；book-emotion 的报名要独立成句。
-    if (/^[「『“"]/.test(text.trim()) && !(slogan && text.includes(slogan))) return false;
-    return Boolean((slogan && text.includes(slogan)) || hasBook(text) || text.includes('《'));
-  });
-  if (first < 0) return { announcementEnd: 0, hookStart: 0, hookEnd: 0, hookHold: 0, hook: [] };
+  const first = (() => {
+    // 栏目语只在报名里出现，位置放宽到前 3 句；书名/书名号单独出现时，
+    // 只有落在前 2 句才算报名 —— 出现在第 3 句以后那是原句钉的引出行。
+    let firstSlogan = -1;
+    let firstBook = -1;
+    list.forEach((cue, index) => {
+      const text = textOf(cue);
+      // 开头就是引文的，不能因为引文里提到书名就被当成报名；book-label 的报名要独立成句。
+      if (/^[「『“"]/.test(text.trim()) && !(slogan && text.includes(slogan))) return;
+      if (firstSlogan < 0 && slogan && text.includes(slogan)) firstSlogan = index;
+      if (firstBook < 0 && (hasBook(text) || text.includes('《'))) firstBook = index;
+    });
+    if (firstSlogan >= 0 && firstSlogan <= 2) return firstSlogan;
+    if (firstBook >= 0 && firstBook <= 1) return firstBook;
+    return -1;
+  })();
+  // 语录稿默认无口语报名：书名只在原句钉引出行出现时，钩子 = 第 1 句断言钩
+  // （announcementEnd 记 0，下方钩子循环从头开始收集）。
+  const noAnnouncement = first < 0;
+  if (first < 0 && !list.length) return { announcementEnd: 0, hookStart: 0, hookEnd: 0, hookHold: 0, hook: [] };
 
   // 报名可能被字幕拆成多个 cue：从第一句含栏目语/书名的 cue 起，向后拼到书名完整为止。
-  let announcementEnd = first;
-  let combined = textOf(list[announcementEnd]);
-  while (bookName && !combined.includes(bookName)
-    && announcementEnd + 1 < list.length
-    && announcementEnd - first < 3
-    && looksLikeTitle(textOf(list[announcementEnd + 1]))) {
-    announcementEnd += 1;
-    combined += textOf(list[announcementEnd]);
+  let announcementEnd = noAnnouncement ? -1 : first;
+  if (!noAnnouncement) {
+    let combined = textOf(list[announcementEnd]);
+    while (bookName && !combined.includes(bookName)
+      && announcementEnd + 1 < list.length
+      && announcementEnd - first < 3
+      && looksLikeTitle(textOf(list[announcementEnd + 1]))) {
+      announcementEnd += 1;
+      combined += textOf(list[announcementEnd]);
+    }
   }
 
   // 钩子可以是一到三句：连续 cue、无长停顿、总字数不超过上限；不是只取第一句。
@@ -811,11 +831,44 @@ export function bookEmotionHookCues(episode, cues, options = {}) {
   }
   const hookStart = hook.length ? Number(hook[0].start) || 0 : 0;
   const hookEnd = hook.length ? Number(hook[hook.length - 1].end) || hookStart : 0;
-  return { announcementEnd: Number(list[announcementEnd].end) || 0, hookStart, hookEnd,
+  const announcementEndS = announcementEnd >= 0 ? Number(list[announcementEnd].end) || 0 : 0;
+  return { announcementEnd: announcementEndS, hookStart, hookEnd,
     hookHold: Math.max(0, hookEnd - hookStart), hook };
 }
 
 /** 开场布局统一量化到帧，字幕、合成和封面共用相同的时刻。 */
+/**
+ * 灵活解析快闪进入时机（visual.intro_flash）：
+ * 支持 'after_hook'（钩子+报名+书名说完后自动位）| 'start' | 'mention' | 纯数字（如 6.7） | false | null
+ * 2026-10-24 定版：开场统一为钩子先行（classic）——钩子白字 → 报名 → 书名 → 快闪 → 定格 → 溶解进正文。
+ */
+export function parseFlashAt(visual = {}, firstMention = null) {
+  if (visual.intro_cover === false || visual.intro_flash === false || visual.intro_flash === 'none') {
+    return { enabled: false, at: 0 };
+  }
+  const mode = visual.intro_flash;
+  if (mode !== undefined && mode !== null) {
+    if (typeof mode === 'number' && Number.isFinite(mode) && mode >= 0) {
+      return { enabled: true, at: mode };
+    }
+    const s = String(mode).trim();
+    if (/^\d+(\.\d+)?$/.test(s)) {
+      return { enabled: true, at: Number(s) };
+    }
+    if (s === 'start' || s === '0') {
+      return { enabled: true, at: 0 };
+    }
+    if (s === 'after_hook' || s === 'hook' || s === 'auto') {
+      return { enabled: true, at: null };
+    }
+    if (s === 'mention') {
+      return { enabled: true, at: Math.max(0, firstMention?.start || 0) };
+    }
+  }
+  // 未显式配置时默认开启，自动落在报名+书名之后（classic 唯一开场）。
+  return { enabled: true, at: null };
+}
+
 export function introLayout(root, episode, stem, opts = {}) {
   let cues = opts.cues;
   if (!cues) {
@@ -828,15 +881,15 @@ export function introLayout(root, episode, stem, opts = {}) {
   const visual = episode.visual || {};
   const slogan = String(visual.intro_slogan ?? '今天分享的是').trim();
   const sloganCue = slogan ? cues.find((cue) => String(cue.zh || cue.text || '').includes(slogan)) || null : null;
-  const isBookEmotion = episode?.script?.template === 'book-emotion';
-  const bookHook = isBookEmotion ? bookEmotionHookCues(episode, cues) : null;
-  const leadS = Number(visual.intro_lead_s) > 0 ? Number(visual.intro_lead_s)
+  const bookName = episode.book?.name || '';
+  const firstMention = bookName
+    ? cues.find((c) => String(c.zh || c.text || '').includes(bookName) || String(c.zh || c.text || '').includes(`《${bookName}》`))
+    : null;
+  const flashCfg = parseFlashAt(visual, firstMention);
+  let leadS = Number(visual.intro_lead_s) > 0 ? Number(visual.intro_lead_s)
     : sloganCue ? Math.max(0, Number(sloganCue.start) || 0) : Math.max(0, Number(visual.intro_hook_s ?? 0));
-  const baseSloganS = sloganCue ? String(visual.intro_slogan_s).toLowerCase() === 'auto'
+  const sloganS = sloganCue ? String(visual.intro_slogan_s).toLowerCase() === 'auto'
     ? Math.max(0.3, Number(sloganCue.end) - Number(sloganCue.start)) : Math.max(0, Number(visual.intro_slogan_s ?? 1)) : 0;
-  const sloganS = isBookEmotion
-    ? Math.max(0, (bookHook.announcementEnd || 0) - leadS)
-    : baseSloganS;
   const covers = listImages(path.join(root, 'assets', 'covers')).slice(0, 9);
   const fps = Math.max(1, Number(visual.fps ?? 30));
   const onGrid = (seconds) => seconds <= 0 ? 0 : Math.max(1, Math.round(seconds * fps)) / fps;
@@ -848,16 +901,15 @@ export function introLayout(root, episode, stem, opts = {}) {
   const hasBackdrop = ['ai', 'images'].some((dir) => listImages(path.join(root, 'visual', dir)).length)
     || (fs.existsSync(clips) && fs.readdirSync(clips).some((file) => /\.mp4$/i.test(file)));
   const wanted = Math.max(0, Number(visual.intro_word_s ?? 0));
-  const wordS = isBookEmotion ? 0 : (wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0);
-  const flashRaw = isBookEmotion ? 0
-    : (covers.length > 1 ? slot * covers.length - xf * (covers.length - 1) + black : 0);
-  const flashS = isBookEmotion ? 0 : (flashRaw > 0 ? flashRaw + holdTarget : 0);
-  const headS = isBookEmotion
-    ? (bookHook.hookEnd > 0 ? bookHook.hookEnd : leadS + sloganS)
-    : (sloganCue ? leadS + sloganS + wordS + flashS : 0);
-  return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue || (bookHook && bookHook.announcementEnd > 0)),
-    covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS,
-    bookEmotion: isBookEmotion, hookStart: bookHook?.hookStart ?? 0, hookHold: bookHook?.hookHold ?? 0 };
+  const wordS = wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0;
+  const flashRaw = (flashCfg.enabled && covers.length > 1)
+    ? slot * covers.length - xf * (covers.length - 1) + black
+    : 0;
+  const flashS = flashRaw > 0 ? flashRaw + holdTarget : 0;
+  const headS = sloganCue ? leadS + sloganS + wordS + flashS : 0;
+  const flashAt = flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at : leadS + sloganS + wordS;
+  return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue),
+    covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS, flashAt, hasFlash: flashS > 0 && covers.length > 1 };
 }
 
 /** 计算实际开场与书名卡进场；短片关闭开场时书名卡从零时刻淡入。 */
@@ -869,15 +921,21 @@ export function introPresentation(root, episode, stem, duration = Infinity, opts
     if (actual > 0) duration = actual;
   }
   const layout = introLayout(root, episode, stem, opts);
-  const isBookEmotion = Boolean(layout.bookEmotion);
   const raw = episode.visual?.montage_s;
   const isAuto = raw === null || raw === undefined || String(raw).toLowerCase() === 'auto';
   const montageS = isAuto ? layout.headS : Math.max(0, Number(raw ?? 3));
   const active = montageS > 0 && duration > montageS + 6;
-  const hasFlash = !isBookEmotion && active && layout.covers.length > 1;
-  const flashStart = isBookEmotion ? 0 : layout.leadS + layout.sloganS + layout.wordS;
-  const flashEnd = isBookEmotion ? 0 : flashStart + layout.flashRaw;
-  const bookplateStart = isBookEmotion ? 0 : (active ? (hasFlash ? flashEnd : layout.headS) : 0);
+  const hasFlash = Boolean(layout.hasFlash && active);
+  const flashStart = Number(layout.flashAt ?? (layout.leadS + layout.sloganS + layout.wordS));
+  const flashEnd = hasFlash ? flashStart + layout.flashRaw : 0;
+  const bookCoverHoldEnd = hasFlash ? flashEnd + layout.holdTarget : 0;
+  const bookplateStart = active ? (hasFlash ? flashEnd : layout.headS) : 0;
+  // 识别段书封停留 holdTarget 后,开场末帧再冻住 xfIn 秒做 xfade;这段(含溶解)画面仍是书封,
+  // 发布封面只能用之后的正文素材帧,不能拿书封当封面。
+  const introXfadeS = Math.max(0, Math.min(1.5,
+    Number(episode.visual?.intro_dissolve_s ?? EPISODE_DEFAULTS.visual.intro_dissolve_s)));
   return { layout, duration, montageS, active, hasFlash, flashStart, flashEnd, bookplateStart,
-    bookplateReady: bookplateStart + BOOKPLATE_FADE_S };
+    bookplateReady: bookplateStart + BOOKPLATE_FADE_S,
+    introXfadeS, bookCoverHoldEnd,
+    bookCoverEnd: hasFlash ? bookCoverHoldEnd + introXfadeS : 0 };
 }

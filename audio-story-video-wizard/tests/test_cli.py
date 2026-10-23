@@ -113,7 +113,7 @@ class TestCliInitAndConfig(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads(result.stdout)
             self.assertEqual(payload["episode"]["duration_s"], 65)
-            self.assertEqual(payload["episode"]["script"]["template"], "book-emotion")
+            self.assertEqual(payload["episode"]["script"]["template"], "book-label")
             self.assertEqual(payload["derived"]["char_budget"], round(65 / 60 * payload["episode"]["wpm"]))
             self.assertEqual(payload["derived"]["beats"], 5)
 
