@@ -97,3 +97,7 @@ samples/**/build/*.jpg
 samples/**/assets/*.png
 samples/**/assets/*.jpg
 
+
+# 本地会话目录与对标原片（2026-10-24）：不随仓库同步
+.zcode/
+benchmark/**/*.mp4
