@@ -71,7 +71,8 @@ function materialize(spec) {
     channels: {
       shortTitle: channelsShortTitle(spec.hook),
       desc: channelsDesc({ body: spec.body, book: spec.book, author: spec.author, tags }),
-      markTag: spec.markTag || '含AI生成内容',
+      // markTag（视频标注=含AI生成内容）已随 2026-10-24 全局规则移除：发布不再选 AI 标注。
+      // 存量 spec 里的 markTag 只是历史记录，发布流程不再消费。
     },
   };
 }

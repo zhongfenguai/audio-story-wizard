@@ -33,6 +33,8 @@ function coverWarnings(covers) {
 }
 
 /** 三个入口共用页面回读，话题核对名称，封面使用自然尺寸。 */
+const { readFieldValue, aiLike } = require('./declare.cjs');
+
 async function readPublishForm(page) {
   const form = await page.evaluate(() => {
     const title = document.querySelector('input[placeholder*="作品标题"]');
@@ -64,7 +66,7 @@ async function readPublishForm(page) {
       }),
     };
   });
-  form.aiDeclare = (await require('./declare.cjs').readFieldValue(page)).selectText;
+  form.aiDeclare = (await readFieldValue(page)).selectText;
   return form;
 }
 
@@ -94,7 +96,8 @@ function publishErrors(prepared, { account, url, form, now = Date.now() }) {
       if (!form.scheduleRadio || form.immediateRadio || form.scheduleValue !== prepared.schedule) errors.push('SCHEDULE_MISMATCH');
     } else if (!form.immediateRadio || form.scheduleRadio) errors.push('IMMEDIATE_MODE_MISMATCH');
   }
-  if (prepared.aiRequired !== false && (!prepared.aiDeclare || form.aiDeclare !== prepared.aiDeclare)) errors.push('AI_DECLARE_CHANGED_OR_MISSING');
+  // 2026-10-24 起：发布不带 AI 声明。字段读回是 AI 生成类取值（残留/误选）= 拦下人工清。
+  if (aiLike(form.aiDeclare)) errors.push('AI_DECLARE_SET');
   return errors;
 }
 

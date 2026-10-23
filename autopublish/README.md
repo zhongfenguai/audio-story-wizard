@@ -53,10 +53,10 @@ flowchart LR
 
 1. `lib/config.cjs` 按 `--account` 或默认账号给出端口与 OUT。视频号操作默认要求实际无头实例；若仍是扫码窗口，报 `BROWSER_VISIBLE`。
 2. `reset_tab.cjs` 调用 `lib/rawcdp.cjs::resetTab`，通过浏览器级 `Target.createTarget` 创建后台空白页，再关闭旧的视频号页与空白页。其他站点页面保留。重建页面会丢弃当前视频号未保存表单，适用于开始下一条作品。
-3. `publish.cjs` 通过 Puppeteer 连接实例，复用平台页，进入同域表单 iframe。拦截 file chooser 上传视频，填描述、短标题和 AI 标注。
+3. `publish.cjs` 通过 Puppeteer 连接实例，复用平台页，进入同域表单 iframe。拦截 file chooser 上传视频，填描述和短标题（2026-10-24 起**不选 AI 标注**，回读带 AI 取值反而中止）。
 4. 有排期时调用 `lib/schedule.cjs::setSchedule`：可信点击定时、日期面板、目标年月日和时分，回读必须等于目标。不可见元素、无效日期、选月失败或回读不符会中止。
 5. 同一轮里换上集目录的竖封面，并把位置改成「不显示位置」。封面宽高比或位置回读不符就停，不把城市位置留到提交前。准备结果写 `form_check.json` 与 `publish_preview.png`，此时未发表。`nolocation_raw.cjs` 只用于这一步失败后的补跑。
-6. `do_publish.cjs` 检查描述含《书名》、短标题、竖封面、发表按钮、AI 标注和「不显示位置」；传入 spec 时还核对描述和排期。然后发表，检查作品列表是否出现描述前缀，写 `publish_result.json` 与 `after_publish.png`。
+6. `do_publish.cjs` 检查描述含《书名》、短标题、竖封面、发表按钮和「不显示位置」（AI 标注须为空）；传入 spec 时还核对描述和排期。然后发表，检查作品列表是否出现描述前缀，写 `publish_result.json` 与 `after_publish.png`。
 
 ```bash
 node reset_tab.cjs --account "<账号名>"
@@ -68,7 +68,7 @@ node do_publish.cjs --spec spec/epXXX.json --account "<账号名>" --check-only
 node do_publish.cjs --spec spec/epXXX.json --account "<账号名>"
 ```
 
-`spec` 字段：`video`、`hook`、`book`、`body`、`tags`，可选 `author`、`markTag`、`schedule`、`douyinSchedule`、`cover` 和抖音 `coverH`。排期格式为 `YYYY-MM-DD HH:mm`，使用平台本地时间；视频号用 `schedule`，抖音依次取 `--schedule`、`douyinSchedule`、`schedule`；均未提供时表示立即发表。未写 `cover` 时，两边使用视频所在集的 `renders/cover_vertical.jpg`；抖音横封面默认用同目录的 `cover_horizontal.jpg`。路径按命令当前工作目录解析。
+`spec` 字段：`video`、`hook`、`book`、`body`、`tags`，可选 `author`、`schedule`、`douyinSchedule`、`cover` 和抖音 `coverH`（旧 spec 里的 `markTag` 已随 2026-10-24 规则废弃，发布不再选 AI 标注）。排期格式为 `YYYY-MM-DD HH:mm`，使用平台本地时间；视频号用 `schedule`，抖音依次取 `--schedule`、`douyinSchedule`、`schedule`；均未提供时表示立即发表。未写 `cover` 时，两边使用视频所在集的 `renders/cover_vertical.jpg`；抖音横封面默认用同目录的 `cover_horizontal.jpg`。路径按命令当前工作目录解析。
 
 两边的文案统一由 [copy.cjs](copy.cjs) 派生：抖音标题为「金句｜《书名》」且保留书名，视频号短标题去逗号并限 16 字；正文使用同一段 `body`，视频号追加缺少的作者书名及话题，抖音话题挂成链接。现有 spec 已迁到这个格式。视频号各入口也兼容只有 `desc` / `shortTitle` 的格式，但该格式不能供抖音派生文案；混入手写字段且与派生结果不一致时停止。
 

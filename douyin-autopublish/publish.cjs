@@ -6,9 +6,8 @@
  *        [--schedule "YYYY-MM-DD HH:mm"] [--smart-cover]
  *        [--cover 竖版图.jpg] [--cover-h 横版图.jpg]
  *        [--spec spec.json]  ← 与视频号共用 hook/book/body/tags，标题和描述从这里派生
- *        [--no-ai-declare]   ← 需显式指定才跳过（默认**必勾** AI 声明）
  * 话题注入 → lib/tags.cjs;合集/定时/封面 → lib/publish_extras.cjs;
- * AI 声明 → lib/declare.cjs(实现细节与坑见各文件头注释)
+ * 自主声明 → lib/declare.cjs(2026-10-24 起**不再勾选**,只回读拦截,见该文件头注释)
  *
  * 🔴 多账号（2026-10-08 起）：
  *   --account **必填**（账号名 / 抖音号 / uid / 端口号 都能匹配）。不给就列出已登记账号并退出，
@@ -42,7 +41,7 @@ const {
   isUploadPage, existingWorkIid,
 } = require('./lib/publish_extras.cjs');
 const { findPublishButton, dismissPopovers, dismissAssistant, safeScreenshot } = require('./lib/ui.cjs');
-const { setAiDeclaration } = require('./lib/declare.cjs');
+const { aiLike } = require('./lib/declare.cjs');
 const { assertAccount } = require('./lib/account_guard.cjs');
 const accounts = require('./lib/accounts.cjs');
 const { OUT, UPLOAD_URL, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
@@ -127,9 +126,8 @@ if (fixedCovers && (fixedCovers.vertical || fixedCovers.horizontal)) {
   }));
 }
 const TITLE = BUILT ? BUILT.douyin.title : (argOf('--title') || '');
-// AI 声明：**默认勾选**（我们的片 = AI 配音 + AI 书封，属性确定）。
-// 只有显式 --no-ai-declare 才跳过 —— 默认关就等着漏标，反过来才对。
-const AI_DECLARE = process.argv.indexOf('--no-ai-declare') < 0;
+// 自主声明：2026-10-24 起**一律不勾**（用户定的全局规则，取代旧「默认必勾」）。
+// 不再提供任何勾选入口；页面字段若带 AI 生成类取值 = 拦下人工处理（见 5.5 步）。
 let tagLinks = null;   // --tags 的逐条链接校验结果,落进 form_check.json 当证据
 let coverApplied = { v: false, h: false };
 let collectionOk = null; // --collection 是否真选上(选不上此前只打一行提示,没留痕)
@@ -353,22 +351,17 @@ async function fillTitle(page, text) {
     : null;
   console.log('PUBLISH_BUTTON', JSON.stringify(state));
 
-  // 5.5) 🔴 勾「自主声明 → 内容由 AI 生成」(合规项,默认必勾)
-  //   依据:《人工智能生成合成内容标识办法》(2025-09-01 施行)
-  //        + 抖音《用户服务协议》4.5「发布或传播利用…生成式人工智能…制作的非真实音视频
-  //          信息…应当以显著方式予以标识」
-  //   我们的片 = AI 配音(Voicestudio/volc TTS) + AI 书封,属性确定,没有模糊空间。
-  //   对标那 7 条的 is_aigc_media 全是 false(都没标)—— 那是他们的风险敞口,不是我们的豁免;
-  //   判据按内容实质,不按同行做法。--no-ai-declare 才能跳过。
-  //   选项文案不写死(按语义关键词匹配),勾完**回读**(这条链路上"填了没生效"已踩过三次)。
-  const declare = await setAiDeclaration(page, { enable: AI_DECLARE });
+  // 5.5) 自主声明：**不勾选**（2026-10-24 全局规则）。
+  //   只在 5.6 步回读 —— 字段若已是 AI 生成类取值（上次会话残留/平台预选），
+  //   记 AI_DECLARE_SET 并拦下，发布前人工清掉；脚本不代选任何选项。
+  //   旧规则（2026-10-08~10-23 默认必勾）的依据、DOM 结构与实测坑存档在 lib/declare.cjs 文件头。
 
   // 5.6) 表单完整性自检 —— 从页面**读回**真实值,不要信"我以为填了"
   // (2026-10-08:标题栏空了 N 集都没人发现,就因为脚本从不回读)
   const form = await readPublishForm(page);
   form.descLen = form.desc.length;
   form.counters = await page.evaluate(() => (document.body.innerText.match(/\d+\s*\/\s*\d+/g) || []).slice(0, 3));
-  console.log('FORM_CHECK', JSON.stringify(Object.assign({}, form, { aiDeclare: declare.ok ? declare.picked : null })));
+  console.log('FORM_CHECK', JSON.stringify(form));
   // 合规回读落盘 —— FORM_CHECK 此前只打在终端,而发布那一刻是这些值唯一的取证时机:
   // 点完发布就再也读不到编辑页的表单了。do_publish.cjs 会把它并进 publish_result.json。
   await assertMediaEvidence(mediaEvidence, {allowStalePreview:ACCEPT_STALE_PREVIEW});
@@ -384,8 +377,6 @@ async function fillTitle(page, text) {
     descLen: form.descLen,
     counters: form.counters,
     aiDeclare: form.aiDeclare,
-    aiRequired: AI_DECLARE,
-    declareReason: declare.reason || '',
     tags: tagLinks,
     targetTags: TAGS,
     schedule: SCHEDULE,
@@ -402,9 +393,9 @@ async function fillTitle(page, text) {
   if (!form.title) {
     console.log('FORM_MISSING_TITLE 标题栏是空的 —— 抖音标题参与搜索/推荐,且「预览封面/标题」会显示为空');
   }
-  if (!declare.ok) {
-    console.log('COMPLIANCE_GAP AI 声明未勾选(原因 ' + declare.reason + ')'
-      + ' —— ⚠️ 发布前必须人工补勾:发布页 → 高级设置 → 发文助手 → 自主声明 → 内容由 AI 生成');
+  if (aiLike(form.aiDeclare)) {
+    console.log('AI_DECLARE_SET 自主声明字段是「' + form.aiDeclare + '」'
+      + ' —— 2026-10-24 起发布不带 AI 声明,发布前人工清掉(发布页 → 高级设置 → 自主声明)');
   }
 
   const shot = path.join(OUT, 'ready_to_publish.png');
@@ -419,7 +410,7 @@ async function fillTitle(page, text) {
   const horizontalOk = coverApplied.h || smartCover?.h
     || coverWarnings(form.covers).includes('COVER_HORIZONTAL_PLATFORM_DEFAULT');
   if (!verticalOk || !horizontalOk) gaps.push('COVER_NOT_APPLIED');
-  if (AI_DECLARE && !declare.ok) gaps.push('AI_DECLARE_MISSING');
+  if (aiLike(form.aiDeclare || '')) gaps.push('AI_DECLARE_SET');
   if (gaps.length) {
     console.log('FORM_INCOMPLETE', gaps.join(','));
     await browser.disconnect();

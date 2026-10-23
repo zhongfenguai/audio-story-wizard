@@ -51,7 +51,8 @@ function formErrors(form, spec, { requireNoLocation = false } = {}) {
   if (form.titleWarning || (form.shortTitle && ([...form.shortTitle].length > 16 || /[，,]/.test(form.shortTitle)))) errors.push('SHORT_TITLE_INVALID');
   if (!/#[^\s#]+/.test(form.desc || '')) errors.push('TAGS_MISSING');
   if (!coverRatioOk(form.coverWidth, form.coverHeight)) errors.push('COVER_RATIO');
-  if (form.markTag !== (spec?.markTag || '含AI生成内容')) errors.push('AI_DECLARE_MISMATCH');
+  // 2026-10-24 起：发布不带 AI 标注。读回是 AI 生成类取值（残留/误选）= 拦下人工清。
+  if (/(AI|人工智能)/.test(form.markTag || '')) errors.push('AI_DECLARE_SET');
   if (spec?.schedule && (form.schedule !== spec.schedule || form.scheduleMode !== '1')) errors.push('SCHEDULE_MISMATCH');
   if (spec && !spec.schedule && form.scheduleMode !== '0') errors.push('IMMEDIATE_MODE_MISMATCH');
   if (requireNoLocation && form.location !== '不显示位置') errors.push('LOCATION_VISIBLE');

@@ -1,10 +1,10 @@
 /**
- * 视频号填表（半自动第一段）—— 上传 + 填表 + 勾「视频标注=含AI生成内容」，**停在预览**。
+ * 视频号填表（半自动第一段）—— 上传 + 填表（2026-10-24 起不选「视频标注」），**停在预览**。
  * 发表由人工跑 do_publish.cjs（两段式，别合并）。
  *
  *   node publish.cjs --spec spec/ep014.json [--account "可燃冰冰冰-"]
  *
- * spec JSON：{ video, desc, shortTitle, markTag, cover? }
+ * spec JSON：{ video, desc, shortTitle, cover? }（旧 spec 里的 markTag 已废弃，不再消费）
  *   有 hook / book / body / tags 时，短标题和描述由 autopublish/copy.cjs 派生，手写值不一致就停。
  *   - desc 里直接写 #话题（视频号话题是描述内联的）
  *   - shortTitle 有 16 字上限，且不能有逗号
@@ -163,34 +163,16 @@ function findVerticalCover(video) {
     await sleep(1000);
   }
 
-  // ---------- 4. 视频标注 = 含AI生成内容 ----------
-  // ⚠️ 点完必须**回读下拉显示值**：重跑时该值会被重置，单次点击可能不生效（2026-10-10 实测）。
-  const markWant = SPEC.markTag || '含AI生成内容';
+  // ---------- 4. 视频标注：不选（2026-10-24 全局规则，不再勾「含AI生成内容」） ----------
+  // 不动下拉，只回读显示值 —— 若已是 AI 生成类取值（残留/平台预选），停下人工清掉再跑。
   const markShown = () => curFrame().evaluate(() => {
     const d = document.querySelector('.mark-tag-select .select-display');
     return d ? (d.innerText || '').trim() : null;
   }).catch(() => null);
 
-  let markOk = false;
-  for (let a = 0; a < 4 && !markOk; a++) {
-    await curFrame().evaluate(() => {
-      const sel = document.querySelector('.mark-tag-select .select-display') || document.querySelector('.mark-tag-select');
-      if (sel) sel.click();
-    });
-    await sleep(1000);
-    const res = await curFrame().evaluate((want) => {
-      const opts = [...document.querySelectorAll('.mark-tag-options div, .mark-tag-options span')]
-        .filter((e) => (e.innerText || '').trim() === want);
-      if (!opts.length) return 'OPTION_NOT_FOUND';
-      (opts.find((e) => e.children.length === 0) || opts[0]).click();
-      return 'CLICKED';
-    }, markWant);
-    await sleep(1000);
-    const shown = await markShown();
-    console.log('MARK_TAG', a, res, '→ shown=', shown);
-    markOk = shown === markWant;
-  }
-  if (!markOk) throw new Error('MARK_TAG_FAILED 视频标注回读与目标不符');
+  const markNow = await markShown();
+  console.log('MARK_TAG', 'untouched → shown=', markNow);
+  if (/(AI|人工智能)/.test(markNow || '')) throw new Error('MARK_TAG_SET 视频标注是「' + markNow + '」—— 发布不带 AI 标注，人工清掉再跑');
 
   // ---------- 5. 定时发表（错峰用） ----------
   let schedRes = null;

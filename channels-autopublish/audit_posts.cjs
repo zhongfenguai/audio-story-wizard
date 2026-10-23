@@ -1,6 +1,7 @@
 /**
  * 视频号作品审计 —— 逐条打开（列表 → 修改并重新发表 / 修改描述和封面）只读回读：
  * 描述 / 短标题 / 视频标注(AI声明) / 定时 / 报错文案。**不做任何提交**。
+ * 2026-10-24 起规则：新作品视频标注应为空（不带 AI 标注）；存量旧作品带标注记 legacy。
  *
  *   node audit_posts.cjs --account "可燃冰冰冰-"
  */
@@ -96,7 +97,8 @@ function loadTargets() {
   console.log('\n===== AUDIT =====');
   for (const r of rows) {
     if (r.err) { console.log(`${r.ep}: ERR ${r.err}`); continue; }
-    const markOk = r.markTag === '含AI生成内容' ? 'ok' : 'BAD';
+    // 2026-10-24 起不带 AI 标注：带 = 旧规则时期的存量作品（legacy），不带 = ok。
+    const markOk = /(AI|人工智能)/.test(r.markTag || '') ? 'legacy' : 'ok';
     const titleOk = r.shortTitle && r.shortTitle.length <= 16 && !r.shortTitle.includes('，') && !r.shortTitle.includes(',') ? 'ok' : 'BAD';
     console.log(`${r.ep}: descMatch=${r.descMatch} len=${r.descLen} tags=${r.hasTags} | 短标题=${JSON.stringify(r.shortTitle)}(${titleOk}) | 标注=${r.markTag}(${markOk}) | 定时=${r.schedule} | warn=${r.titleWarn || '-'}`);
   }

@@ -51,15 +51,8 @@ const st = (cdp) => evalMain(cdp, STATE);
   for (let i = 0; i < 30; i++) { if (await evalMain(cdp, FIND_FORM)) { formOk = true; break; } await sleep(1500); }
   if (!formOk) { console.error('FORM_TIMEOUT'); process.exit(1); }
 
-  // 1) 视频标注 = 含AI生成内容
-  for (let a = 0; a < 4; a++) {
-    const s = await st(cdp);
-    if (s.mark === '含AI生成内容') break;
-    await clickByBox(cdp, FORM_FRAME, `(d)=>d.querySelector('.mark-tag-select .select-display')`);
-    await sleep(1100);
-    await clickByBox(cdp, FORM_FRAME, `(d)=>{const o=[...d.querySelectorAll('.mark-tag-options div,.mark-tag-options span')].filter(e=>(e.innerText||'').trim()==='含AI生成内容');return o.find(e=>e.children.length===0)||o[0]||null;}`);
-    await sleep(1100);
-  }
+  // 1) 视频标注：不动（2026-10-24 起发布/编辑都不再选 AI 标注）。只回读留痕：
+  //    存量旧作品的标注保持原样，既不补选也不清除；要清/补走人工（fix_post.cjs 仅存档）。
   console.log('标注回读', (await st(cdp)).mark);
 
   const schedule = await setSchedule(cdp, WHEN);
@@ -67,7 +60,6 @@ const st = (cdp) => evalMain(cdp, STATE);
   const s = await st(cdp);
   console.log('提交前回读', JSON.stringify(s));
   if (!schedule.ok || s.dateInput !== WHEN) { console.error('VERIFY_MISMATCH 回读与目标不符，拒绝提交'); process.exit(4); }
-  if (s.mark !== '含AI生成内容') { console.error('MARK_MISSING 标注没选上，拒绝提交'); process.exit(4); }
   if (NOSUBMIT) { console.log('NO_SUBMIT 已停在提交前'); process.exit(0); }
 
   // 8) 发表

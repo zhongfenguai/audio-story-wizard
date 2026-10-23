@@ -2,10 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { formErrors } = require('../../channels-autopublish/lib/form.cjs');
 
-const spec = { desc: '完整描述《示例》 #话题', shortTitle: '示例标题', schedule: '2026-10-18 21:30', markTag: '含AI生成内容' };
+const spec = { desc: '完整描述《示例》 #话题', shortTitle: '示例标题', schedule: '2026-10-18 21:30' };
 const form = {
   desc: spec.desc, shortTitle: spec.shortTitle, schedule: spec.schedule, scheduleMode: '1',
-  markTag: spec.markTag, location: '不显示位置', videoReady: true,
+  markTag: '不显示', location: '不显示位置', videoReady: true,
   coverWidth: 1080, coverHeight: 1440,
   titleWarning: null, uploadError: null, hasPublish: true, publishDisabled: false,
 };
@@ -15,7 +15,8 @@ test('整表校验必须比较完整描述、短标题、标注和定时模式',
   for (const [field, value, error] of [
     ['desc', '完整描述 #另一个话题', 'DESC_MISMATCH'],
     ['shortTitle', '其他标题', 'SHORT_TITLE_MISMATCH'],
-    ['markTag', '选择视频标注', 'AI_DECLARE_MISMATCH'],
+    // 2026-10-24 起：发布不带 AI 标注，读回 AI 生成类取值 = 拦下。
+    ['markTag', '含AI生成内容', 'AI_DECLARE_SET'],
     ['schedule', '2026-10-18 15:00', 'SCHEDULE_MISMATCH'],
     ['scheduleMode', '0', 'SCHEDULE_MISMATCH'],
   ]) assert.ok(formErrors({ ...form, [field]: value }, spec).includes(error));
