@@ -1,224 +1,115 @@
-# episode.yaml 模板 —— 复制到项目根目录,改成本集的值。
-#
-# 纪律:所有生产参数只写在这里,不要散在对话里。
-# glm 的每个子命令都从这里读参数;改任何一项,预算会自动重算(glm config)。
-
-# ---- 身份 ----
-episode: ep003                  # 集号
-title: "第三集·书名或主题"
-format: tuodu                   # 拓读ToDo 范式(当前唯一主线)
-
-# ---- 时长与语速(第一决策,可弹性) ----
-# 2026-10-08 用户裁决:**没有时长硬限制**。duration_s 只是**计划值**
-# (下游一律以音频为时间基准,见 commands.mjs「音频才是时间基准」),
-# 稿子定稿后按实际长度回填即可(如 278 字 ≈ 67s 就填 67)。
-# 🔴 2026-10-08 校准:wpm 默认从 300 改成 248。300 是**对标**的语速,不是我们的 ——
-#    拿它当默认会让字数预算虚高 20%(54s → 270 字,而实际只能念 223 字),稿子写完必然超长。
-duration_s: 54                  # 默认起点(秒),**不是上限**。ep007/008 是 51/52s;ep009 因摘抄配比提到 85s
-wpm: 248                        # 语速(字/分)。我们实测 ep007 254 / ep008 241 / ep009 297(中位 254);
-                                # 对标实测 305~369(中位 336)—— 差距是真的,glm script 会提示但不改
-beats: 6                        # 节拍数。实测 5~6;每节拍 1 张底图
-# 推导:中文字数 = duration_s ÷ 60 × wpm(54 秒 @248 → 约 223 字)
-# ⚠️ 换音色/语速后要重测 wpm:音频时长 ÷ 中文字数 × 60。填错会让字数预算和画面分段一起偏。
-
+# 字段说明示例；新集使用 glm init，默认值由 EPISODE_DEFAULTS 提供，不复制旧集配置。
+# 字数预算 = duration_s ÷ 60 × wpm；校准语速 = 中文字数 ÷ 音频时长秒数 × 60。
+# 时长与段数均为预算参考；人工确认、素材来源和渲染依赖见生产手册。
+episode: example
+title: "示例书名或主题"
+format: tuodu
+duration_s: 65
+wpm: 248
+beats: 5
 script:
-  enforce_budget: true          # 字数/时长只作**参考提示**,不会阻塞(没有硬限制)。
-                                # 写 false = 连提示都不出(ep009 就是这么设的)
-                                # ⚠️ 字数超了不许删读者素材凑数 —— 见 writer-rules / writing-craft 第四步 b
-  framework: 2                  # 🔴 稿子 2.0 = 产线默认(2026-10-11 用户拍板「后续所有的稿子都走这个」)。
-                                #    三段骨架+槽位装配,规则见 assets/writer-rules.md §〇;
-                                #    判据:认知槽 ≥1 = error,落点型声明/唯一/三集轮换/槽数 4~7 = warning。
-                                #    老六拍集回退写 1 —— 2.0 判据零介入,骨架也回旧六拍。
-  template: six-beat            # 槽位预设(只决定 `glm script` 出哪个骨架,判据与它无关):
-                                #    six-beat 六拍叙事型(叙事小说)/ testimony 证词型(小说·回忆录,
-                                #    样稿 ep017)/ object-chain 物串型(散文集,撤书锚,样稿 ep018)。
-                                #    缺省 six-beat;EPISODE_DEFAULTS.script 同义。
-
-# ---- 挂靠 ----
-book:
-  name: ""                      # 书名,渲染在顶栏
-  author: ""                    # 作者,渲染在顶栏
-
-# ---- 配音 ----
+  framework: 2
+  template: book-emotion   # 有书脊的情绪服务；五段功能结构，见 references/script-review-checklist.md
+  enforce_budget: true
 voice:
-  # ✅ 2026-10-07 A/B 定案:VoiceStudio 本地零样本克隆(证据见 episodes/ep006/review/voicestudio-ab/README.md)
-  #    前置:VoiceStudio.app 在跑且模型已加载(curl 127.0.0.1:3900/health)
-  engine: voicestudio           # 本机后端;回滚写 volc(火山豆包 2.0)
-  profile_id: a7d55d25          # 鸡汤女2.0 克隆(参考=火山成品 ep006 前18s)
+  engine: voicestudio
+  profile_id: ""  # 由本机已确认的克隆音色配置提供。
   speed: 0.9
   guidance: 2.0
   seed: 3
-  num_step: 32                  # 及格线配置(拉满 64 步未显著胜出)
-  gap: 0.18                     # 句间静音(秒),对标「对标账号E」书评的留白感
-  tone: radio                   # radio=电台播音感(贴脸压缩+压亮度+低频加厚);raw 关掉
-  # 语义边界在合成前确定；旧 group、sentence 写法也进入同一生产计划。
+  num_step: 32
+  gap: 0.18
+  tone: radio
   mode: semantic
-  clause_gap: 0.30              # 逗号、冒号等边界的间隔，规整和变速后插入
-  # 仅处理独立单元内部的超长静音；不影响计划定义的语义间隔。
+  clause_gap: 0.30
   pause_threshold: 0.5
   pause_target: 0.30
-  pace: 0.85                    # 各单元先变速，再按实际样本数装配时间轴
-  sentence_overrides: []        # 完整句子唯一匹配，覆盖所属的全部单元
-  pronunciation_overrides: []   # 按完整朗读单元定位，from/to 只影响合成和读音比较
-  unit_overrides: []            # 完整单元 text；可覆盖 duration_s、guidance、num_step
-  # 句末间隔取 max(min_sentence_gap, gap + group_gap_pad)；[+X] 显式覆盖。
+  pace: 0.85                   # 单元先变速，再按实际样本数装配时间轴。
+  sentence_overrides: []
+  pronunciation_overrides: []
+  unit_overrides: []
   group_gap_pad: 0.34
   min_sentence_gap: 0.45
-  # 原始组诊断参数，生产入口不按组猜切点。
   max_per_group: 3
-
-# ---- 画面(静态图 + 动效,不使用真视频素材) ----
 visual:
-  min_clip_duration_s: 0        # 取料最小时长；0 不限制，按正文配额设置。
-  intro_slogan_s: auto          # 栏目语实际说完后再开始快闪。
-  size: 864x1152                # **生成**尺寸:3:4,与内容区同比(必须显式传,漏传出方图)
-  canvas: 720x1280              # **成片**画布:9:16
-  content_ratio: 3:4            # 画面内容比例 —— 上下留黑边(对标实测 5/5)
-  images: 4                     # 正文轮播图张数(对标实测 4 张,每张 9~13 秒);留空则跟 beats
-  motion: kenburns              # 缓推/缓拉交替
-  zoom: [1.05, 1.12]            # 缩放区间;禁止来回摆动
-  dissolve_s: 1.2               # 正文相邻段/相邻图的交叉溶解(框架默认 1.2,有效区间 0.6~1.2)
-                                # ⚠️ 全片其余接缝都跟它;**唯一另设**的是开场→正文(intro_dissolve_s)。
-                                # 🔴 2026-10-09 实测沿革:ep001/002 没写(吃代码兜底 0.8)、ep003/004 显式 0.8、
-                                #   **ep005 起抬到 1.2 并一路沿用(ep005~ep010 六集全显式写 1.2)**。
-                                #   所以框架默认 = 1.2(在用的值),不往 0.8 退 —— 用户的固定反馈是"转场跳得太快"。
-  montage_s: 3.0                # 开场快闪蒙太奇时长(对标 3.5~6.5s 共 20~24 镜)
-  intro_slogan: 今天分享的是      # 栏目语;**开局界定"钩子段"**:配音时间轴里它之前的所有句 = 钩子句
-  # ⭐ **推荐留空** —— 留空时由 `commands.mjs::hookTextOf` 从**旁白第一句**自动推导
-  #    (剥掉引号与句末标点、在最靠中间的逗号处拆两行)。画面字永远 = 旁白字,
-  #    连"换稿忘改 = 画面说 A、旁白说 B"的低级事故一起消掉。
-  #    🔴 2026-10-11 之前这个键**没进 EPISODE_DEFAULTS** ⇒ `glm init` 写不出 ⇒ 开场白字
-  #    **整段不画**(ep017/018/019 三集实案),而 `glm check` 只校验白字的**挂出时长**、
-  #    从不校验它在场。
-  hook_text: []                 # 要手写才填(每行 ≤8 字,两行最像对标);填了就以你写的为准
-                                # ⚠️ 钩子段(栏目语之前)要含 ≥1 个具体锚(数字/时间/书名),
-                                #    一个都没有时 `glm script --check` 报 warning(不阻塞)。
-                                #    三条范式与外部证据见 references/opening-hooks.md
-  hook_hold_s: null             # ⭐ **null = 自动**(取旁白第一句的实测时长;跑完 glm voice 就有)
-                                #    写数字才覆盖。**别写死 2.6** —— 第一句变长/变短后会
-                                #    "字比声音早消失"(`glm check` 的"钩子白字挂"判据会报)。
-                                # 🔴 第 1 句硬上限 1.788s(= 2.0 − 0.212 句间静音);改首句(含改标点)
-                                #    必须先试合成量,别按字数估 —— 见 references/opening-hooks.md 第七节
-  # 🔴 「书名大字开窗」**默认关闭 = 0**(2026-10-11 定案;ep005~016 也一直是 0)。
-  #    它是纯黑打底 + 素材只叠进书名笔画里 ⇒ 整段 1.6s 平均亮度 3~6/255,观感是"黑屏一点暗字";
-  #    而书名前面有快闪、后面有识别段角标,已经报过两遍 —— **重复**。
-  #    想要它:本集写 `intro_word_s: 1.6`,并挑一张**亮**的打底素材(`visual.intro_img`)。
-  #    ⚠️ 这个"关掉"的决定 2026-10-04 就做过,但只写在每集 yaml、**没进默认值** ⇒
-  #      `glm init` 生成 ep017/018/019 时按旧默认把 1.6 写了回去,三集静默复活了黑屏。
-  #      ⇒ 集级"关掉"必须**同时**改默认值,否则下一个 init 就把它复活(同 engine/hook_text)。
+  mode: hybrid                 # hybrid: 1动+摄影图；video: 全视频；static: 显式静图。
+  min_image_count: 8            # 摄影图最少数量，可按本集方案明确覆盖。
+  min_clip_duration_s: 0
+  intro_slogan_s: auto
+  size: 1080x1920
+  canvas: 1080x1920
+  content_ratio: 3:4
+  images: 8
+  motion: kenburns
+  zoom: [1.00, 1.04]
+  zoom_supersample: 3
+  dissolve_s: 1.2              # 框架默认；正文交叉溶解。
+  montage_s: auto
+  intro_slogan: 今天分享的是
+  hook_text: []
+  hook_hold_s: null            # 自动取第一句实际时长；数字才显式覆盖。
   intro_word_s: 0
-  grade: film-faded-teal        # 🔴 账号基线 grade(2026-10-09 用户拍板「账号都按青绿的海做」)。
-                                #    黑位/对比/饱和与 film-faded 一致,只把色相往青绿收敛一档。
-                                #    ⚠️ grade 只做**微调**不做转换 —— 主杠杆是选材,glm check 会在
-                                #    素材层判色相窗口(见下 min_clip_count 之后的色域说明)
-  skin: faded-film-teal         # ⭐ 全账号统一的"后期皮肤"(grade/grain/vignette/particles/
-                                 #    dissolve/zoom/motion 七项一次给齐)。**新集只写这一行,
-                                 #    下面这几项不用再手抄** —— 本集显式写的值优先。
-                                 #    可选:faded-film-teal(⭐ 账号基线 · 青绿的海) /
-                                 #    faded-film(旧主线,乡土·抒情) / faded-film-dark(城市·雨夜·世情)
-  motif_pack: sea               # ⭐ 母题包 = style-pack **第 2 层**「这一集拍什么」(色温不归它管)。
-                                 #    一集锁一个、**逐集轮换**(防跨集查重撞车)。
-                                 #    青绿·治愈包: sea(⭐默认) / water / mist / bamboo / meadow /
-                                 #    forest / tea; 出局: urban / rural。
-                                 #    口径唯一出处 cli/lib/project.mjs::MOTIF_PACKS;
-                                 #    `glm check` 会回显本集包名 —— 名字写错判红(等于口径没生效),
-                                 #    包与账号基线冲突只提醒(真正拦颜色的是下面的色域判据)。
-  # min_clip_height: 1080       # 素材体检的高度门槛(通常不改;AI 生视频清晰度不够时才降)
-  # min_clip_count: 5            # 每集最少段数;开场会吃掉几段,正文 body_groups 还要 ≥2
-                                 # 素材准入(style-pack 第 3 层):
-                                 # 🔴 **只从池子取**(2026-10-10):本集每段 clips 必须能在
-                                 #    assets/pool/<motif_pack>/ 里找到同名文件 —— 取用 = `glm pool`,
-                                 #    直抓/手工下/从上一集 cp 都会被 glm check 第 6 条判出来
-                                 #    (分界常量 cli/lib/assets.mjs 的 POOL_EPOCH_EP,ep ≥ 12 阻塞)。
-                                 # 且**每段必须在 references/素材台账.md 里有一行** —— ep010 起没入账
-                                 # glm check 直接判红(分界常量 cli/lib/assets.mjs 的 LEDGER_EPOCH_EP)。
-                                 # 脚本抓的自动入账;手工抓的/从上一集 cp 来的要自己补一行(源 id 必须记)。
-                                 # 🔴 色域基线(2026-10-09):每段素材的主色相要落在账号窗口
-                                 #    150~190°(青绿)、明度 ≥0.30 —— `glm check` 逐段实测并报数,
-                                 #    ep ≥ 11 阻塞 / 老集只提醒(常量 cli/lib/project.mjs::COLOR_BASELINE)。
-                                 #    ⚠️ 别等下完才判红:素材 CDN 实测 ~100KB/s,一条 1080 要 1~3 分钟。
-                                 #    `scripts/fetch_pixabay.py` / `fetch_pexels.py` **下载前**先用
-                                 #    缩略图(那条视频的真实帧,187KB)跑同一个判据,判不过默认跳过
-                                 #    (--allow-offcolor 放行);随时单查:`glm color <素材|图|目录>`。
-  particles: true               # 粒子/尘埃/光斑层
-  grain: 3                      # 颗粒强度(noise alls,数字;false 关);对标实测别超 4
-  vignette: "PI/9"              # 暗角角度;对标实测角落≈中心,无重暗角 —— 别调回 PI/5
-  intro_cover: true             # 快闪里插书籍封面板(代码排版书名,不生图;false 关掉)
-  intro_dissolve_s: 1.0         # ⭐ 开场→正文的过渡(2026-10-09):0 = **显式**退回硬切。
-                                # 全片其余接缝都是 dissolve_s 溶解,**只有这一处原来是硬切**
-                                # —— 用户反馈"快闪结束后转场画面跳得太快"。
-                                # 实现 = 开场末帧多冻同样时长再由 xfade 吃掉,**总时长不变**
-                                # (ep010 实测 90.20s 对 90.20s,字幕/音频一个数都不用改)。
-                                # 🔴 **框架默认就是 1.0** —— 代码缺省取 EPISODE_DEFAULTS.visual 这一项,
-                                #   所以本集 yaml **不写这个键也是 1.0**,不是硬切;要硬切得显式写 0。
-                                #   取值依据:正文段之间 dissolve_s 1.2,这一处色差更大所以略短。
-                                #   `glm check` 在开场存在且该值为 0 时报一行,防"新集漏写退回硬切"。
-                                #    它顺带把识别段的书封多停 X 秒 —— "太快"和"太跳"同一个旋钮解。
-                                # 有效区间 0.4~1.5;指哪儿要先量(scene 扫描,见 runbook §6)。
-
-# ---- 音频 ----
+  grade: film-faded-teal
+  skin: faded-film-teal
+  color_palette: teal         # 账号默认；不从书目或检索分类推导。
+  material_source: quark       # 按需取料；节点配置留在本机。
+  material_max_pages: 60
+  material_max_candidates: 400
+  material_max_seconds: 180
+  material_max_bytes: 335544320
+  particles: true
+  particles_opacity: 0.38
+  bookplate: true
+  bookplate_mode: vinyl
+  grain: 3
+  vignette: "PI/9"
+  intro_cover: true
+  watermark: true
+  watermark_name: 示例账号
+  watermark_en: "— EXAMPLE BOOKS —"
+  watermark_zh: "内容书评感悟 ｜ 示例账号"
+  intro_dissolve_s: 1.0        # 框架默认；开场至正文的过渡。
 audio:
-  target_lufs: -14               # 成片响度目标(短视频常用档;合成时用 loudnorm 归一)
-  # ── 片尾(2026-10-09,当天两次校正) ──
-  # 收法 = 落点说完 → 冻帧 → BGM 淡出收尾,**末尾不留死寂**。两行配合看:
-  tail_s: 3.2                    # 旁白落完 → 片尾的留白总长(对标 ~3.2s)
-  # 🔴 原委校正(2026-10-09):「片尾约 2s 静止无声」是用户报的**问题**(与"切太快/音效/
-  #   字幕早"并列的四条反馈),不是需求。当天被误读成需求并固化成 2.0,用户当场否掉:
-  #   **「要这个干嘛?肯定不要啊」**。默认已回到 0。
-  tail_silence_s: 0              # **框架默认就是 0** = 不留静音窗(BGM 淡出铺满留白),
-                                 #   本集不写也是 0。>0 才是"声明式":由它反推 BGM 淡出收尾点,
-                                 #   硬约束 ≤ tail_s − 0.3(留白得容得下淡出尾巴),超了自动夹紧 + 告警。
-                                 #   只给"确实想要一段静音"的集用。
-                                 # `glm check` **只在 >0.3 时**才验末 N 秒全频段电平(>-50dBFS 告警)。
-  bgm:                           # 垫底乐(对标 5/5 有);删掉整块 = 无垫乐
-    track: old-old-love-1038.mp3             # 2026-10-06 用户定稿:乡村木吉他,以后默认都用它(Mixkit License)
-    # ⚠️ 2026-10-11 对齐实践:ep006 起 14 集里 **13 集写 1.0**(只有 ep007 那次听感的 0.7 是例外)。
-    #    旧注释"0.7 ≈ 垫底 -27.1dB"是**更早那支曲子**的口径 —— 本曲前 60s 已预增益到 -24.0,
-    #    按下面的公式算出来就是 1.0,实测垫底 ≈ -24.5dB(`glm check` 的「句间垫乐体检」报这个数)。
-    volume: 1.0                              # 素材已预增益到前 60s RMS -24.0 ⇒ 折算 10^((-24-(-24))/20) = 1.0
-                                             # (换新曲:volume = 10^((-24 - 前60sRMS)/20);算出来 >1.0 就先给
-                                             #  素材预增益再入库 —— 代码里 bgm volume 钳位上限是 1.0)
-    # ── 结尾留白段「去人声」(2026-10-08):默认曲 old-old-love-1038 **整首带人声哼唱**,
-    # 旁白盖着听不见,人声一停它就独奏露出来(用户听到的结尾"呵呵")。
-    # 新集默认就带上,别等用户听出来再补。原理与三条错路见 runbook §6 末节。
-    tail_devoice: [300, 3000]                # 旁白落完后切掉人声频段,保留低频厚度 + 高频空气
-    tail_devoice_xf: 0.5                     # 交叉溶解时长,避免频谱突变
-    # 🔴 淡出必须**铺满**留白段(2026-10-09 校正):旧值 0.8/1.5 让 BGM 在旁白落完后 1.5s
-    #   就收干净,而留白有 3.2s → 剩下 ~1.7s 是**死寂**,那正是用户听见的"结尾 2s 没声"。
-    tail_fade_lead: 0.0                      # 0 = 旁白一落完就开始退。**别提前** ——
-                                             # 提前退会"退完仍剩静音",等于自己造出静音窗。
-                                             # ⚠️ 结尾去人声靠 `tail_devoice`,**不靠提前淡出**(见 runbook §6)
-    tail_fade_dur: 3.0                       # 铺满 tail_s(3.2s) 略留缓冲,末尾自然收干净
-  sfx:                           # 开场音效(可整体删掉 = 无音效;素材与授权见 assets/sfx/LICENSE.md)
-    intro: cinematic-trailer-riser-790.mp3   # 铺满开场快闪段,结尾自动淡出;裸文件名解析到技能 assets/sfx
-    cover: movie-projector-1441.mp3          # 快闪床声。用了它就必须同时有 tick 和 card
-    cover_volume: 1.3                        # 别再抬:床声盖过快门后,逐本咔哒听不见
-    tick: camera-click-1434.mp3              # 每切一本一枪
+  target_lufs: -14
+  tail_s: 3.2
+  tail_silence_s: 0            # 框架默认；不保留尾部纯静音窗。
+  bgm:
+    # 选曲别手改字符串：`glm bgm list` 看库、`glm bgm use <id>` 换曲。
+    # 它会把这首曲子定标过的 volume / gain_db 一起写进来（assets/bgm/manifest.json 是唯一事实源）。
+    track: old-old-love-1038.mp3
+    volume: 1.0          # BGM/人声比例（loudnorm 之后测的），不是响度旋钮
+    gain_db: 0.0         # 素材级预增益，由定标带入；曲子本身太轻就靠它，不靠 volume
+    tail_devoice: [300, 3000]   # 结尾切人声；纯音乐设 null，否则削掉钢琴中频
+    tail_devoice_xf: 0.5
+    tail_fade_lead: 0.0
+    tail_fade_dur: 3.0
+  sfx:
+    intro: cinematic-trailer-riser-790.mp3
+    cover: movie-projector-1441.mp3
+    cover_volume: 1.3
+    tick: camera-click-1434.mp3
     tick_volume: 2.0
-    card: page-turn-single-1104.mp3          # 本集书封停住的单声
-    volume: 0.7                              # 开场上升音效;缺 cover_volume 时床声会误用 volume×0.7
-
-# ---- 字幕(中英双语) ----
+    card: page-turn-single-1104.mp3
+    volume: 0.7
 subtitle:
-  bilingual: true               # 中文黄色大字 + 英文白色小字
-  max_chars: 12                 # 中文单句上限(对标 656 句实测:中位 8 字、p90 12 字、最长 14 字)
+  bilingual: true
+  max_chars: 12
   max_lines: 2
-
-# ---- 发布 ----
+  progressive_char_s: 0.09
+  progressive_fade_ms: 90
 publish:
-  platform: douyin              # 🔴 复盘判据口径由它决定(glm feedback)
-                                #   douyin      → 核心指标 = 收藏率(收藏/播放),转发权重排最后
-                                #   xiaohongshu → 核心指标 = 藏/赞比 + 破圈比
-                                #   口径表见 cli/lib/metric-profiles.mjs;两套分母不可混用
-  tags: [好书分享, 治愈, 情感共鸣, 文字的力量]   # 固定品类标签,全账号一致
-  window: "12:00-14:30"         # 实测 11/14 条落在这个窗口
-  cover:                        # 发布封面(横竖双封面):glm cover 生成,发布时 --cover/--cover-h 一起传
-    at: 4.0                     # 抽帧时间点(秒)—— 挑画面有主体、别整屏全黑的位置
-    # 书名/作者默认取上面 book.name/author(自动套《》);要覆盖才在命令行传 --title/--author
-    # 🔴 口径(版式 / 调色 / 体检门槛)全在 cli/lib/cover.mjs(单一真相源),这里**不重复常量**
-    #    `glm cover` 出图即体检(平均亮度 ≥20% / 反差 ≥30),不过就非零退出
-
-# ---- 工具位置 ----
+  cover_style: video-frame
+  cover_source: ""
+  cover_frames:
+    vertical: { at: null, crop: null }
+    horizontal: { at: null, crop: null }
+  platform: douyin
+  tags_classify: [好书分享, 情感共鸣]
+  tags_exp: [治愈]
+  # 老格式 publish.tags 仍兼容；新集用 tags_classify / tags_exp。
+  # 固定发布时段：两边统一 18:00（17:00–20:00 时段内）
+  channels_window: "18:00"
+  window: "18:00"
 tools:
-  bench_root: ""                # 对标深看工具目录(含 bench.cjs 与 bin/ocr)
-                                # 留空则自动探测;探测不到时 glm bench 会给出指引
+  bench_root: ""
+# 发布前 glm cover 生成并校验封面；选料前 glm color 检查本集调色板。

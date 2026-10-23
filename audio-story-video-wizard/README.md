@@ -2,7 +2,7 @@
 
 用于制作音频优先的竖屏书评和金句视频：文案、配音、素材、字幕、预览、成片检查与交付。可作为 Agent Skill 使用，也可以直接运行 Node CLI。
 
-当前默认是 VoiceStudio 本地配音、实拍素材池和 ffmpeg 合成。配音引擎、时长、版式及字幕参数集中在 episode.yaml；新集默认值来自 cli/lib/project.mjs 的 EPISODE_DEFAULTS。静态图与 edge-tts 是可选替代。
+当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从夸克按需准备，背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用1段首镜实拍与至少8张正文摄影图；video为全视频模式，static为显式静图模式。配音引擎、时长、版式及字幕参数集中在episode.yaml；默认值来自EPISODE_DEFAULTS，本集已确认的覆盖优先。默认65秒、248字/分、book-emotion，段落数量按内容决定；不从上一集自动继承预算。
 
 ## 开始
 
@@ -10,7 +10,7 @@
 
 ~~~bash
 GLM_ENTRY="$(pwd)/cli/glm.mjs"
-node "$GLM_ENTRY" init <本集目录> --title "<标题>" --duration 54 --host <宿主>
+node "$GLM_ENTRY" init <本集目录> --title "<标题>" --duration 65 --host <宿主>
 cd <本集目录>
 node "$GLM_ENTRY" doctor
 node "$GLM_ENTRY" status
@@ -32,7 +32,7 @@ node "$GLM_ENTRY" advance --to SCRIPT --closing-status 已确认 --note "<定稿
 node "$GLM_ENTRY" run
 ~~~
 
-此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。run 在需要人工确认的文稿、画面和预览处停下。机器检查通过不能代替定稿或试听。
+此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。run 在需要人工确认的文稿、画面和预览处停下。机器检查通过不能代替定稿或试听。文稿门是 `glm script --check`（报名/句长/引文/CTA），成片门是 `glm check`（媒体/字幕/响度/封面）；两者分开，都要过。
 
 常用生产命令：
 
@@ -40,13 +40,14 @@ node "$GLM_ENTRY" run
 |---|---|
 | script / script --pack-only | 文稿骨架、自检 / 写作包 |
 | voice | 配音、SRT 和句级时间轴 |
-| pool | 从素材池补足本集实拍素材，保留来源记录 |
-| visual | 画面配置与素材清点；图像生成是可选分支 |
+| pool | 可选本地缓存取用（视频 / 摄影图），保留来源记录 |
+| visual | 夸克取料、质量筛选、来源记录与联系表；显式选择才生成图片 |
 | subtitle | 中文字幕与双语 ASS；缺英文时生成待译清单 |
 | assemble | 合成预览，保护已有母片 |
 | check | 媒体、字幕、运动、响度、素材与封面检查 |
+| bgm | 选曲与换曲：list / show / use / check（曲库见 `assets/bgm/`） |
 | render | 母片、抽帧与交付说明 |
-| cover | 横竖发布封面 |
+| cover | 当前视频选帧、横竖裁切与版本检查 |
 | feedback | 制作事实与平台指标复盘 |
 
 母片制作前必须通过 PREVIEW 人工验收。voice、assemble、render 直接调用时也检查对应进入门控。上传和发布需要用户另外授权，生产 CLI 不自动点击发布。
@@ -68,7 +69,7 @@ node "$GLM_ENTRY" run
 
 ## 依赖
 
-- Node.js 18 或更新版本，CLI 使用内置模块。
+- Node.js 22.12 或更新版本，CLI 使用内置模块。
 - Python 3；具体配音引擎的依赖由 doctor 检查。
 - ffmpeg：GLM_FFMPEG 指定路径、PATH，或 Python imageio-ffmpeg。
 - VoiceStudio 引擎需要本地服务和本集指定的 profile；edge-tts 需要对应 Python 环境与网络。
@@ -101,7 +102,12 @@ node --test tests/*.mjs
 - [生产手册](references/production-runbook.md)：制作步骤与排障。
 - [运行契约](references/runtime-contract.md)：缓存、返工、退出码与恢复。
 - [写作与审稿](references/writing-and-review.md)：选材、文稿与核实。
-- [风格与素材](references/style-pack.md)：素材包、色域与准入。
+- [风格与素材](references/style-pack.md)：账号观感、色域与准入。
+- [夸克摄影素材流程](references/quark-material-spec.md)：本机配置、取料、预算与恢复。
 - [状态规范](references/state-schema.md)：状态结构与更新规则。
 
 基于 image-story-video-wizard 二次开发，许可为 MIT，见 LICENSE。
+
+## 发布封面选帧
+
+新集默认从当前构建视频提取画面，不单独重排书封。先在分集目录运行 `cover --candidates 0.5,2,5` 查看review候选，再用 `cover --at-v <秒数> --at-h <秒数>`选定横竖版，最后 `cover --check`。没有当前预览版本或未选时间点时停止；纯封面改动不触发音频和视频重建。具体配置与兼容方式见[发布封面](references/cover-design.md)。

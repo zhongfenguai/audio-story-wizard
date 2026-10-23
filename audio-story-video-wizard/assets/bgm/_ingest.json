@@ -1,0 +1,110 @@
+[
+ {
+  "id": "01-track-in-time-piano",
+  "file": "01-track-in-time-piano.mp3",
+  "tag": "01",
+  "title": "Track in Time (钢琴版)",
+  "singer": "楠楠钢琴演奏",
+  "album": "",
+  "dur_s": 250,
+  "bytes": 4002162,
+  "hash": "8DA3EF2540B02910CE4568D15AD95009",
+  "src_file": "01_Track in Time (钢琴版).mp3"
+ },
+ {
+  "id": "02-weiyi-piano",
+  "file": "02-weiyi-piano.mp3",
+  "tag": "02",
+  "title": "唯一 (变钢琴版纯音)",
+  "singer": "纯音乐",
+  "album": "3D小球纯音治愈系列",
+  "dur_s": 195,
+  "bytes": 3136034,
+  "hash": "0807D1883B8F85B0792E5157ABE298E0",
+  "src_file": "02_唯一 (变钢琴版纯音).mp3"
+ },
+ {
+  "id": "03-jingjicang-piano",
+  "file": "03-jingjicang-piano.mp3",
+  "tag": "03",
+  "title": "赵逸轩《经济舱 (钢琴版)》",
+  "singer": "是婉慧吖",
+  "album": "城市的回音",
+  "dur_s": 108,
+  "bytes": 1737981,
+  "hash": "0FEB64FF42B2DBFB4AC0EEDA90E84E25",
+  "src_file": "03_赵逸轩《经济舱 (钢琴版)》.mp3"
+ },
+ {
+  "id": "04-felicity-pure",
+  "file": "04-felicity-pure.mp3",
+  "tag": "04",
+  "title": "Felicity (纯音乐)",
+  "singer": "666KK",
+  "album": "有缘才会相爱",
+  "dur_s": 234,
+  "bytes": 3760592,
+  "hash": "8A22CBF32FF8E40252CB38E2A5D30487",
+  "src_file": "04_Felicity (纯音乐).mp3"
+ },
+ {
+  "id": "05-sacred-play-secret-place",
+  "file": "05-sacred-play-secret-place.mp3",
+  "tag": "05",
+  "title": "Sacred Play Secret Place",
+  "singer": "Lancelot",
+  "album": "月亮也会离我而去",
+  "dur_s": 322,
+  "bytes": 5155697,
+  "hash": "4C62AA3052CFA79322018B0ADD03DD81",
+  "src_file": "05_Sacred Play Secret Place.mp3"
+ },
+ {
+  "id": "06-kiss-at-dusk",
+  "file": "06-kiss-at-dusk.mp3",
+  "tag": "06",
+  "title": "Kiss At Dusk",
+  "singer": "顾奈Ya",
+  "album": "问心无愧",
+  "dur_s": 202,
+  "bytes": 3244011,
+  "hash": "9D78762CB53C1AC543134DBFEB20E664",
+  "src_file": "06_Kiss At Dusk.mp3"
+ },
+ {
+  "id": "07-qifengle-piano",
+  "file": "07-qifengle-piano.mp3",
+  "tag": "07",
+  "title": "起风了 (钢琴版)",
+  "singer": "纯音乐",
+  "album": "枕边助眠催眠曲 | 治愈失眠舒缓解压",
+  "dur_s": 208,
+  "bytes": 3336804,
+  "hash": "3EB0CB86062C58E5230F3749F7BA2652",
+  "src_file": "07_起风了 (钢琴版).mp3"
+ },
+ {
+  "id": "08-tuikaishijie-piano",
+  "file": "08-tuikaishijie-piano.mp3",
+  "tag": "08",
+  "title": "推开世界的门 (钢琴版)",
+  "singer": "楠楠钢琴演奏",
+  "album": "",
+  "dur_s": 71.2,
+  "bytes": 1139555,
+  "hash": "BD3898E5A798144684E138810F2D9133",
+  "src_file": "chart3b/08a.mp3"
+ },
+ {
+  "id": "09-zhuiguangzhe-piano",
+  "file": "09-zhuiguangzhe-piano.mp3",
+  "tag": "09",
+  "title": "追光者 (钢琴版)",
+  "singer": "纯音乐",
+  "album": "",
+  "dur_s": 228,
+  "bytes": 3660530,
+  "hash": "E2B70AF70D883011E49313DD8535958B",
+  "src_file": "09_追光者 (钢琴版).mp3"
+ }
+]

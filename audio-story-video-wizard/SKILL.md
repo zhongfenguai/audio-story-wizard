@@ -7,7 +7,7 @@ description: 制作音频优先的竖屏书评、金句和有声故事视频，�
 
 把一本书或一个主题制作成可验收、可恢复的竖屏短视频。宿主无关：支持读写文件、执行命令的 Agent 可以执行；能力不足时按降级路径交付。
 
-实拍优先，静态图仅为显式兜底。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中英双语字幕；实际参数以本集 episode.yaml 为准。默认目标 54 秒，通常参考 50~59 秒形态，成片长度以音频实测为准。
+新集默认混合模式：1 段首镜实拍视频与至少 8 张正文摄影静图。`visual.mode` 显式选择 hybrid、video 或 static；全视频是正式可选模式，纯静图需显式选择或授权兜底。素材数量、色域和模式的统一说明见 [风格与素材](references/style-pack.md)。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中英双语字幕。默认目标 65 秒、预算语速 248 字/分、`script.template: book-emotion`；本集已确认的 episode.yaml 覆盖默认，成片长度以音频实测为准，不从上一集自动继承时长。
 
 ## 交互与授权
 
@@ -32,7 +32,7 @@ START → BRIEF → BENCHMARKS → WRITING_PACK → SCRIPT → VOICE → VISUAL 
 5. 状态只能经 scripts/project_state.py 修改。不要复制旧集状态，也不要手改 JSON 伪造确认。
 
 ~~~bash
-node <技能目录>/cli/glm.mjs init <本集目录> --title "<标题>" --duration 54 --host <宿主>
+node <技能目录>/cli/glm.mjs init <本集目录> --title "<标题>" --duration 65 --host <宿主>
 cd <本集目录>
 node <技能目录>/cli/glm.mjs doctor
 node <技能目录>/cli/glm.mjs status
@@ -49,7 +49,7 @@ node <技能目录>/cli/glm.mjs run
 5. 未获授权，不调用任何付费 API。
 6. 未获单独授权，不发布、不上传、不改频道或合集设置。
 
-前四道由状态机和生产命令检查。人工先进入要确认的阶段，验收后在同一阶段记录确认，例如当前阶段是 SCRIPT：
+阶段推进与正式生产检查前四道门控；空骨架、写作包准备及只读文稿自检可提前执行，不代表文稿已获确认。人工先进入要确认的阶段，验收后在同一阶段记录确认，例如当前阶段是 SCRIPT：
 
 ~~~bash
 node <技能目录>/cli/glm.mjs advance --to SCRIPT --closing-status 已确认 --note "<验收依据>"
@@ -65,31 +65,39 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 | 阶段或问题 | 阅读入口 | 执行要求 |
 |---|---|---|
 | BRIEF | [需求模板](assets/brief-template.md)、[阶段流程](references/workflow.md) | 确认书目、主题、目标时长和范围 |
-| BENCHMARKS | [对标方法](references/benchmark-playbook.md) | 区分实测、推算与未知，OCR 引用人工核对 |
-| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[文笔工序](references/narration-craft.md)、[写手规则](assets/writer-rules.md) | 采用本集 script.framework 和 template；事实和摘抄有可追溯来源 |
+| BENCHMARKS | [对标方法](references/benchmark-playbook.md)、[对标账号A对标规范](references/benchmark-notes.md) | 区分实测、推算与未知，OCR 引用人工核对 |
+| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[文笔工序](references/narration-craft.md)、[写手规则](assets/writer-rules.md) | 新集默认 book-emotion：报名 + 钩子 + 一个书中场景 + 1 句核心原句 + 镜像 + 重新定义/许可；事实和摘抄有可追溯来源 |
 | VOICE | [配音选型](references/voice-selection.md)、生产手册 §3 | 保留已确认的音色；修改参数后重建音频与时间轴 |
-| VISUAL | [风格与素材](references/style-pack.md)、[开场结构](references/intro-template.md)、生产手册 §4 | 从素材池取料，抽帧看调性与地域，不用文件名代替判断 |
+| VISUAL | [风格与素材](references/style-pack.md)、[素材交接规范](references/quark-material-spec.md)、[开场结构](references/intro-template.md)、生产手册 §4 | 主动从夸克按需补齐，输出联系表；按账号观感验收，不与内容题材绑定；BENCHMARKS 的视觉母题只作参考，不作选材判据 |
 | SUBTITLE | 生产手册 §5 | 配音变化后重建；英文用中文原文或起声时间锚定 |
 | PREVIEW / FINAL_RENDER | 生产手册 §6、[运行契约](references/runtime-contract.md) | 机检、抽帧、完整试听后再确认 |
 | HyperFrames 替代路线 | [渲染注意事项](references/hyperframes-pitfalls.md) | local() 字体需用 scripts/check_font_face_local.py 检查 |
 | FEEDBACK | [复盘流程](references/workflow.md) | 使用本集 publish.platform；未知数据留空，不编造指标 |
 | 状态字段 | [状态规范](references/state-schema.md) | 进度不替代真实产物；返工撤销旧确认 |
 
-对标禁用句、摘抄配比、认知槽与落点规则以写手规则为准。不要把某个账号的句式当成通用模板。
+写作默认走 `book-emotion`，具体要求见 [写手规则](assets/writer-rules.md) 和 [写稿审稿清单](references/script-review-checklist.md)：书是证据、“你”是主语；报名 + 钩子 + 一个书中场景 + 1 句核心原句 + 镜像 + 重新定义/许可；不硬凑六拍，不追求 50% 摘抄。引文与事实须核实，机器通过不代表人工定稿。
 
 ## 生产约束
 
 - 时长预算：中文字数 = duration_s ÷ 60 × wpm。改时长或语速预算后重新检查文稿。
 - 配音引擎支持 voicestudio、volc 和 edge-tts。VoiceStudio 按统一计划合成语义单元，缓存与新候选都经内容验收后装配样本级时间轴；身份漂移、识别失败和候选耗尽时停止交付，契约见运行契约。
-- 识别器词表外的音节（如 `póu`）音节比对判不了：用 `glm voice-accept --unit <id> --reason "<听审依据>"` 登记人已听审的那条原声（绑定音频 SHA256），重跑 voice 后以 `accepted` 放行。不是免验收标记，登记前必须真的人耳听过。共享判据文件（voice_content.py 等）一改会让全部分集验收过期，先跑 `scripts/audit_voice_acceptance.py <工作区>` 查过期，单集问题优先走分集配置。切换引擎或音色属于内容选择，先确认；已有确认不重复索取。
-- 素材使用 glm pool，色域使用 glm color。clips 与书封是本集资产；书封末张必须对应本集书目。
+- 机器不能判定的读音只能在真实人耳听审后使用 voice-accept，记录绑定原声音频；不是免验收。共享配音判据变更前先审计存量验收，迁移和覆盖配置见 [运行契约](references/runtime-contract.md)。切换引擎或音色先确认，已有授权沿用。
+- 新集使用 glm visual 主动从夸克按需准备视频与摄影原图，glm color 检查本集色域。背景按账号统一观感选择，不与书目或文稿题材绑定；分类不决定调色板。本地 glm pool（`--pack` 取视频，`--images` 取摄影图）仅是可选缓存入口。来源与 SHA256 随正式选用记录，书封末张必须对应本集书目。不得以“是否出现书中元素”或“匹配度”为由拒收、换料或要求补拍。
 - 一集内同一实拍素材只使用一次。开场占用的文件不再排进正文；素材短于分段时长要补料或调整结构。
-- 静态图兜底使用 Ken Burns 缓推、交叉溶解和可配置颗粒层；不能静默改变已确认的素材模式。
-- 缺素材、英文、字体或音效时先明确缺口。不能以命令退出正常推断成片完整。
+- 混合模式与纯静图模式的摄影图使用 Ken Burns 缓推、交叉溶解和可配置颗粒层。素材模式由 visual.mode 决定，不能因候选文件存在而切换；未选用的候选放 review。
+- 缺素材先在预算内检索其他目录和分页、下载验真，完成后再交画面验收；无法继续时说明实测阻塞与剩余缺口。英文、字体与音效缺失须明确报告，不能以命令退出正常推断成片完整。
 - 开场、字幕、封面共用版式和时间轴口径。栏目语、书名开窗等大字窗口仅抑制对应字幕，不能屏蔽整个开场。
 - 修改音频后依次重建 subtitle、assemble，并重新 check 与人工验收。输出指纹不符时缓存失效。
+- 垫底乐只从曲库选：`glm bgm list` 读 `assets/bgm/manifest.json`（唯一事实源），换曲用 `glm bgm use <id>`。
+  它会把该曲定标过的 `volume`（BGM/人声比例）和 `gain_db`（素材电平修正）一起写入；只改 track 不改这两个值，
+  垫底乐比例就会跑偏，而 loudnorm 会把整体响度拉回 −14 LUFS 把这个错误盖住，听感上只是"有点糊"。
+  `glm bgm use` 只改 `audio.bgm` 块（不重写整份 yaml、保留块内注释），遇到 `segments` 分段编排会直接拒绝而不是假成功。
+  `glm bgm check` 校验四件事：清单自洽（含文件字节校验位，文件被换/截断会报错）、本集引用可解析、
+  episode 的 volume/gain 与定标值一致（volume 不一致只警告，历史手调合法；gain 不一致是硬错误）。
+  `publish_safe: false` 的曲目是网友上传版（无授权），只能内部试听，用进成片会被平台声纹比对静音。
 - 不手工调整缓存代际来掩盖错误。改变分段实现时同步检查 commands.mjs 中 segKey 的真实依赖。
-- 发布封面使用 glm cover；音效试听使用 scripts/sfx_audition.py。成品响度和峰值以成片实测为准。
+- 画面缓推与字幕逐字是"去机器感"的两条口径：zoompan 的输入必须走 `supersampled()` 上采样（`visual.zoom_supersample`，默认 3），低帧率素材由 `fpsNormalize()` 混合补帧；字幕逐字走固定打字速度（`subtitle.progressive_char_s`，默认 0.09s/字）加 `\t(\alpha)` 淡入。改任一条要同步 `tests/test_motion_smoothness.mjs` 与 runbook 联动表 #39 —— 画面抖与逐字过慢都**不报错**，只有人眼能发现。
+- 发布封面使用 glm cover，从当前视频生成候选后独立选择横竖帧；不固定截第几秒，不另做书封排版。严禁选帧落在开场书封快闪区间（classic 防截错书单，代码级硬拦截；book-emotion 无快闪）；竖版需在顶栏磨砂胶囊完整淡入后选帧，生成与校验均拦截过早选帧；钩子文案单行容量 ≤14 字（支持自动标点折行与 \\N）。选帧和版本校验见 [发布封面](references/cover-design.md)。音效试听使用 scripts/sfx_audition.py。成品响度和峰值以成片实测为准。
 - 新能力落地标准：口径保持单一真相源，同时接入配置默认、命令入口、成品判据、行为测试和对应参考文档。默认值在 EPISODE_DEFAULTS，模板只说明参数。
 
 ## 降级路径
@@ -98,7 +106,8 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 - 无本地 TTS：先说明可用替代及听感差异；系统 say 不产出字幕，需要补时间轴。
 - 无 vision：完成数量、尺寸、格式检查，图像内容与地域交给用户验收。
 - 无登录态浏览器、OCR 或 ASR：请用户提供可用证据，明确证据等级，不能补写假读数。
-- 素材源按实际可达性选择：Mixkit 使用 scripts/fetch_mixkit.py；Pexels 需要 PEXELS_API_KEY，Pixabay 需要 PIXABAY_API_KEY。建池与单集取用分开执行。
+- 素材源按实际可达性选择：Mixkit 使用 scripts/fetch_mixkit.py；Pexels 需要 PEXELS_API_KEY，Pixabay 需要 PIXABAY_API_KEY。其他来源需明确选择，不自动替换夸克或把视频抽帧当摄影原图。
+- 夸克会话 `SESSION` 时先用本机 `share_url` 的 share 直连（临时 `GLM_QUARK_CONFIG`，不点 GUI、不读 cookie）；分享也不可用再报告阻塞，不自动换源。
 
 ## 凭据与清理
 
@@ -110,4 +119,4 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 
 ## 完成判据
 
-成片通过机器检查和人工验收，项目文件可恢复，交付说明与真实产物一致。分别说明未做、已做待验、已验收；记录真实工时与人工干预，不因一条样片成功声称整条流程稳定。
+文稿先过 `glm script --check`，成片再通过 `glm check` 和人工验收；项目文件可恢复，交付说明与真实产物一致。分别说明未做、已做待验、已验收；记录真实工时与人工干预，不因一条样片成功声称整条流程稳定。
