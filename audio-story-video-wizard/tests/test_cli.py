@@ -101,9 +101,21 @@ class TestCliInitAndConfig(unittest.TestCase):
             wpm = payload["episode"]["wpm"]
             expected = round(54 / 60 * wpm)
             self.assertEqual(derived["char_budget"], expected)
-            self.assertEqual(derived["beats"], 6)
-            self.assertEqual(derived["images"], derived["beats"])
+            self.assertEqual(derived["beats"], 5)
+            self.assertEqual(derived["images"], payload["episode"]["visual"]["images"])
             self.assertEqual(derived["warnings"], [], "默认参数不该触发区间告警")
+
+    def test_init_default_duration_and_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "ep"
+            run_glm(["init", str(project), "--title", "T"], tmp)
+            result = run_glm(["config", "--json"], project)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["episode"]["duration_s"], 65)
+            self.assertEqual(payload["episode"]["script"]["template"], "book-emotion")
+            self.assertEqual(payload["derived"]["char_budget"], round(65 / 60 * payload["episode"]["wpm"]))
+            self.assertEqual(payload["derived"]["beats"], 5)
 
     def test_out_of_band_duration_warns(self):
         with tempfile.TemporaryDirectory() as tmp:

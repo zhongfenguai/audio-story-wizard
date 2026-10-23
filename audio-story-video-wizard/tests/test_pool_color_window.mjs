@@ -11,13 +11,14 @@
  *   1. chooseFromPool 纯函数:fresh 优先、reused 兜底、缺口如实报;
  *   2. pickForEpisode 的 colorOk 是**硬过滤** —— 越窗的 fresh 不许把在窗的 reused 挤掉;
  *   3. 不传 colorOk = 不判色(老调用方零介入);
+ *   3b. 摄影图与视频分 kind 取用，预览图不进池，色域缓存覆盖两种媒体;
  *   4. poolColorCache:只测缺项、未变不重测、同名换文件要重测、删掉的要清账、
  *      测不出色相不许钉死(下次仍重测)。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chooseFromPool, pickForEpisode, poolColorCache, poolDir } from '../cli/lib/pool.mjs';
+import { chooseFromPool, listPool, pickForEpisode, poolColorCache, poolDir } from '../cli/lib/pool.mjs';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -101,6 +102,51 @@ console.log('pickForEpisode 的色域硬过滤:');
   });
   check('片长与色域均为硬过滤', both.picked.length === 1 && both.shortfall === 1
     && both.tooShort === 1 && both.outOfWindow === 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/* ---------- 3b. 摄影图与视频分开取 ---------- */
+console.log('摄影图取料:');
+{
+  const dir = poolDir(TMP_PACK);
+  fs.mkdirSync(dir, { recursive: true });
+  const videos = ['v1.mp4'];
+  const images = ['p1.jpg', 'p2.jpg'];
+  const sheets = ['_sheet.png'];
+  for (const f of [...videos, ...images, ...sheets]) fs.writeFileSync(path.join(dir, f), 'x');
+  fs.writeFileSync(path.join(dir, 'POOL.md'), [
+    '| 文件 | 源 id | 分辨率 | 时长 | 直链 | 页面 | 入库集 |',
+    '|---|---|---|---|---|---|---|',
+    '| v1.mp4 | 7001 | 1920x1080 | 20.0s | `http://x` | http://p | pool |',
+    '| p1.jpg | 7002 | 1080x1440 | 0s | sha256:aa | http://p | pool |',
+    '| p2.jpg | 7003 | 1080x1440 | 0s | sha256:bb | http://p | pool |',
+    '',
+  ].join('\n'));
+
+  const videoPool = listPool(TMP_PACK);
+  check('默认只列视频', JSON.stringify(videoPool.files) === '["v1.mp4"]', videoPool.files.join(','));
+  const imagePool = listPool(TMP_PACK, { kind: 'image' });
+  check('--images 只列摄影图', JSON.stringify(imagePool.files) === '["p1.jpg","p2.jpg"]', imagePool.files.join(','));
+  check('_sheet.png 不算可用素材', !imagePool.files.includes('_sheet.png'));
+  check('图片条目带 kind', imagePool.entries.every((entry) => entry.kind === 'image'));
+
+  const picked = pickForEpisode({ pack: TMP_PACK, need: 2, ledgerText: '', episode: 'ep021', kind: 'image' });
+  check('图片取料只从图片里挑', JSON.stringify(picked.picked.map((entry) => entry.file)) === '["p1.jpg","p2.jpg"]',
+    picked.picked.map((entry) => entry.file).join(','));
+  check('图片池容量按图片数', picked.poolSize === 2, `poolSize=${picked.poolSize}`);
+
+  const measured = [];
+  const colors = poolColorCache(TMP_PACK, (abs) => {
+    measured.push(path.basename(abs));
+    return { hue: 30, sat: 0.3, value: 0.5 };
+  });
+  check('色域缓存同时覆盖视频与图片', measured.sort().join(',') === 'p1.jpg,p2.jpg,v1.mp4', measured.join(','));
+  check('色域缓存不把预览图当素材', !('_sheet.png' in colors.cache));
+
+  fs.rmSync(path.join(dir, 'p1.jpg'));
+  const afterDelete = poolColorCache(TMP_PACK, () => null);
+  check('删图只清该图缓存', !('p1.jpg' in afterDelete.cache) && 'p2.jpg' in afterDelete.cache && 'v1.mp4' in afterDelete.cache,
+    JSON.stringify(Object.keys(afterDelete.cache)));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

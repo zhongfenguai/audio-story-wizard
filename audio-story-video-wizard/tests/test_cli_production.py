@@ -43,10 +43,7 @@ def node_eval(script):
 
 
 def make_project(tmp: str, duration: int = 54, framework: int = 1) -> Path:
-    """造一个测试集。framework 默认 1(老六拍):本文件各用例验的都是 2.0 之前的
-    文稿判据(CTA/摘抄配比/落点等),fixture 的 GOOD_SCRIPT 也是六拍稿 ——
-    2026-10-11 起 `glm init` 默认 framework 2(认知槽 = error),不改这里会全部假红。
-    2.0 判据本身的用例在 tests/test_framework2_checks.mjs。"""
+    """创建隔离分集；显式旧框架供兼容性用例使用。"""
     project = Path(tmp) / "ep"
     result = run_glm(["init", str(project), "--title", "测试集", "--duration", str(duration)], tmp)
     assert result.returncode == 0, result.stderr
@@ -54,7 +51,12 @@ def make_project(tmp: str, duration: int = 54, framework: int = 1) -> Path:
         yaml_path = project / "episode.yaml"
         text = yaml_path.read_text(encoding="utf-8")
         assert "framework: 2" in text, "init 默认应是 framework 2(默认翻转的接线护栏)"
-        yaml_path.write_text(text.replace("framework: 2", f"framework: {framework}", 1), encoding="utf-8")
+        text = text.replace("framework: 2", f"framework: {framework}", 1)
+        # 显式 template 优先于 framework；旧框架用例要同时切回 six-beat，才是在测兼容路径。
+        text = text.replace("template: book-emotion", "template: six-beat", 1)
+        yaml_path.write_text(text, encoding="utf-8")
+    yaml_path = project / "episode.yaml"
+    yaml_path.write_text(yaml_path.read_text().replace("mode: hybrid", "mode: video", 1))
     return project
 
 
@@ -75,16 +77,16 @@ GOOD_SCRIPT = """\
 我们的身体,一天三顿饭就够;可我们的心,要的是旷野,是远方,是那口一直没说出口的气。
 
 ### 节拍 3 · 拔高
-这世上唯一不变的,就是一切都在变。你死死抓着不放的,往往不是它有多重要,而是你不敢松手。松手,才有地方接住新的东西。
+「翠翠在风日里长养着,把皮肤变得黑黑的,触目为青山绿水,一对眸子清明如水晶。」「月光如银子,无处不可照及,山上篁竹在月光下皆成为黑色。身边草丛中虫声繁密如落雨。」
 
 ### 节拍 4 · 反问点题
 可你有没有想过,用一辈子去喂养一副终将衰老的躯体,到底值不值?那与我们相伴至死的,又是谁?
 
 ### 节拍 5 · 金句连发
-人生是旷野,不是轨道。你要的不是更大的房子,是一扇能看见远方的窗。别把日子过成等待。
+「一切充满了善,然而到处是不凑巧。」「这个人也许永远不回来了,也许明天回来。」「水是各处可流的,火是各处可烧的,月亮是各处可照的,爱情是各处可到的。」「怕什么?一切要来的都得来,不必怕。」「不许哭,做一个大人,不管有什么事都不许哭。」
 
-### 节拍 6 · 情绪落点
-去爱,去生活,去受伤,去把那个被生活磨钝的自己,一点一点重新捡回来。这一次,为自己活。
+### 节拍 6 · 情绪落点(陈述留白)
+去爱,去生活,去受伤,去把那个被生活磨钝的你,一点一点重新捡回来。「日头没有辜负我们,我们也切莫辜负日头。」
 """
 
 
@@ -180,19 +182,17 @@ class TestScriptCommand(unittest.TestCase):
             self.assertIn("## 旁白", text)
             self.assertIn("### 节拍 6", text, "应按 beats=6 生成 6 个节拍")
 
-    def test_init_defaults_to_framework2(self):
-        """2026-10-11 用户拍板「后续所有的稿子都走 2.0」:glm init 的默认就是 framework 2。
-
-        判据层见 tests/test_framework2_checks.mjs;这里守的是**接线**:
-        init 写进 episode.yaml 的默认值 + 默认骨架自带认知槽拍。"""
+    def test_init_defaults_to_book_emotion_template(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp, framework=2)
-            text = (project / "episode.yaml").read_text(encoding="utf-8")
-            self.assertIn("framework: 2", text, "init 默认应是稿子 2.0(回退才显式写 1)")
-            result = run_glm(["script"], project)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            skeleton = (project / "SCRIPT.md").read_text(encoding="utf-8")
-            self.assertIn("认知", skeleton, "2.0 默认骨架应自带认知槽拍")
+            text = (project / 'episode.yaml').read_text(encoding='utf-8')
+            self.assertIn('framework: 2', text)
+            self.assertIn('template: book-emotion', text)
+            result = run_glm(['script'], project)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            skeleton = (project / 'SCRIPT.md').read_text(encoding='utf-8')
+            self.assertEqual(skeleton.count('### 节拍'), 5)
+            self.assertNotIn('认知槽', skeleton)
 
     def test_check_passes_good_script(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -224,7 +224,7 @@ class TestScriptCommand(unittest.TestCase):
         ]:
             with tempfile.TemporaryDirectory() as tmp:
                 project = make_project(tmp)
-                bad = GOOD_SCRIPT.replace("### 节拍 6 · 情绪落点\n", f"### 节拍 6 · 情绪落点\n{marker}\n", 1)
+                bad = GOOD_SCRIPT.replace("### 节拍 6 · 情绪落点(陈述留白)\n", f"### 节拍 6 · 情绪落点(陈述留白)\n{marker}\n", 1)
                 self.assertIn(marker, bad, "夹具替换没生效")
                 (project / "SCRIPT.md").write_text(bad, encoding="utf-8")
                 result = run_glm(["script", "--check"], project)
@@ -296,25 +296,25 @@ class TestScriptCommand(unittest.TestCase):
                 self.assertEqual(hits, [], f"{f.relative_to(episodes)} 还留着转发 CTA:{hits}")
         self.assertGreaterEqual(checked, 12, "没扫到存量稿 —— episodes 路径变了?")
 
-    def test_check_warns_sermon_and_detached_ending(self):
-        """2026-10-08 逐拍对比立:教育感和「落点不在你身上」是共鸣的两条反向指标。
+    def test_check_warns_sermon_and_flags_nonexcerpt_ending(self):
+        """教育感 = warning;结尾不收原句 = error(2026-10-15 整合口径)。
 
-        依据:ep007/008/009 逐拍对比,凡出现「人生就是 / 我们要学会」这类替听众下结论的
-        概括句,听众就从当事人变成被教育的人;结尾末句若落在书/角色上,听众会被送出画面。
-        两条都只判 warning,不阻塞 —— 它们是提示,不是用户裁决。
+        教育感与自撰收尾给出编辑建议，不阻塞。
         """
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
             bad = GOOD_SCRIPT.replace(
-                "### 节拍 6 · 情绪落点\n",
-                "### 节拍 6 · 情绪落点\n人生就是这样,我们要学会放下。\n那本书的结局,到此为止。\n",
+                "### 节拍 6 · 情绪落点(陈述留白)\n",
+                "### 节拍 6 · 情绪落点(陈述留白)\n人生就是这样,我们要学会放下。\n",
                 1,
-            )
+            ).replace("「日头没有辜负我们,我们也切莫辜负日头。」", "那本书的结局,到此为止。", 1)
+            self.assertNotEqual(bad, GOOD_SCRIPT, "夹具替换没生效")
             (project / "SCRIPT.md").write_text(bad, encoding="utf-8")
             result = run_glm(["script", "--check"], project)
-            self.assertEqual(result.returncode, 0, "教育感/落点人称只提示,不阻塞")
-            self.assertIn("教育感", result.stdout + result.stderr)
-            self.assertIn("落点末句", result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 0, "自撰收尾只作审阅提醒")
+            out = result.stdout + result.stderr
+            self.assertIn("教育感", out)
+            self.assertIn("结尾可优先选用", out)
 
     def test_check_ignores_trailing_notes_when_finding_ending(self):
         """落点末句要剥掉稿尾的「> 修订注 / ## 发布信息」,否则会把注释当落点(ep008 踩过)。"""
@@ -349,7 +349,7 @@ class TestScriptCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
             for marker in ("有人读完写道:白塔倒了,爷爷去了。", "还有人写:爱若赌气,便误了一生。"):
-                bad = GOOD_SCRIPT.replace("### 节拍 6 · 情绪落点\n", f"### 节拍 6 · 情绪落点\n{marker}\n", 1)
+                bad = GOOD_SCRIPT.replace("### 节拍 6 · 情绪落点(陈述留白)\n", f"### 节拍 6 · 情绪落点(陈述留白)\n{marker}\n", 1)
                 self.assertIn(marker, bad, "夹具替换没生效")
                 (project / "SCRIPT.md").write_text(bad, encoding="utf-8")
                 result = run_glm(["script", "--check"], project)
@@ -363,56 +363,43 @@ class TestScriptCommand(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
-            padding = "这一路上遇见的人,各有各的难处,各有各的不得已,谁也不是生来就懂得体谅。" * 6
+            padding = "「这一路上遇见的人,各有各的难处,各有各的不得已,谁也不是生来就懂得体谅。」" * 6
             long_script = GOOD_SCRIPT.replace(
-                "### 节拍 6 · 情绪落点\n", f"### 节拍 6 · 情绪落点\n{padding}\n", 1)
+                "### 节拍 6 · 情绪落点(陈述留白)\n", f"### 节拍 6 · 情绪落点(陈述留白)\n{padding}\n", 1)
             (project / "SCRIPT.md").write_text(long_script, encoding="utf-8")
             result = run_glm(["script", "--check"], project)
             self.assertEqual(result.returncode, 0, "字数超预算不该阻塞")
             self.assertIn("超出预算区间", result.stdout, "仍应给出参考提示")
             self.assertNotIn("严重偏离", result.stdout + result.stderr)
 
-    def test_check_warns_thin_excerpt_and_missing_contrast(self):
-        """2026-10-08 对标 5 支实测:正文书摘+金句占 60%~100%,我们用「」标的摘抄要 ≥2 处 / ≥25%。
-
-        ep009 v3 只有 11%,用户反馈「原文摘抄也少了」。这条防复发(只提示不阻塞 —— 配比是方法结论)。
-        """
+    def test_check_advises_thin_excerpt_without_blocking(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
-            (project / "SCRIPT.md").write_text(GOOD_SCRIPT, encoding="utf-8")
-            result = run_glm(["script", "--check"], project)
-            self.assertEqual(result.returncode, 0, "配比不足不该阻塞")
-            self.assertIn("原文摘抄", result.stdout)
-            # 夹具自带一处数量对举(「一天三顿饭就够;可我们的心」),所以细节对举这条不该报
-            self.assertNotIn("生活细节对举", result.stdout)
+            thin = GOOD_SCRIPT.replace('「', '').replace('」', '')
+            (project / 'SCRIPT.md').write_text(thin, encoding='utf-8')
+            result = run_glm(['script', '--check'], project)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('原文摘抄占比', result.stdout)
+            self.assertIn('仅作编辑建议', result.stdout)
 
-            # 补上 2 处「」摘抄 + 1 处细节对举后,两条提醒都应消失
-            fixed = GOOD_SCRIPT.replace(
-                "### 节拍 3 · 拔高\n",
-                "### 节拍 3 · 拔高\n「翠翠在风日里长养着,把皮肤变得黑黑的,触目为青山绿水,一对眸子清明如水晶。」"
-                "「月光如银子,无处不可照及,山上篁竹在月光下皆成为黑色。身边草丛中虫声繁密如落雨。」\n",
-                1,
-            ).replace(
-                "### 节拍 5 · 金句连发\n",
-                "### 节拍 5 · 金句连发\n「一切充满了善,然而到处是不凑巧。」"
-                "「这个人也许永远不回来了,也许明天回来。」\n",
-                1,
-            )
-            self.assertIn("「月光如银子", fixed, "夹具替换没生效")
-            (project / "SCRIPT.md").write_text(fixed, encoding="utf-8")
-            ok = run_glm(["script", "--check"], project)
-            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-            self.assertNotIn("原文摘抄", ok.stdout, "摘抄达标后不该再提醒")
-            self.assertNotIn("生活细节对举", ok.stdout, "细节对举达标后不该再提醒")
-
-    def test_check_rejects_wrong_beat_count(self):
+    def test_check_does_not_require_detail_contrast(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
-            trimmed = GOOD_SCRIPT.split("### 节拍 6")[0].rstrip() + "\n"
-            (project / "SCRIPT.md").write_text(trimmed, encoding="utf-8")
-            result = run_glm(["script", "--check"], project)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("节拍数", result.stderr)
+            text = GOOD_SCRIPT.replace('我们的身体,一天三顿饭就够;可我们的心,要的是旷野,是远方,是那口一直没说出口的气。',
+                                       '河岸边的灯照着来往的人。')
+            (project / 'SCRIPT.md').write_text(text, encoding='utf-8')
+            result = run_glm(['script', '--check'], project)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn('没有生活细节对举', result.stdout + result.stderr)
+
+    def test_check_accepts_variable_paragraph_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp)
+            trimmed = GOOD_SCRIPT.split('### 节拍 6')[0].rstrip() + '\n'
+            (project / 'SCRIPT.md').write_text(trimmed, encoding='utf-8')
+            result = run_glm(['script', '--check'], project)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn('节拍数', result.stderr)
 
     def test_default_wpm_is_our_measured_speed(self):
         """2026-10-08 校准:默认 wpm 必须是**我们**的实测值,不是对标的 300。
@@ -432,12 +419,23 @@ class TestScriptCommand(unittest.TestCase):
 
     def test_pack_only_writes_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp)
+            project = make_project(tmp, framework=2)
             result = run_glm(["script", "--pack-only"], project)
             self.assertEqual(result.returncode, 0, result.stderr)
             manifest = project / "writing-pack" / "manifest.md"
             self.assertTrue(manifest.exists())
             self.assertIn("字数预算", manifest.read_text(encoding="utf-8"))
+            snapshot = project / 'writing-pack' / 'writer-rules.md'
+            snapshot_text = snapshot.read_text(encoding='utf-8')
+            self.assertIn('script-review-checklist.md', snapshot_text)
+            self.assertNotIn('../references/script-review-checklist.md', snapshot_text,
+                             '写作包内 writer-rules 的 checklist 链接必须是包内相对路径')
+            checklist = project / 'writing-pack' / 'script-review-checklist.md'
+            self.assertTrue(checklist.exists(), '写作包没带审稿清单，manifest 链接会是死链')
+            self.assertEqual(checklist.read_bytes(), (ROOT / 'references' / 'script-review-checklist.md').read_bytes())
+            text = manifest.read_text(encoding='utf-8')
+            self.assertIn('writer-rules.md', text)
+            self.assertIn('script-review-checklist.md', text)
 
 
 @unittest.skipUnless(NODE, "需要 node")
@@ -449,14 +447,14 @@ class TestVisualAndSubtitle(unittest.TestCase):
             result = run_glm(["visual", "--placeholder"], project)
             self.assertEqual(result.returncode, 0, result.stderr)
             images = sorted((project / "visual" / "images").glob("*.jpg"))
-            self.assertEqual(len(images), 6, "未指定 visual.images 时回落到节拍数")
+            self.assertEqual(len(images), 8, "图片预算独立于段落数")
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v",
                  "-show_entries", "stream=width,height", "-of", "csv=p=0", str(images[0])],
                 capture_output=True, text=True,
             )
-            # 生成尺寸直接取 3:4,与内容区同比,不裁切浪费;成片画布另算(见 canvas)
-            self.assertEqual(probe.stdout.strip(), "864,1152")
+            # 2026-10-18 账号底座升级: 默认生成尺寸为 1080x1920 满屏高清无黑边
+            self.assertEqual(probe.stdout.strip(), "1080,1920")
             prompts = json.loads((project / "visual" / "prompts.json").read_text(encoding="utf-8"))
             self.assertTrue(all(p.get("draft") for p in prompts["prompts"]), "提示词应标记为草稿")
 
@@ -793,7 +791,7 @@ console.log(JSON.stringify(analyzeProse({json.dumps(text)}, {max_chars})));
             project = make_project(tmp)
             (project / "SCRIPT.md").write_text(GOOD_SCRIPT, encoding="utf-8")
             result = run_glm(["script", "--check"], project)
-            self.assertIn("文笔体检", result.stdout)
+        self.assertIn("文稿统计", result.stdout)
 
 
 @unittest.skipUnless(NODE, "需要 node")

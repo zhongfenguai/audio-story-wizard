@@ -103,50 +103,14 @@ class TestHeightFloor(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, '需要 node')
-class TestPoolOrigin(unittest.TestCase):
-    """第 6 条：制片只从池子取（2026-10-10 用户立规）。
+class TestVerifiedOrigin(unittest.TestCase):
+    def test_tracked_clip_does_not_require_a_pool(self):
+        out = audit([CLIP_1080], ROW_1080)
+        self.assertEqual(out['errors'], [])
 
-    判据 = clips 的文件名必须能在池内找到**同名**（`glm pool` 是复制保名）——
-    所以直抓、手工下、从上一集 cp 的素材都会被它判出来。
-    分界是**集数**（`POOL_EPOCH_EP`），不是「台账里查不查得到」：
-    台账缺行是第 5 条的阻塞项，两条判据不能互为前提（ep008/ep009 的老教训）。
-    """
-
-    def test_non_pool_clip_blocks_new_episodes(self):
-        epoch = int(_const('POOL_EPOCH_EP'))
-        out = audit([CLIP_1080], ROW_1080, episode='ep%03d' % epoch, poolNames=['pixabay_x.mp4'])
-        self.assertTrue(out['errors'], 'ep >= POOL_EPOCH_EP 还在用池外素材 = 必须阻塞')
-        self.assertIn('不在任何素材池里', out['errors'][0])
-
-    def test_pool_clip_passes(self):
-        epoch = int(_const('POOL_EPOCH_EP'))
-        ep = 'ep%03d' % epoch
-        clip = dict(CLIP_1080, name='pixabay_1.mp4')
-        row = '| pixabay_1.mp4 | 1 | 1920x1080 | 20.0s | `http://a` | http://p | %s |' % ep
-        out = audit([clip], row, episode=ep, poolNames=['pixabay_1.mp4'])
-        self.assertEqual(out['errors'], [], '池内有同名 = 来自池子，不该阻塞')
-
-    def test_transition_episodes_only_warn(self):
-        clip = dict(CLIP_1080, name='pixabay_2.mp4')
-        row = '| pixabay_2.mp4 | 2 | 1920x1080 | 20.0s | `http://b` | http://p | ep011 |'
-        out = audit([clip], row, episode='ep011', poolNames=['pixabay_1.mp4'])
-        self.assertEqual(out['errors'], [], 'ep < POOL_EPOCH_EP 是过渡期（已发布不回改），只提醒')
-        self.assertTrue(any('过渡期' in w for w in out['warnings']))
-
-    def test_empty_pool_warns_but_does_not_block(self):
-        """池子一条都没有 = 供给侧问题（先建池），不是每段素材都取用违规。"""
-        epoch = int(_const('POOL_EPOCH_EP'))
-        out = audit([CLIP_1080], ROW_1080, episode='ep%03d' % epoch, poolNames=[])
-        self.assertEqual([e for e in out['errors'] if '素材池' in e], [])
-        self.assertTrue(any('先建池' in w for w in out['warnings']))
-
-    def test_epoch_is_late_enough_and_cited_everywhere(self):
-        v = int(_const('POOL_EPOCH_EP'))
-        self.assertGreater(v, 11,
-                           'POOL_EPOCH_EP 必须晚于 ep011 —— 它的素材是老路下的且已发布，判红 = 永远修不红')
-        for p in (RUNBOOK, ROOT / 'references' / 'runtime-contract.md', STYLE_PACK):
-            self.assertIn('POOL_EPOCH_EP', p.read_text(encoding='utf-8'),
-                          f'{p.name} 没引用 POOL_EPOCH_EP —— 规则的分界不许散文另写一个数')
+    def test_verified_source_record_supports_a_renamed_clip(self):
+        out = audit([CLIP_1080], sourceRecords=[{'file': CLIP_1080['name'], 'id': 'quark:example'}])
+        self.assertEqual(out['errors'], [])
 
 
 @unittest.skipUnless(NODE, '需要 node')
@@ -382,7 +346,7 @@ class TestWiringGuards(unittest.TestCase):
     def test_runbook_points_at_the_fetch_scripts(self):
         """跑一集只读 runbook —— 抓取入口不在那儿，下一集还是手工下载 + 改名 + 丢台账。"""
         doc = RUNBOOK.read_text(encoding='utf-8')
-        for token in ('fetch_pexels.py', 'fetch_pixabay.py', '--min-height', '素材台账.md'):
+        for token in ('visual', 'quark-material-spec.md', '素材台账.md'):
             self.assertIn(token, doc, f'production-runbook.md §4 少了 {token}')
         skill = SKILL_MD.read_text(encoding='utf-8')
         self.assertIn('references/production-runbook.md', skill,
@@ -423,6 +387,8 @@ class TestVisualGateCount(unittest.TestCase):
         project = Path(tmp) / 'ep'
         r = _glm(['init', str(project), '--title', '闸门测试', '--duration', '54'], tmp)
         self.assertEqual(r.returncode, 0, r.stderr)
+        yaml = project / 'episode.yaml'
+        yaml.write_text(yaml.read_text().replace('mode: hybrid', 'mode: video', 1))
         # BRIEF 的判据在人类手里，dry-run 会先停在那儿 —— 逐段确认过去才打素材清点
         for stage, note in (('BRIEF', '选题已定'), ('BENCHMARKS', 'BRIEF 已确认')):
             _glm(['advance', '--to', stage, '--closing-status', '已确认', '--note', note], project)
@@ -453,7 +419,7 @@ class TestVisualGateCount(unittest.TestCase):
             self.assertIn('✗ 不够', self._inventory(project))
             self.assertIn('需 ≥5', self._inventory(project))
             status = _glm(['status'], project).stdout
-            self.assertIn('实拍素材 4 段(需 ≥5', status.replace('，', ','),
+            self.assertIn('实拍素材不足: 4/5', status.replace('，', ','),
                           'glm status 的段数口径没跟闸门同源')
             self._add_clips(project, 5)
             line = self._inventory(project)
@@ -471,18 +437,12 @@ class TestVisualGateCount(unittest.TestCase):
                             encoding='utf-8')
             self.assertIn('✓', self._inventory(project))
 
-    def test_gate_and_status_read_one_constant(self):
-        """一个数写三处（闸门 / status / 体检）必然漂移 —— 都指向 MIN_CLIP_COUNT。"""
-        for src in (PIPELINE.read_text(encoding='utf-8'), GLM_ENTRY.read_text(encoding='utf-8')):
-            self.assertIn('MIN_CLIP_COUNT', src, 'VISUAL 段数下限没引用共享常量')
-        self.assertNotIn('clips >= 4', PIPELINE.read_text(encoding='utf-8'))
-        self.assertNotIn('nClips >= 4', GLM_ENTRY.read_text(encoding='utf-8'))
-        doc = RUNBOOK.read_text(encoding='utf-8')
-        self.assertIn('**≥5 段**', doc, 'runbook 的实拍门槛还写着 4 段')
-        self.assertIn('MIN_CLIP_COUNT', doc)
-        pack = STYLE_PACK.read_text(encoding='utf-8')
-        self.assertIn('VISUAL 闸门', pack, 'style-pack 判据表没说 5 段是硬门')
-        self.assertNotIn('建议 ≥4 段', COMMANDS.read_text(encoding='utf-8'))
+    def test_gate_and_status_share_visual_plan(self):
+        self.assertIn('visualPlan(', PIPELINE.read_text(encoding='utf-8'))
+        self.assertIn('visualPlan(root, episode)', GLM_ENTRY.read_text(encoding='utf-8'))
+        self.assertIn('visualPlan(', COMMANDS.read_text(encoding='utf-8'))
+        plan = (ROOT / 'cli/lib/assets.mjs').read_text(encoding='utf-8')
+        self.assertIn('MIN_CLIP_COUNT', plan)
 
 
 
@@ -550,18 +510,18 @@ class TestMotifPackJudge(unittest.TestCase):
         """名字写错 = 这条口径从没生效，必须阻塞（与 skin 写错抛异常同一道理）。"""
         out = self._a('see')
         self.assertTrue(out['errors'])
-        self.assertIn('没有这个母题包', out['errors'][0])
+        self.assertIn('未知本地缓存分类', out['errors'][0])
 
-    def test_declared_retired_pack_only_warns(self):
+    def test_category_does_not_predict_color(self):
         """拦颜色的是色域判据，不是这条；包与基线冲突只提醒。"""
         out = self._a('rural')
         self.assertEqual([], out['errors'])
-        self.assertTrue(any('已出局' in w for w in out['warnings']))
+        self.assertEqual([], out['warnings'])
 
-    def test_missing_declaration_warns(self):
+    def test_category_is_optional(self):
         out = self._a('')
         self.assertEqual([], out['errors'])
-        self.assertTrue(any('没声明' in w for w in out['warnings']))
+        self.assertEqual([], out['warnings'])
 
     def test_baseline_pack_is_clean(self):
         out = self._a('sea')

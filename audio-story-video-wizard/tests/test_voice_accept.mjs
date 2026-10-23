@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { voiceQualityErrors, voiceAcceptedUnits } from '../cli/lib/commands.mjs';
 import { hashFile } from '../cli/lib/cache.mjs';
+import { voiceGenerationInputs, voiceGenerationVersion } from '../cli/lib/voice-artifact.mjs';
 
 const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHECKER = path.join(SKILL, 'scripts', 'voice_content.py');
@@ -23,7 +24,11 @@ function fixture(units) {
     speech_plan_hash: 'plan-hash',
     checker_sha256: hashFile(CHECKER),
     units: units.map((u) => ({ policy: 'p', ...u })),
+    generation_context: { engine: 'fixture', revision: 'one' },
+    quality_policy: 'p',
+    generation_inputs: voiceGenerationInputs(),
   };
+  report.generation_version = voiceGenerationVersion(report.generation_inputs, report.generation_context, 'p');
   fs.writeFileSync(path.join(root, 'audio', 'ep999.mp3.quality.json'),
     JSON.stringify(report));
   return { root, plan };
@@ -62,4 +67,20 @@ test('验收报告与当前判据代码或音频不符时作废', () => {
   report.checker_sha256 = 'stale';
   fs.writeFileSync(file, JSON.stringify(report));
   assert.equal(voiceQualityErrors(root, 'ep999', plan).length, 1);
+});
+
+test('历史报告缺少生成指纹或单元 policy 不一致时不能放行', () => {
+  const { root, plan } = fixture([{ unit_id: 'u1', status: 'pass' }]);
+  const file = path.join(root, 'audio', 'ep999.mp3.quality.json');
+  const original = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const mutate of [
+    (report) => { delete report.generation_inputs; },
+    (report) => { report.generation_context.revision = 'different'; },
+    (report) => { report.units[0].policy = 'stale'; },
+  ]) {
+    const report = structuredClone(original);
+    mutate(report);
+    fs.writeFileSync(file, JSON.stringify(report));
+    assert.equal(voiceQualityErrors(root, 'ep999', plan).length, 1);
+  }
 });

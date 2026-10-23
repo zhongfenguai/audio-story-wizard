@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""audio-story-video-wizard 结构校验:SKILL 结构、11 阶段、三段式、拓读ToDo 范式、状态脚本一致性。"""
+"""audio-story-video-wizard 结构校验:SKILL 结构、11 阶段、三段式、整合口径(2026-10-15 由拓读ToDo 范式改)、状态脚本一致性。"""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ class TestSkillStructure(unittest.TestCase):
 
     def test_format_is_tuodu_paradigm(self):
         self.assertIn("references/benchmark-playbook.md", self.skill, "对标方法必须可发现")
-        self.assertIn("50~59", self.skill, "缺少刚性时长带")
+        self.assertIn("本集已确认的 episode.yaml 覆盖默认", self.skill, "分集预算应允许覆盖默认")
 
     def test_duration_is_parameterized(self):
         """时长是参数不是常量:必须可弹性指定并有推导公式。"""
@@ -117,7 +117,7 @@ class TestReferencesAndAssets(unittest.TestCase):
             "references/workflow.md",
             "references/state-schema.md",
             "references/benchmark-playbook.md",
-            "references/tuodu-format-spec.md",
+            "references/benchmark-notes.md",
             "references/narration-craft.md",
             "references/jianying-export.md",
             "references/writing-and-review.md",
@@ -165,51 +165,26 @@ class TestReferencesAndAssets(unittest.TestCase):
         self.assertIn("权利边界", text)
 
     def test_writer_rules_budget_and_ban(self):
-        """当集预算与实测基线分开，扩写稿沿用已确认的语速。"""
-        text = (ROOT / "assets/writer-rules.md").read_text(encoding="utf-8")
-        self.assertIn("254~290 字", text)
-        for rule in ("预算以当集配置为准", "duration_s ÷ 60 × wpm", "扩写范围属于建议",
-                     "沿用当集已确认的语速", "tuodu-format-spec.md"):
+        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
+        for rule in ('episode.yaml', 'duration_s ÷ 60 × wpm', '不为凑预算', '不照搬其他账号'):
             self.assertIn(rule, text)
-        evidence = (ROOT / "references/tuodu-format-spec.md").read_text(encoding="utf-8")
-        self.assertIn("293~328", evidence, "短条语速实测仍须留在参考文档中")
-        self.assertIn("不抄对标账号的金句原文", text)
 
-    def test_writer_rules_carry_the_measured_prose_traits(self):
-        """文笔层必须落进写手规则 —— 只写在规格文档里,写手是看不到的。
-
-        这四条是对标实测出来的硬特征(对偶/人称交替/数字密度/回环收尾),
-        曾经漏写,导致"规格里有、写手拿不到"。
-        """
-        text = (ROOT / "assets/writer-rules.md").read_text(encoding="utf-8")
-        for trait in ("对偶", "19.0~96.6", "26.6/千字", "回环", "不带标点", "narration-craft.md"):
-            self.assertIn(trait, text, f"写手规则缺少实测文笔特征:{trait}")
-        # 旧版"零片头"与快闪蒙太奇实测矛盾,不该再出现
-        self.assertNotIn("零片头", text)
+    def test_writer_rules_separate_advice_from_validation(self):
+        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
+        for rule in ('原文占比目标50%以上', '仅作编辑建议', '可选材料', '原句', '出处', '引号配对'):
+            self.assertIn(rule, text)
 
     def test_banned_opening_device_documented(self):
-        """对标开场原句必须写成禁用项,防止被当成模板照用。"""
-        banned = "这得是多"
-        for rel in ("assets/writer-rules.md", "assets/brief-template.md"):
-            self.assertIn(banned, (ROOT / rel).read_text(encoding="utf-8"), f"{rel} 未记录禁用开场句")
+        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
+        self.assertIn('不照搬其他账号的标识句', text)
+        self.assertIn('这得是多', (ROOT / 'cli/lib/text.mjs').read_text(encoding='utf-8'))
 
-    def test_forward_ratio_is_writing_rule_not_core_metric(self):
-        """转赞实测保留在证据文档，不升级为强制 CTA 或通用核心指标。"""
-        text = (ROOT / "assets/writer-rules.md").read_text(encoding="utf-8")
-        evidence = (ROOT / "references/benchmark-playbook.md").read_text(encoding="utf-8")
-        self.assertIn("0.384", evidence, "对标转/赞中位必须留档")
-        self.assertIn("可转发指情绪认同", text)
-        self.assertIn("不为互动指标强行制造问题", text)
-        self.assertIn("无订阅、转发或评论 CTA", text)
-
-        for rel in ("SKILL.md", "references/workflow.md", "references/benchmark-playbook.md"):
-            doc = (ROOT / rel).read_text(encoding="utf-8")
-            for wrong in ("核心指标是转发", "核心指标是转发率"):
-                self.assertNotIn(wrong, doc, f"{rel} 还在把转发当核心指标 —— 抖音口径下方向是反的")
-
-        cli = (ROOT / "cli" / "lib" / "commands.mjs").read_text(encoding="utf-8")
-        self.assertNotIn("0.384", cli, "判据不该写死在 commands.mjs,统一进 metric-profiles.mjs")
-        self.assertIn("metric-profiles", cli, "复盘必须走平台口径表")
+    def test_forward_ratio_is_not_a_play_based_rate(self):
+        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
+        self.assertIn('收藏/点赞', text)
+        self.assertIn('收藏/播放', text)
+        self.assertIn('不能直接比较', text)
+        self.assertIn('转发/播放', text)
 
     def test_metric_profiles_are_platform_scoped(self):
         """口径表必须存在,且抖音核心指标 = 收藏率(分母是播放,不是点赞)。"""
@@ -233,7 +208,7 @@ class TestReferencesAndAssets(unittest.TestCase):
         self.assertIn("粒子", text)
         self.assertIn("交叉溶解", text)
         skill = SKILL.read_text(encoding="utf-8")
-        self.assertIn("实拍优先", skill)
+        self.assertIn("visual.mode", skill)
 
     def test_bilingual_subtitle_documented(self):
         for rel in ("references/workflow.md", "assets/writer-rules.md"):
@@ -272,7 +247,7 @@ class TestReferencesAndAssets(unittest.TestCase):
 
     # 已知被证据推翻的旧值。只允许出现在"修正记录"与本测试自己里。
     STALE_SPEC = ("176~250", "199~278", "wpm 默认 250", "720x1440", "零片头")
-    STALE_ALLOWED = {"references/tuodu-format-spec.md", "tests/test_skill_structure.py"}
+    STALE_ALLOWED = {"tests/test_skill_structure.py"}
 
     def test_no_stale_spec_values_anywhere(self):
         """规格值只许有一份真值,散落各处会静默漂移。
@@ -388,6 +363,53 @@ class TestStateMachine(unittest.TestCase):
         }
         errors = module.validate_state(base)
         self.assertTrue(any("unknown current_stage" in e for e in errors))
+
+
+class TestVisualSelectionBoundary(unittest.TestCase):
+    """选材只按账号观感与技术准入，不按书中元素匹配（2026-10-20 收口）。
+
+    病根：BENCHMARKS 的“视觉母题/本集素材优先选火、驯鹿”被当成选材条件，
+    最后报“匹配度低、要换料”。这组护栏锁四件事：
+    ① 唯一口径在 style-pack；② 各执行入口都指向同一条；
+    ③ BENCHMARKS 模板把视觉观察隔离出写作包；④ 旧口径不再回流。
+    """
+
+    def _text(self, rel):
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_style_pack_is_single_source(self):
+        t = self._text("references/style-pack.md")
+        for phrase in ("选材不判语义匹配", "不得以“匹配度低”", "7. **不判语义匹配**"):
+            self.assertIn(phrase, t, "style-pack.md 缺选材边界：%s" % phrase)
+
+    def test_entry_docs_repeat_the_boundary(self):
+        cases = {
+            "SKILL.md": "不作选材判据",
+            "references/workflow.md": "不构成选材判据",
+            "references/production-runbook.md": "不是选材判据",
+            "references/benchmark-notes.md": "不能变成选材清单",
+            "references/quark-material-spec.md": "不与书目、文稿题材或节拍场景绑定",
+        }
+        for rel, phrase in cases.items():
+            self.assertIn(phrase, self._text(rel), "%s 没写选材边界：%s" % (rel, phrase))
+
+    def test_benchmark_template_separates_visual_notes(self):
+        t = self._text("assets/benchmarks-template.md")
+        self.assertIn("学 / 避 决策（只写写作、结构与发布）", t)
+        self.assertIn("视觉与素材观察（只作账号观感参考）", t)
+        self.assertIn("不进入写作包", t)
+        self.assertIn("不落书中场景", t)
+
+    def test_playbook_has_no_content_quota(self):
+        t = self._text("references/benchmark-playbook.md")
+        self.assertNotIn("85%+ 镜头必须", t, "又把手数写成了硬门槛")
+        self.assertNotIn("选材与生图铁律", t, "又把视觉母题写成了铁律")
+        self.assertIn("不设固定占比", t)
+
+    def test_ledger_does_not_bind_selection_to_episode_theme(self):
+        t = self._text("references/素材台账.md")
+        self.assertNotIn("按本集主题选择", t, "台账又把选材绑回本集主题")
+        self.assertIn("不按本集主题匹配", t)
 
 
 if __name__ == "__main__":

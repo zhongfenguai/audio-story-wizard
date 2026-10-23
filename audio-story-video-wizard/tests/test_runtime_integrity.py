@@ -48,7 +48,7 @@ class TestRuntimeIntegrity(unittest.TestCase):
     def test_rework_revokes_old_confirmation_and_downstream(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
-            for stage in ['BRIEF', 'SCRIPT', 'VOICE', 'VISUAL', 'SUBTITLE', 'PREVIEW']:
+            for stage in ['BRIEF', 'SCRIPT', 'VOICE', 'VISUAL', 'SUBTITLE']:
                 self.confirm(project, stage)
             result = run_glm(['advance', '--to', 'SCRIPT', '--status', '需要返工'], project)
             self.assertEqual(result.returncode, 0, result.stderr)

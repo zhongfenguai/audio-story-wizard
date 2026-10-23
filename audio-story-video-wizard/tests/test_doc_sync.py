@@ -28,6 +28,12 @@ TEXT = ROOT / 'cli' / 'lib' / 'text.mjs'
 OPENING_DOC = ROOT / 'references' / 'opening-hooks.md'
 SCRIPT = ROOT / 'scripts' / 'voicestudio_tts.py'
 GLM_ENTRY = ROOT / 'cli' / 'glm.mjs'
+WRITING_CRAFT = ROOT / 'references' / 'writing-craft.md'
+NARRATION_CRAFT = ROOT / 'references' / 'narration-craft.md'
+WORKFLOW = ROOT / 'references' / 'workflow.md'
+BENCHMARK = ROOT / 'references' / 'benchmark-playbook.md'
+BRIEF = ROOT / 'assets' / 'brief-template.md'
+REVIEW = ROOT / 'references' / 'writing-and-review.md'
 
 
 def _read(p):
@@ -152,18 +158,12 @@ class TestHookTimelineGuards(unittest.TestCase):
         self.assertIn('最强句打头', _read(ROOT / 'references' / 'writing-craft.md'))
 
     def test_first_sentence_must_be_measured(self):
-        """首句时长必须实测 —— 2026-10-10 ep014 立(按字数估必错)。
-
-        盯「结论 + 值」而非关键词:opening-hooks.md 必须留下首句硬上限 **1.788s**
-        (= 2.0 − 0.212 句间静音)与「试合成」这道工序;runbook 也要有同一个值 ——
-        作者跑一集只读 runbook,那里没有 1.788 就永远不知道该压到多少。
-        ep014 实测:同字数差 40%、去标点反而变长(1.372→1.915s)、同句随分组漂移(1.792↔1.372s)。
-        """
+        """先实测起声；历史秒数不再被写成全部分集的硬上限。"""
         oh = _read(OPENING_DOC)
-        self.assertIn('1.788', oh, 'opening-hooks.md 缺首句硬上限 1.788s(= 2.0 − 0.212)')
+        self.assertIn('1.788', oh, 'opening-hooks.md 缺旧模式秒数的适用范围说明')
         self.assertIn('试合成', oh, 'opening-hooks.md 缺「改首句先试合成量」这道工序')
         self.assertIn('1.788', _read(RUNBOOK),
-                      'runbook §2 缺首句硬上限 1.788s —— 作者读 runbook 不知道要压到多少')
+                      'runbook 缺旧模式秒数与当前实测的区分')
 
     def test_pool_n_is_total_not_delta(self):
         """`glm pool --n` = **目标总段数**,不是「再取 N 条」(2026-10-10 ep014 误判立)。
@@ -253,106 +253,8 @@ class TestVoiceBackendOpsDocumented(unittest.TestCase):
                           f'{p.name} 没写"起跑前读 generate_timeout_s"的确认手段')
 
 
-class TestMixkit1080Conclusion(unittest.TestCase):
-    """2026-10-08 ep010:「Mixkit 拿不出 1080」这句错结论同时写在 style-pack 和
-    `asset_ledger.py` 注释里,而 runbook §4 早就是对的 —— 三份文档互相打脸,
-    我照错的那两句去要 Pexels key,白绕了一圈。护栏盯的是**口径一致**,不是某句话。
-    """
-
-    FILES = [RUNBOOK, ROOT / 'references' / 'style-pack.md', ROOT / 'scripts' / 'asset_ledger.py']
-
-    def test_no_doc_claims_mixkit_has_no_1080(self):
-        for p in self.FILES:
-            t = _read(p)
-            if 'Mixkit' in t and '720' in t:
-                self.assertIn('逐条', t,
-                              f'{p.name} 提到 Mixkit 的 720/1080 档位却没写「按素材逐条分」'
-                              ' —— 会被读成"Mixkit 拿不出 1080",然后绕道去要 API key')
-
-    def test_runbook_has_the_per_asset_lookup_method(self):
-        """光说"逐条"没用,得给出查法(分类页 JSON-LD),否则还是只能一条条 HEAD 猜。"""
-        rb = _read(RUNBOOK)
-        for k in ['contentUrl', 'ld+json', 'Restricted']:
-            self.assertIn(k, rb, f'runbook §4 缺 1080 查法关键词 {k}')
-
-    def test_runbook_records_the_slow_download_lesson(self):
-        """单连接 ~100KB/s:串行拉 1080 一条 165MB 要 27 分钟。选片该用 360。"""
-        rb = _read(RUNBOOK)
-        self.assertIn('360', rb, 'runbook 没记「先下 360 选片」—— 会再串行拉 1080 卡半小时')
-        self.assertIn('并行', rb, 'runbook 没记 1080 要并行下')
-
-    def test_mixkit_channel_is_scripted_and_documented(self):
-        """2026-10-11：Mixkit 从「只能手工下」升级成有 fetch 脚本，且是 Agent 侧唯一通的源。
-
-        代码改了框架没跟 = ep009 那个老毛病，所以钉住四处：脚本在、源开关在、
-        两份文档都指向它、id 反查锁了 objectID（索引混装 video/sfx，不锁就误判「没有 1080」）。
-        """
-        self.assertTrue((ROOT / 'scripts' / 'fetch_mixkit.py').exists(),
-                        'fetch_mixkit.py 不见了')
-        self.assertIn('SRC=', _read(ROOT / 'scripts' / 'build_pool.sh'),
-                      'build_pool.sh 没有素材源开关 SRC')
-        for path in (RUNBOOK, SKILL):
-            self.assertIn('fetch_mixkit.py', _read(path),
-                          f'{path.name} 没指向 fetch_mixkit.py')
-        self.assertIn('objectID', _read(ROOT / 'scripts' / 'fetch_mixkit.py'),
-                      'fetch_mixkit.py 的按 id 反查没锁 objectID:"video-<id>"')
-
-    def test_skill_records_the_only_working_source(self):
-        """SKILL.md 只写「抓素材走 fetch_pexels/fetch_pixabay」是不够的 ——
-        那两个脚本要 API key,而 key 本机从没配过。文档必须说出当前能落地的路。"""
-        sk = _read(SKILL)
-        self.assertIn('PEXELS_API_KEY', sk, 'SKILL.md 没写明 Pexels/Pixabay 要 key(且现在没有)')
-        self.assertIn('Mixkit', sk, 'SKILL.md 丢了"存量 40 段全是 Mixkit"这条事实')
-
-    def test_runbook_records_pixabay_key_is_wired(self):
-        """key 落地是**运维结论**,不是代码变更 —— 不进 runbook 就只活在 Agent 记忆里
-        (联动表 #21/ep009 配音卡死的同款漏法)。"""
-        rb = _read(RUNBOOK)
-        for token in ('.pixabay_key', 'PIXABAY_API_KEY', 'volc_tts'):
-            self.assertIn(token, rb, f'runbook §4 没记 Pixabay key 已配(缺 {token})')
-
-    def test_source_fingerprint_recorded(self):
-        """存量 40 段素材查不到来源 id,但查得到**源**(ETI 指纹)。别写成"只能靠猜"。"""
-        for p in (RUNBOOK, ROOT / 'references' / 'style-pack.md'):
-            self.assertIn('ETI ISO Video Media Handler', _read(p),
-                          f'{p.name} 丢了 Mixkit 指纹,下次又要靠猜')
 
 
-class TestSourceDivisionDocumented(unittest.TestCase):
-    """2026-10-08：Pixabay 打通后，两个源同时在手 —— 「谁是主力、谁是备用、混不混用」必须成口径。
-
-    检查发现**代码层对「源」是零表达**：`assets.mjs` / `asset_ledger.py` / `commands.mjs`
-    里 0 处源名，所以这条口径只能靠文档 + 台账门兜住；而台账门本身只写在代码里没人会知道。
-    """
-
-    def test_source_roles_documented(self):
-        for p in (RUNBOOK, STYLE_PACK):
-            t = _read(p)
-            for token in ('Pixabay', 'Mixkit', 'Pexels'):
-                self.assertIn(token, t, f'{p.name} 的源分工少了 {token}')
-
-    def test_ledger_gate_is_documented_and_single_sourced(self):
-        """ep010 起「没入账」阻塞 —— 常量名要跟着文走，否则改一处漏一处。"""
-        for p in (RUNBOOK, SKILL, STYLE_PACK):
-            self.assertIn('LEDGER_EPOCH_EP', _read(p), f'{p.name} 没写台账门的单点常量')
-        self.assertIn('LEDGER_EPOCH_EP', _read(ASSETS), '台账门的定义处没了')
-        self.assertIn('没入账', _read(RUNBOOK))
-
-    def test_manual_intake_still_requires_ledger_row(self):
-        """手工入库仍然要自己补一行；但「Mixkit 没有脚本」这个前提已经作废（2026-10-11）。
-
-        这条原来钉的是「Mixkit 是唯一没有脚本的源（默认直链只有 720p）」。现在
-        `fetch_mixkit.py` 已就位、1080 直链可脚本化、入账由 `asset_ledger` 自动做 ——
-        前提变了就只留还成立的那一半（手工路径必须补台账，ep008/ep009 的病根），
-        同时把过时的那一半钉死，防止有人照旧文档绕回去手工下。
-        """
-        self.assertIn('手工入库（Mixkit 等）也照同一格式补一行',
-                      _read(ROOT / 'scripts' / 'asset_ledger.py'),
-                      'asset_ledger 不再教手工入库补行 —— 手工路径的台账门就没了')
-        rb = _read(RUNBOOK)
-        self.assertIn('fetch_mixkit.py', rb, 'runbook 还当 Mixkit 没有脚本')
-        self.assertIn('overviewData.video_1080_url', rb,
-                      'runbook 丢了「直链只能取索引原值」—— 按 id 拼路径会 403')
 
 
 class TestEpisodeParallelismDocumented(unittest.TestCase):
@@ -396,155 +298,8 @@ class TestEpisodeParallelismDocumented(unittest.TestCase):
         self.assertIn('关键路径是配音后端', _read(RUNBOOK), 'runbook 没说清关键路径是配音后端')
 
 
-class TestMaterialPoolDocumented(unittest.TestCase):
-    """2026-10-09 立：素材池（池子预取）+ fetch 的 --max-height。
-
-    病根：ep010 实测素材阶段 77 分钟里，纯网络下载只占约 9 分钟，
-    另外 ~68 分钟是「选片→抽帧判色→重下」的试错循环，而且每集重来一遍。
-    三条结论必须同时钉住，否则下次又会：① 每集现搜现下 ② 无脑下 4K 白烧带宽
-    ③ 用泛题材词搜池子、出料率 0~7% 却以为「包不行」。
-    """
-
-    def test_runbook_has_pool_section(self):
-        self.assertIn('素材池', _read(RUNBOOK), 'runbook 没有素材池章节')
-
-    def test_pool_does_not_break_single_use_rule(self):
-        """池子必须说清「不违反全片只用一次」—— 否则容易被当成「跨集复用」而弃用。"""
-        self.assertIn('不违反', _read(RUNBOOK),
-                      'runbook 没解释池子为什么不违反「每集素材全片只用一次」')
-
-    def test_max_height_is_wired_and_documented(self):
-        src = _read(ROOT / 'scripts' / 'fetch_pixabay.py')
-        self.assertIn('--max-height', src, 'fetch_pixabay.py 没加 --max-height')
-        self.assertIn('max_height', src, 'pick_file 没接 max_height')
-        self.assertIn('--max-height', _read(RUNBOOK), 'runbook 没写 --max-height')
-
-    def test_yield_depends_on_keyword_not_pack(self):
-        """实测结论：出料率由**关键词质量**决定 —— 防止下次用泛词搜、误判「这个包不行」。"""
-        rb = _read(RUNBOOK)
-        self.assertIn('出料率由关键词质量决定', rb, 'runbook 没记「出料率取决于关键词」')
-        self.assertIn('turquoise', rb, 'runbook 没给出高产出词示例')
-
-    def test_pool_ledger_is_separate_from_the_global_one(self):
-        """池子走自己的 POOL.md，不进全局台账 —— 防止污染跨集查重。"""
-        self.assertIn('POOL.md', _read(RUNBOOK), 'runbook 没写池子的独立台账')
-
-    def test_api_quota_is_the_real_bottleneck(self):
-        """2026-10-09 实测：建池子的瓶颈是 **API 额度**（100 请求/60s），不是带宽。
-
-        防复发：① 再想给 fetch 加「批量并发查元数据」（必 403）② 把 403 当成封号，
-        急着换 key 或停手（其实是限流，1 分钟自愈）。
-        """
-        rb = _read(RUNBOOK)
-        self.assertIn('100 请求/60s', rb, 'runbook 没写 Pixabay 的 API 额度上限')
-        self.assertIn('403', rb, 'runbook 没写超限的表现（403，且会自动恢复）')
-
-    def test_fetch_is_idempotent_and_auto_relogs(self):
-        """中断重跑必须安全：已下好+已入账 → 跳过且零 API；缺账 → 自动补账。
-
-        防复发：教用户「重跑要加 --force」—— 会白烧掉一整批已下的带宽。
-        """
-        rb = _read(RUNBOOK)
-        self.assertIn('别加 `--force`', rb, 'runbook 没写「中断重跑不要用 --force」')
-        self.assertIn('补账', rb, 'runbook 没写「缺账会自动补」')
-
-    def test_pool_has_a_one_command_builder(self):
-        """建池子必须有一条命令，否则每次都要人拼三段 shell 且容易漏参数。"""
-        self.assertTrue((ROOT / 'scripts' / 'build_pool.sh').exists(),
-                        'scripts/build_pool.sh 不见了')
-        self.assertIn('build_pool.sh', _read(RUNBOOK), 'runbook 没指向 build_pool.sh')
-
-    def test_api_quota_documented_in_the_download_speed_doc(self):
-        """额度约束要落在**调研文档**里（它才是「资源怎么来」的档），不能只活在 runbook 一份。"""
-        doc = ROOT / 'references' / '素材源速度调研.md'
-        self.assertTrue(doc.exists(), '素材源速度调研.md 不见了')
-        text = doc.read_text(encoding='utf-8')
-        self.assertIn('API 额度', text, '调研文档没写「API 额度才是真瓶颈」这节')
-        self.assertIn('403', text, '调研文档没记 403 这个实测现象')
 
 
-class TestPoolIntakeDocumented(unittest.TestCase):
-    """2026-10-09 立：素材入口收敛为「只从池子取」（`glm pool`）。
-
-    病根：素材以前有**两条入口** —— 每集现搜现下，或从上一集 `cp`（`glm status` 当时就这么教）。
-    后者是**跨集复用**的来源（画面撞车，且台账里看不出是谁拷的）。
-    五条结论必须同时钉住，否则下次又会：① 每集重新下载 ② 从上一集 cp 素材
-    ③ `glm pool` 只复制不记账（撞「没入账」阻塞）④ 台账整文件重写（两集并发静默丢账）
-    ⑤ 判据把池子行（入库集 = pool）当成「别的集用过的」而误报。
-    """
-
-    def test_pool_command_exists_and_is_registered(self):
-        self.assertTrue((ROOT / 'cli' / 'lib' / 'pool.mjs').exists(), 'cli/lib/pool.mjs 不见了')
-        self.assertIn('export function cmdPool', _read(CLI), 'commands.mjs 里没有 cmdPool')
-        self.assertIn('pool: production(cmdPool)', _read(ROOT / 'cli' / 'glm.mjs'),
-                      'glm.mjs 没注册 pool 命令')
-
-    def test_runbook_and_skill_point_to_the_pool_command(self):
-        self.assertIn('glm pool', _read(RUNBOOK), 'runbook 没写取素材的 glm pool 命令')
-        self.assertIn('glm pool', _read(SKILL), 'SKILL.md 没写 glm pool')
-
-    def test_status_no_longer_tells_you_to_cp_the_prev_episode(self):
-        """`glm status` 曾教 `cp <上一集>/*.mp4`（= 跨集复用来源），必须改成 glm pool。"""
-        src = _read(ROOT / 'cli' / 'glm.mjs')
-        self.assertNotIn("cp ${p || '<上一集>'}/*.mp4", src,
-                         'glm status 又回去教「从上一集 cp 素材」了')
-        self.assertIn('glm pool --n', src, 'glm status 的抢救提示没指向 glm pool')
-
-    def test_runbook_says_dont_cp_from_prev_episode(self):
-        self.assertIn('不要再从上一集', _read(RUNBOOK),
-                      'runbook 没明说「不要再从上一集 cp 素材」（书封是唯一例外）')
-
-    def test_runbook_documents_pool_depth_check(self):
-        """池深体检：总数达标 ≠ 够用 —— 2026-10-10 ep014 立。
-
-        ep014 撞的缺口：sea 池总数 **59 条 ≈ 达标**（`pool.mjs` 口径 ≥60，保证跨集间隔），
-        但 **fresh 且 ≥13s 的只有 4 条**，本集要 6 段正文 → 2 段被迫跨集复用。
-        护栏盯「结论 + 值」：runbook 要同时留下 ① 总数口径 **60 条/pack**
-        ② 「fresh 且够长」这第二层体检 ③ 其与正文段数的倍数关系。
-        """
-        rb = _read(RUNBOOK)
-        self.assertIn('60 条/pack', rb, 'runbook 缺池深总数口径 60 条/pack')
-        self.assertIn('fresh 且', rb, 'runbook 缺「fresh 且够长」这层体检（总数达标 ≠ 够用）')
-        self.assertIn('正文段数 × 2', rb, 'runbook 缺有效长料与正文段数的倍数关系')
-
-    def test_pool_row_is_not_counted_as_another_episode(self):
-        """池子行（入库集 = pool）不算「别的集用过」—— 否则每条从池子取的都是误报重复。"""
-        self.assertIn("!== 'pool'", _read(ASSETS), "assets.mjs 的跨集查重没排除 'pool'")
-
-    def test_pool_intake_writes_the_ledger_atomically(self):
-        """取素材必须**追加**写台账，不能整文件重写 —— 读-改-写 = 两集并发静默丢账。"""
-        src = _read(CLI)
-        body = src[src.index('export function cmdPool'):]
-        cut = body.find('\nexport function ')
-        if cut > 0:
-            body = body[:cut]
-        self.assertIn('appendFileSync', body, 'cmdPool 没把台账写成原子追加（防两集并发丢账）')
-        self.assertNotIn('writeFileSync(ledgerPath', body, 'cmdPool 又回去整文件重写台账了')
-
-    def test_pool_only_rule_has_a_judge_not_just_a_convention(self):
-        """2026-10-10 用户立规「制片只从池子里取」—— 光有 `glm pool` 没有判据 = 拦不住任何东西
-        （ep011 就是实例：池子建好了，这集还是逐条直抓，当时没有任何机器会说话）。"""
-        assets = _read(ASSETS)
-        self.assertIn('export const POOL_EPOCH_EP', assets, 'assets.mjs 里没有 POOL_EPOCH_EP 分界常量')
-        self.assertIn('poolNames', assets, 'auditAssets 没接 poolNames 入参（第 6 条判据没落）')
-        self.assertIn('export function poolClipNames', _read(ROOT / 'cli' / 'lib' / 'pool.mjs'),
-                      'pool.mjs 里没有 poolClipNames 取值端')
-        self.assertIn('poolClipNames()', _read(CLI), 'cmdCheck 没接池子溯源判据（⑤d 没跑）')
-        self.assertIn('POOL_EPOCH_EP', _read(CLI), 'cmdCheck 的报数没引用分界常量')
-
-    def test_fetch_docstring_no_longer_teaches_direct_download_into_an_episode(self):
-        """`fetch_pixabay.py` 的示例曾教 `-o ../episodes/ep007/visual/clips` ——
-        那正是「只从池子取」要堵的老路，判据落地后文档还在教 = 下一个 agent 照着做。"""
-        src = _read(ROOT / 'scripts' / 'fetch_pixabay.py')
-        self.assertNotIn('-o ../episodes/', src,
-                         'fetch_pixabay.py 又在教「直抓到某集」—— 每集取素材只走 glm pool')
-        self.assertIn('--episode pool', src, '建池示例没带 --episode pool（入库集语义：pool = 还在池中）')
-
-    def test_build_pool_no_longer_tells_you_to_cp_into_the_episode(self):
-        """建池脚本的收尾提示曾教「cp 进 episodes/epNNN/visual/clips/」—— 绕过 glm pool。"""
-        src = _read(ROOT / 'scripts' / 'build_pool.sh')
-        self.assertNotIn('cp 进 episodes/', src, 'build_pool.sh 又在教「手工 cp 素材进集」')
-        self.assertIn('glm pool', src, 'build_pool.sh 收尾没指向 glm pool')
 
 
 class TestPublishTitleCarriesBookName(unittest.TestCase):
@@ -621,7 +376,7 @@ class TestOpeningHookEvidenceDocumented(unittest.TestCase):
         或带「撤/旧版/初版/不存在/升格」字样，规则句不会长这样。
         """
         rules = _read(RULES)
-        self.assertIn('不做账号级固定', rules,
+        self.assertIn('不固定句式', rules,
                       'writer-rules 丢了「开场句式不做账号级固定」这条正向口径')
         allowed = ('撤', '旧版', '初版', '不存在', '升格', '~~', '> ', '不作为全账号固定')
         for path in (RULES, OPENING_DOC, TEXT):
@@ -743,8 +498,8 @@ class TestEp010ArchFixesDocumented(unittest.TestCase):
         self.assertIn('dissolve_s: 1.2', _read(PROJECT),
                       'EPISODE_DEFAULTS.visual 里不是 dissolve_s: 1.2(0.8 是 ep003/004 的旧值,不是现役值)')
         cli = _read(CLI)
-        self.assertGreaterEqual(cli.count('EPISODE_DEFAULTS.visual.dissolve_s'), 3,
-                                'dissolve_s 的缺省没全量改走 EPISODE_DEFAULTS(应 ≥3:组装 / 段长 / 输出)')
+        self.assertGreaterEqual(cli.count('EPISODE_DEFAULTS.visual.dissolve_s'), 2,
+                                '组装与输出应读取统一溶解默认，交付说明不重复推算')
         # ⚠️ 只在**代码行**里查硬编码(跳过 `//` 注释行):
         #    注释里引用旧写法是**纠错证据**,拿它判红等于"护栏把自己的纠错引用一起判红"
         #    —— 这个坑 2026-10-09 当天踩过两次(另一处是 tail_silence_s 的 `2.0` 禁词)。
@@ -930,20 +685,16 @@ class TestCoverCardSingleSource(unittest.TestCase):
         for f, label in ((CLI, 'commands.mjs（开场/识别段）'), (self.COVER, 'cover.mjs')):
             self.assertIn('BOOK_CARD', _read(f), f'{label} 没引用 BOOK_CARD')
 
-    def test_default_style_is_book_and_both_kept(self):
-        """默认必须是 book（用户裁决）；footage 留着当"这本抓不到书封"的回退，别顺手删。"""
-        t = _read(self.COVER)
-        m = re.search(r'DEFAULT_COVER_STYLE\s*=\s*[\'"]([a-z]+)[\'"]', t)
-        self.assertIsNotNone(m, 'cover.mjs 没有 DEFAULT_COVER_STYLE —— 默认版式没法查')
-        self.assertEqual('book', m.group(1), '默认封面版式必须是 book（2026-10-10 用户裁决）')
-        styles = re.search(r'COVER_STYLES\s*=\s*\[([^\]]*)\]', t)
-        self.assertIsNotNone(styles, 'cover.mjs 没有 COVER_STYLES')
-        for s in ('book', 'footage'):
-            self.assertIn(s, styles.group(1), f'COVER_STYLES 缺 {s}')
+    def test_default_style_is_frame_and_legacy_kept(self):
+        text = _read(self.COVER)
+        self.assertIn('DEFAULT_COVER_STYLE = EPISODE_DEFAULTS.publish.cover_style', text)
+        self.assertIn("cover_style: 'video-frame'", _read(PROJECT))
+        for style in ('video-frame', 'book', 'footage'):
+            self.assertIn(style, text)
 
-    def test_runbook_records_both_styles(self):
+    def test_runbook_records_frame_workflow_and_legacy_boundary(self):
         rb = _read(RUNBOOK)
-        for token in ('--style book', '--style footage', 'BOOK_CARD'):
+        for token in ('video-frame', '--candidates', '--at-v', '--at-h', 'cover-design.md', '存量集兼容book'):
             self.assertIn(token, rb, f'runbook §13 缺 {token}')
 
 
@@ -1089,23 +840,7 @@ class TestAccountColorBaseline(unittest.TestCase):
         self.assertNotIn("gradeChain('film-faded')", cover,
                          '封面还在写死 film-faded —— 基线一换频道页就和视频两个色')
 
-    def test_docs_and_template_carry_the_baseline(self):
-        """⑤ runbook / 模板 / style-pack 都要有色域基线的足迹,否则下一集照旧选错素材。"""
-        for f, label, kws in (
-            (RUNBOOK, 'runbook §4', ('150~190', '亮青绿', 'COLOR_BASELINE')),
-            (TEMPLATE, 'episode-template.yaml', ('faded-film-teal', 'film-faded-teal')),
-            (STYLE_PACK, 'style-pack.md', ('150~190', 'COLOR_BASELINE', '母题包')),
-            (SKILL, 'SKILL.md', ('faded-film-teal', 'COLOR_BASELINE')),
-        ):
-            t = _read(f)
-            missing = [k for k in kws if k not in t]
-            self.assertEqual([], missing, f'{label} 缺色域基线关键词:{missing}')
 
-    def test_runbook_records_the_material_pitfalls(self):
-        """抓 15 条实测出的两条坑,不写进 runbook 下一个还会踩(只按'海'搜 → 一半是日落)。"""
-        rb = _read(RUNBOOK)
-        for token in ('sunset', '亮青绿'):
-            self.assertIn(token, rb, f'runbook §4 缺选材坑关键词 {token}')
 
 
 if __name__ == '__main__':
@@ -1131,7 +866,7 @@ class TestStylePackLayerNumbering(unittest.TestCase):
               ROOT / 'cli' / 'lib' / 'assets.mjs']
 
     # 「第 3 层第 N 条」必须仍然指这些规则（引用方注释里写的就是这两条）
-    ANCHORS = {(3, 1): '1080', (3, 2): '5 段'}
+    ANCHORS = {(3, 1): '1080', (3, 2): 'visual.mode'}
 
     def _layer_section(self, t, n):
         seg = t.split('## 第 %d 层' % n, 1)
@@ -1144,20 +879,11 @@ class TestStylePackLayerNumbering(unittest.TestCase):
         for n in (1, 2, 3):
             self.assertIn('## 第 %d 层' % n, t, '缺第 %d 层标题' % n)
         # 节首要按同一套层号说事（旧写法是"上层/中层/下层"）
-        for kw in ('第 1 层 观感基线', '第 2 层 母题包', '第 3 层 素材准入清单'):
+        for kw in ('第 1 层 观感基线', '第 2 层 检索分类', '第 3 层 素材准入清单'):
             self.assertIn(kw, t, '节首的三层定义没跟标题对齐：%s' % kw)
         self.assertNotIn('中层是**账号级色域基线**', t,
                          '节首又把色域单独算一层了 —— 与第 1 层 1b 的归属冲突')
 
-    def test_no_stale_reference_to_the_old_layer_two(self):
-        """第 2 层开头那句必须说「色温上收到第 1 层」：色温归第 1 层，第 2 层只管拍什么。
-
-        只查第 2 层那一节 —— 节首的修正说明里**引用**了旧说法，那是记账不是口径。
-        """
-        t = _read(STYLE_PACK)
-        seg = self._layer_section(t, 2)
-        self.assertIn('上收到**第 1 层', seg, '第 2 层没把色温指回第 1 层 1b')
-        self.assertNotIn('上收到第 2 层', seg)
 
     def test_cited_items_still_are_the_cited_rules(self):
         """引用方写「第 3 层第 1 条」的地方，第 3 层第 1 条必须还是那条规则。"""
@@ -1229,67 +955,8 @@ class TestSelectionPrecheck(unittest.TestCase):
             self.assertIn('--no-color-gate', s, f'{f.name} 缺总开关')
             self.assertIn('no_color_gate', s.replace('-', '_'))
 
-    def test_warm_tag_rule_is_in_code_not_only_doc(self):
-        """2026-10-09 实测「搜海不带 sunset 也会捞到日落」—— 这条得能机器执行。"""
-        g = _read(self.GATE)
-        self.assertIn('WARM_TAGS', g)
-        for tag in ('sunset', 'dusk', 'twilight'):
-            self.assertIn(tag, g, '暖橙标签规则缺 %s' % tag)
-
-    def test_docs_and_template_carry_the_precheck(self):
-        """⑤ 跑一集只读 runbook —— 前置判据不在那儿，下一集还是"先下载再被 check 判红"。"""
-        for f, kw in ((RUNBOOK, 'glm color'), (SKILL, 'glm color'),
-                      (TEMPLATE, 'glm color'), (STYLE_PACK, 'color_gate.py'),
-                      (RUNBOOK, 'color_gate.py')):
-            self.assertIn(kw, _read(f), f'{f.name} 没写「{kw}」')
 
 
-class TestMotifPackIsConfig(unittest.TestCase):
-    """母题包（style-pack 第 2 层）从"纯文档"升成一等配置（2026-10-09）。
-
-    此前代码里对它的引用**全是注释**，所以两件事机器答不了：
-    ① 这一集按哪个包选的片（FEEDBACK 想按包看效果没数据）；
-    ② 包与账号色域基线冲突（土黄/青蓝进不了窗口）没人在出片前说。
-    """
-
-    def test_packs_defined_once(self):
-        p = _read(PROJECT)
-        self.assertIn('export const MOTIF_PACKS', p, 'MOTIF_PACKS 不在（口径唯一出处）')
-        # 2026-10-09 改口径：账号身份是**色域窗口（150~190°）+ 治愈感**，不是"海"这个题材。
-        # 所以这些"青绿·治愈"包**同级并列**（旧写法把 sea 当唯一基线、其余分等级，
-        # 等于把"约束的一个实例"当成了约束本身）。
-        for k in ('sea', 'water', 'mist', 'bamboo', 'meadow', 'forest', 'tea'):
-            self.assertIn("%s:" % k, p, 'MOTIF_PACKS 缺治愈包 %s' % k)
-        # 出局两包必须还在：删了它们，"用出局包选片"就从"提醒"跌成"未知包"，判据反而漏
-        for k in ('urban', 'rural'):
-            self.assertIn("%s:" % k, p, 'MOTIF_PACKS 缺出局包 %s' % k)
-        # 反向判据：旧分级制的 `lyric`（"海池不够时顶上"的补位包）不许复活
-        self.assertNotIn('lyric', p, 'MOTIF_PACKS 又出现旧包 lyric —— 那是被推翻的"海+补位"分级制')
-        self.assertNotIn('export const MOTIF_PACKS', _read(ASSETS),
-                         'assets.mjs 又抄了一份包清单 —— 两处必漂')
-
-    def test_every_pack_is_documented_in_the_style_pack(self):
-        """① 口径在代码、菜单在文档 —— 两个清单必须是同一批，否则选材的人照着一份漂过的文档走。"""
-        p, sp = _read(PROJECT), _read(STYLE_PACK)
-        i = p.index('export const MOTIF_PACKS')
-        block = p[i:p.index('\n};', i)]
-        ids = re.findall(r'^\s{2}(\w+):', block, re.M)
-        self.assertGreaterEqual(len(ids), 9, 'MOTIF_PACKS 表被改坏了')
-        missing = [k for k in ids if '### %s ·' % k not in sp]
-        self.assertEqual([], missing, '这些包在 style-pack.md 第 2 层没有小节（菜单漂了）：%s' % missing)
-
-    def test_new_episode_defaults_to_the_baseline_pack(self):
-        self.assertIn("motif_pack: 'sea'", _read(PROJECT),
-                      'EPISODE_DEFAULTS 没给母题包默认值 —— 新集等于没声明')
-
-    def test_check_runs_the_pack_judge(self):
-        cli = _read(CLI)
-        self.assertIn('auditMotifPack', cli, 'glm check 没接母题包判据')
-        self.assertIn('export function auditMotifPack', _read(ASSETS))
-
-    def test_template_and_docs_carry_it(self):
-        self.assertIn('motif_pack: sea', _read(TEMPLATE), '新集模板没带 motif_pack')
-        self.assertIn('visual.motif_pack', _read(RUNBOOK), 'runbook 没写这个字段')
 
 
 class TestEpisodeCleanupDocumented(unittest.TestCase):
@@ -1568,3 +1235,64 @@ class TestHookLengthFlashCouplingDocumented(unittest.TestCase):
         self.assertIn('#37', doc, 'opening-hooks.md 没指向 runbook 联动表')
         # 分母敏感：改正文长度也会把钩子占比拉破线（ep017/018 掉到 7.5% 的真正成因）
         self.assertIn('分母敏感', doc, 'opening-hooks.md 没写「钩子占比分母敏感」这条')
+
+
+class TestWritingPolicyEntries(unittest.TestCase):
+    """当前写作入口应引用同一规则，禁止残留互斥的强制槽位。"""
+
+    def test_entrypoints_link_the_writing_rules(self):
+        for path in (SKILL, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW):
+            text = path.read_text(encoding='utf-8')
+            self.assertIn('writer-rules.md', text, path.name)
+
+    def test_active_guidance_does_not_restore_removed_gates(self):
+        paths = [RULES, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW, RUNBOOK,
+                 SKILL, TEMPLATE, ROOT / 'assets/writing-pack-manifest.md']
+        forbidden = [r'≥4\s*处', r'至少四处', r'认知槽\s*≥1', r'认知槽.{0,12}=\s*error',
+                     r'末句必须收在', r'最后一句必须收在', r'末拍要有["“]你',
+                     r'藏/赞.{0,8}0\.80%', r'29\s*倍']
+        for path in paths:
+            text = path.read_text(encoding='utf-8')
+            for pattern in forbidden:
+                self.assertNotRegex(text, pattern, f'{path.name}: {pattern}')
+
+    def test_advisory_policy_and_metric_denominators_are_explicit(self):
+        rules = RULES.read_text(encoding='utf-8')
+        self.assertIn('原文占比目标50%以上', rules)
+        self.assertIn('仅作编辑建议', rules)
+        self.assertIn('不规定引文处数', rules)
+        self.assertIn('认知', rules)
+        self.assertIn('可选材料', rules)
+        self.assertIn('收藏/点赞', rules)
+        self.assertIn('收藏/播放', rules)
+        self.assertIn('不能直接比较', rules)
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class TestMaterialProductionContract(unittest.TestCase):
+    def test_entrypoints_route_to_maintained_material_instructions(self):
+        for file in (SKILL, RUNBOOK, STYLE_PACK):
+            self.assertIn('quark-material-spec.md', _read(file))
+        self.assertIn('material_source: quark', _read(TEMPLATE))
+
+    def test_removed_pool_requirement_is_not_reintroduced(self):
+        for file in (SKILL, RUNBOOK, STYLE_PACK, CLI, ASSETS):
+            for phrase in ('只从池子取', '一集锁一个包', '逐集轮换', '符合这本书的气质'):
+                self.assertNotIn(phrase, _read(file))
+
+    def test_quark_reference_contains_no_private_nodes_or_paths(self):
+        text = _read(ROOT / 'references' / 'quark-material-spec.md')
+        self.assertNotRegex(text, r'/Users/|file://|[0-9a-f]{32}|pan\.quark\.cn/s/')
+
+    def test_quark_session_fallback_is_share_direct(self):
+        spec = _read(ROOT / 'references' / 'quark-material-spec.md')
+        runbook = _read(RUNBOOK)
+        skill = _read(SKILL)
+        for phrase in ('mode: share', 'GLM_QUARK_CONFIG', 'SESSION', '不读 cookie', '不自动换素材源'):
+            self.assertIn(phrase, spec)
+        self.assertIn('mode: share', runbook)
+        self.assertIn('GLM_QUARK_CONFIG', runbook)
+        self.assertIn('share_url', skill)

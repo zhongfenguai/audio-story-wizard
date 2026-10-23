@@ -1,5 +1,6 @@
 """下载完整性与入账边界回归，不访问外部素材站。"""
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import media_download
 import fetch_mixkit
+import fetch_pixabay
 
 
 class Response(io.BytesIO):
@@ -21,6 +23,38 @@ class Response(io.BytesIO):
 
 
 class TestMediaDownload(unittest.TestCase):
+    def test_byte_budget_rejects_declared_and_chunked_overflow_without_replacing_final(self):
+        for headers in ({'Content-Length': '6'}, {}):
+            with self.subTest(headers=headers), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / 'clip.mp4'
+                out.write_bytes(b'valid')
+                with patch.object(media_download.urllib.request, 'urlopen', return_value=Response(b'abcdef', headers=headers)):
+                    with self.assertRaisesRegex(IOError, '字节预算'):
+                        media_download.download('https://example.test/clip', out, max_bytes=5)
+                self.assertEqual(out.read_bytes(), b'valid')
+
+    def test_search_keeps_sunset_tags_for_palette_measurement(self):
+        args = SimpleNamespace(query='sunset', limit=1, min_duration=0,
+                               min_height=1080, max_height=0, allow_low_res=False,
+                               no_color_gate=False, allow_restricted=False,
+                               orientation='all', check_color=True)
+        video = {'id': 7, 'itemId': 7, 'tags': 'sunset, golden hour', 'duration': 12,
+                 'pageURL': 'https://example.test/video', 'licenseType': 'free',
+                 'videos': {'medium': {'url': 'https://example.test/clip', 'width': 1920,
+                                        'height': 1080, 'thumbnail': 'https://example.test/thumb'}}}
+        with patch.object(fetch_pixabay, '_api_key', return_value='fixture'), \
+             patch.object(fetch_pixabay, '_get', return_value=json.dumps({'hits': [video]}).encode()), \
+             patch.object(fetch_pixabay, 'precheck', return_value=(True, '通过')) as precheck, \
+             redirect_stdout(io.StringIO()):
+            fetch_pixabay.search(args)
+        precheck.assert_called_once()
+        with patch.object(fetch_mixkit, '_algolia', return_value={'hits': [video], 'nbPages': 1}), \
+             patch.object(fetch_mixkit, '_hit_1080', return_value=('url', 12, 'page', 'thumb', ['sunset'])), \
+             patch.object(fetch_mixkit, 'precheck', return_value=(True, '通过')) as precheck, \
+             redirect_stdout(io.StringIO()):
+            fetch_mixkit.search(args)
+        precheck.assert_called_once()
+
     def test_complete_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'clip.mp4'

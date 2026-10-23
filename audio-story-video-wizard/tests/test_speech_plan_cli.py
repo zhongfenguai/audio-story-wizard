@@ -1,6 +1,5 @@
 """隔离合成后端验证生产命令的计划、缓存和字幕契约。"""
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -8,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_cli_production import GLM, make_project, run_glm
+from test_cli_production import GLM, ROOT, make_project, run_glm
+from tts_fixture import install_tts_fixture
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('node'), '需要 ffmpeg 和 node')
@@ -25,45 +25,7 @@ class TestSpeechPlanCLI(unittest.TestCase):
                              ['advance', '--to', stage, '--closing-status', '已确认']]:
                     result = run_glm(args, project)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            wrapper = Path(temp) / 'test-tts-python'
-            wrapper.write_text('#!' + sys.executable + '\n' + '''
-import array, importlib.util, io, json, math, os, sys, wave
-from pathlib import Path
-if sys.argv[1] == '-c':
-    exec(sys.argv[2])
-    raise SystemExit(0)
-path = Path(sys.argv[1])
-sys.path.insert(0, str(path.parent))
-spec = importlib.util.spec_from_file_location('fixture_tts', path)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-module.health = lambda: {'version': 'fixture', 'device': 'cpu'}
-module.check_budget = lambda: None
-module.generation_context = lambda api, profile: {'engine': 'fixture', 'revision': 'one'}
-class FixtureChecker:
-    def __init__(self, api):
-        self.policy = 'fixture'
-    def close(self):
-        pass
-    def check(self, wav, text, key, cache_dir):
-        return {'status': 'pass', 'heard': text, 'expected': text,
-                'wav_sha256': module.file_hash(wav), 'policy': 'fixture'}
-module.ContentChecker = FixtureChecker
-def synth(text, *args, **kwargs):
-    with open('.synth-calls', 'a') as target:
-        target.write(json.dumps(text, ensure_ascii=False) + '\\n')
-    buffer = io.BytesIO()
-    samples = array.array('h', [int(12000 * math.sin(2 * math.pi * 220 * i / 24000)) for i in range(24000)])
-    with wave.open(buffer, 'wb') as target:
-        target.setnchannels(1); target.setsampwidth(2); target.setframerate(24000)
-        target.writeframes(samples.tobytes())
-    return buffer.getvalue()
-module.synth = synth
-sys.argv = sys.argv[1:] + ['--cache-dir', str(Path.cwd() / 'raw-cache')]
-module.main()
-''')
-            wrapper.chmod(0o755)
-            env = {**os.environ, 'TTS_PYTHON': str(wrapper)}
+            env = install_tts_fixture(temp)
 
             def voice():
                 result = subprocess.run(['node', str(GLM), 'voice'], cwd=project,
@@ -113,11 +75,42 @@ module.main()
             self.assertEqual([(cue['start'], cue['end'], cue['unit_id']) for cue in subtitles],
                              [(cue['start'], cue['end'], cue['unit_id']) for cue in changed])
             previous_subtitle = subtiming.read_bytes()
-            config.write_text(config.read_text().replace('clause_gap: 0.45', 'clause_gap: 0.2'))
+            audit_script = ROOT / 'scripts/audit_voice_acceptance.py'
+            audit = subprocess.run([sys.executable, str(audit_script), temp],
+                                   capture_output=True, text=True, check=True)
+            self.assertIn('全部最新', audit.stdout)
+            # 同一语义计划下改变生成和后处理参数，必须阻止旧配音进入字幕。
+            baseline = config.read_text()
+            clips = project / 'visual/clips'
+            clips.mkdir(parents=True, exist_ok=True)
+            (clips / 'fixture.mp4').write_bytes(b'not probed before the voice gate')
+            for args in [['advance', '--to', 'VISUAL'],
+                         ['advance', '--to', 'VISUAL', '--closing-status', '已确认']]:
+                result = run_glm(args, project)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for before, after in [('speed: 0.9', 'speed: 1.2'),
+                                  ('profile_id: fixture-speech-plan', 'profile_id: another-fixture'),
+                                  ('pause_threshold: 0.5', 'pause_threshold: 0.2'),
+                                  ('seed: 3', 'seed: 4'), ('guidance: 2', 'guidance: 3'),
+                                  ('num_step: 32', 'num_step: 48'),
+                                  ('engine: voicestudio', 'engine: edge')]:
+                config.write_text(baseline.replace(before, after))
+                result = run_glm(['subtitle'], project)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('配音生成配置或处理判据已变化', result.stdout + result.stderr)
+                self.assertEqual(subtiming.read_bytes(), previous_subtitle)
+                assembled = run_glm(['assemble'], project)
+                self.assertEqual(assembled.returncode, 1, assembled.stdout + assembled.stderr)
+                self.assertIn('配音生成配置或处理判据已变化', assembled.stdout + assembled.stderr)
+                self.assertFalse((project / 'renders/preview.pending.mp4').exists())
+            config.write_text(baseline.replace('clause_gap: 0.45', 'clause_gap: 0.2'))
             result = run_glm(['subtitle'], project)
             self.assertEqual(result.returncode, 1)
             self.assertIn('当前文稿或节奏配置不一致', result.stdout + result.stderr)
             self.assertEqual(subtiming.read_bytes(), previous_subtitle)
+            audit = subprocess.run([sys.executable, str(audit_script), temp],
+                                   capture_output=True, text=True, check=True)
+            self.assertIn('过期分集', audit.stdout)
 
 
 if __name__ == '__main__':

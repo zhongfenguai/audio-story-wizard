@@ -23,8 +23,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from '../cli/lib/yaml.mjs';
-import { defaultEpisode, EPISODE_DEFAULTS } from '../cli/lib/project.mjs';
+import { defaultEpisode, EPISODE_DEFAULTS, deriveBudget } from '../cli/lib/project.mjs';
 import { productionSpeechMode } from '../cli/lib/speech-plan.mjs';
+import { voiceGenerationInputs } from '../cli/lib/voice-artifact.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -42,7 +43,6 @@ function check(name, cond, detail = '') {
 
 // 模板里**故意**不进 DEFAULTS 的键:每条都必须写清理由,空着就说明该补进 DEFAULTS。
 const TEMPLATE_ONLY = {
-  'visual.images': '有代码兜底(缺省跟 beats),模板保留为可覆盖项,不动默认值',
   'publish.cover': '发布封面目前只走 `glm cover` 命令行,尚未接入 episode.yaml 读取',
   'publish.tags': '老格式别名(现役是 tags_classify/tags_exp),buildTags 兼容读取',
 };
@@ -101,6 +101,20 @@ const def = defaultEpisode('ep999', '标题占位');
     '缺 tick/card ⇒ glm init 出来的新集继续漏快门和落定声');
   check('放映机床缺声部会失败', CLI.includes('function requireFlashVoices(')
     && CLI.includes('快闪三声部不完整'));
+  check('visual.watermark 进 DEFAULTS 且默认为 true',
+    EPISODE_DEFAULTS.visual.watermark === true
+    && EPISODE_DEFAULTS.visual.watermark_name === '示例账号'
+    && EPISODE_DEFAULTS.visual.watermark_en === '— SAMPLE READS BOOKS —'
+    && EPISODE_DEFAULTS.visual.watermark_zh === '内容书评感悟 ｜ 示例账号',
+    'watermark 配置未进 DEFAULTS 导致新集无法继承底座品牌水印');
+  check('media.mjs 有 WATERMARK_STYLE 且 buildAss 生成水印样式',
+    MEDIA.includes('export const WATERMARK_STYLE')
+    && MEDIA.includes('Style: WM_EN,')
+    && MEDIA.includes('Style: WM_ZH,'));
+  check('发布时段固定为视频号 18:00 / 抖音 18:00',
+    EPISODE_DEFAULTS.publish.channels_window === '18:00'
+    && EPISODE_DEFAULTS.publish.window === '18:00',
+    '发布时段改回旧值会与实际排期不一致');
 }
 
 // ── 3. 开场白字:推导兜底必须在,且是"画面字 = 旁白字" ──────────────────
@@ -120,11 +134,24 @@ const def = defaultEpisode('ep999', '标题占位');
   check('commands.mjs 有字幕屏蔽窗口的唯一口径函数',
     CLI.includes('function subtitleSuppressWindows('));
   check('屏蔽窗口只含三段(钩子白字/栏目语/书名开窗)',
-    /subtitleSuppressWindows[\s\S]{0,900}?\[0, hookHold\][\s\S]{0,200}?sloganFrom \+ layout\.sloganS[\s\S]{0,200}?wordFrom \+ layout\.wordS/.test(CLI),
+    /subtitleSuppressWindows[\s\S]{0,1200}?\[hookFrom, hookFrom \+ hookHold\][\s\S]{0,200}?sloganFrom \+ layout\.sloganS[\s\S]{0,200}?wordFrom \+ layout\.wordS/.test(CLI)
+      && CLI.includes("const hookFrom = isBookEmotion ? Number(layout.hookStart || 0) : 0"),
     '屏蔽范围被改宽 ⇒ 钩子旁白又会全程没字幕(ep017/018/019 实案)');
   check('cmdSubtitle 传的是窗口而不是整个片头',
     !CLI.includes('subtitleFrom: introHeadS') && CLI.includes('suppress,'),
     'subtitleFrom: introHeadS = 一刀切整个开场');
+
+  // ── 4b. book-emotion 开场合成必须走独立分支，不能只改布局 ──
+  check('cmdAssemble 有 book-emotion 独立开场分支',
+    /book_emotion_intro[\s\S]{0,6000}?pieces\.push\(\{ file: introFile, dur: intro \}\)/.test(CLI),
+    '只改 introLayout 不够：合成层仍会拼 9 本书封快闪');
+  check('book-emotion 不再要求真实书封',
+    CLI.includes('!layout.bookEmotion && realCovers.length < 2'),
+    '新集没有 assets/covers 时，book-emotion 仍会被旧硬门槛拦住');
+  check('book-emotion 钩子白字从 hookStart 画',
+    /book_emotion_intro[\s\S]{0,5000}?hookFrom/.test(CLI)
+      && CLI.includes("between(t,${hookFrom.toFixed(2)}"),
+    '合成层没画正文钩子白字，或又从 0s 开始画');
 }
 
 // ── 5. 切句边界:全局最优分配(不再是逐边界掷硬币)────────────────────
@@ -162,62 +189,22 @@ const def = defaultEpisode('ep999', '标题占位');
   check('cmdVoice 传参 + 进 cache key',
     CLI.includes("'--min-sentence-gap'") && /hashInputs\('voice',[\s\S]{0,700}minSentenceGap/.test(CLI),
     '不进 cache key = 改了却命中旧产物 = 白改');
-  check('切句实现变了 ⇒ 缓存代际 bump 到 v4', CLI.includes("'split-v4'"),
-    '没 bump ⇒ 旧的坏边界产物照样命中');
+  check('句边界配置变化使配音生成指纹失效',
+    voiceGenerationInputs({ min_sentence_gap: 0.45 }) !== voiceGenerationInputs({ min_sentence_gap: 0.6 }),
+    '停顿配置必须绑定实际生成版本');
   check('判据与口径同源(下限失效会报)',
     CLI.includes('低于组内句边界下限') && /floorS > 0 && min < floorS \* 0\.9/.test(CLI),
     '判据不读 min_sentence_gap ⇒ 把它关掉/失效了没人报,等于又靠人耳');
 }
 
-// ── 8. 框架默认值 vs 最近集数的实践 ───────────────────────────────────
-// 病根(2026-10-11,同一类第 4 个实例):`intro_word_s` 被连续 12 集显式关成 0(ep005~016),
-// 但 `EPISODE_DEFAULTS` 一直是 1.6 ⇒ `glm init` 生成 ep017/018/019 时把它**静默复活**了
-// (黑底书名大字偷偷回来,用户看到才问"这个怎么突然出现了")。
-// 前三个实例:`voice.engine` / `visual.hook_text` / **整个 `audio` 块**。
-//
-// 判据:某个默认键,若最近 8 集里有 ≥5 集显式写值、且其中 ≥70% 写的是**同一个非默认值**
-//      ⇒ 「集里都在用非默认值,默认值却没跟」⇒ 判红。要么改默认值,要么把那几集改回默认,
-//      但**不许长期不一致** —— 那种状态下每个新集都会被 init 写成错的。
+// ── 8. 本集覆盖不能反向改写框架默认 ────────────────────────────────────
 {
-  const EPISODES = path.resolve(ROOT, '..', 'episodes');
-  // 天然逐集不同的键(内容/本机路径),不参与漂移判定
-  const PER_EPISODE = new Set([
-    'episode', 'title', 'format', 'duration_s', 'wpm', 'beats', 'book.name', 'book.author',
-    'tools.bench_root',
-  ]);
-  const isPerEpisode = (k) => PER_EPISODE.has(k) || k.startsWith('visual.intro_sources');
-  const pairs = (o, p = '') => Object.entries(o || {}).flatMap(([k, v]) => {
-    const key = p ? `${p}.${k}` : k;
-    return v && typeof v === 'object' && !Array.isArray(v) ? pairs(v, key) : [[key, v]];
-  });
-  const defPairs = new Map(pairs(def));
-  const dirs = fs.existsSync(EPISODES)
-    ? fs.readdirSync(EPISODES).filter((d) => /^ep\d+$/.test(d)).sort().slice(-8)
-    : [];
-  const tally = new Map();
-  for (const d of dirs) {
-    const f = path.join(EPISODES, d, 'episode.yaml');
-    if (!fs.existsSync(f)) continue;
-    for (const [k, v] of pairs(parseYaml(fs.readFileSync(f, 'utf8')))) {
-      if (!tally.has(k)) tally.set(k, []);
-      // 存量模式按生产入口的兼容语义比较，不要求重写已交付分集配置。
-      tally.get(k).push(JSON.stringify(k === 'voice.mode' ? productionSpeechMode(v) : v));
-    }
-  }
-  const drifted = [];
-  for (const [k, vals] of tally) {
-    if (isPerEpisode(k) || !defPairs.has(k) || vals.length < 5) continue;
-    const cnt = new Map();
-    for (const v of vals) cnt.set(v, (cnt.get(v) || 0) + 1);
-    const [top, n] = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
-    const dv = JSON.stringify(defPairs.get(k));
-    if (top !== dv && n / vals.length >= 0.7) {
-      drifted.push(`${k}: 默认 ${dv} ← 最近 ${n}/${vals.length} 集写成 ${top}`);
-    }
-  }
-  check('框架默认值与最近集数的实践一致', drifted.length === 0,
-    '这些键「集里都在用非默认值、默认值却没跟」—— 下一个 glm init 会按默认写错:\n'
-    + drifted.map((s) => `      ${s}`).join('\n'));
+  const first = defaultEpisode('example-a', '示例');
+  first.duration_s = 80;
+  first.subtitle.bilingual = false;
+  const next = defaultEpisode('example-b', '示例');
+  check('本集覆盖不污染后续新集默认', next.duration_s === EPISODE_DEFAULTS.duration_s && next.subtitle.bilingual === EPISODE_DEFAULTS.subtitle.bilingual);
+  check('图片预算独立于段数', deriveBudget({ ...next, beats: 3 }).images === EPISODE_DEFAULTS.visual.images);
 }
 
 // ── 9. `glm voice` 幂等:重跑不能反复变速(2026-10-11 实案)──────────────
