@@ -74,6 +74,13 @@ episodes/**/review/cover-test-*/
 audio-story-video-wizard/assets/bgm/candidates/*.mp3
 audio-story-video-wizard/assets/bgm/*.mp3
 
+# ---- 书版字体 ----
+# 24MB 单文件超出可稳定推送的体积，且是可公开再获取的 OFL 资源。
+# 补齐方式与校验值见 audio-story-video-wizard/assets/fonts/README.md。
+audio-story-video-wizard/assets/fonts/*.ttf
+audio-story-video-wizard/assets/fonts/*.otf
+audio-story-video-wizard/assets/fonts/*.ttc
+
 # ---- 本地工具与下载中转 ----
 # BaiduPCS-Go 二进制、待导入素材包：机器相关，不入库。
 .downloads/
