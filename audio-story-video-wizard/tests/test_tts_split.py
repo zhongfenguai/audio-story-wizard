@@ -50,11 +50,17 @@ class TestSplitSentences(unittest.TestCase):
         self.assertIn('[+0.5]', joined, f'留白哨兵被吃掉了:{sents}')
         self.assertIn('乙', joined)
 
-    def test_ep009_narration_has_no_empty_sentence(self):
-        """真实稿:修复前 19 句(含 2 个空句),修复后应 16 句且无空句。"""
-        narration = ROOT.parent / 'episodes' / 'ep009' / 'audio' / 'ep009.narration.txt'
+    def test_real_narration_has_no_empty_sentence(self):
+        """真实稿:修复前 19 句(含 2 个空句),修复后应 16 句且无空句。
+
+        稿子原件来自 2026-10-08 的 ep009《边城》。**不要指回分集目录** ——
+        2026-10-23 清理 ep003–ep010 时,这条测试因为找不到真实稿从 passed 变成
+        skipped(417→416),覆盖悄悄丢了。现固定为 tests/fixtures 下的夹具,
+        与分集生命周期解耦。
+        """
+        narration = ROOT / 'tests' / 'fixtures' / 'narration-regression.txt'
         if not narration.exists():
-            self.skipTest('没有 ep009 的 narration.txt')
+            self.skipTest('缺少夹具 tests/fixtures/narration-regression.txt')
         text = narration.read_text(encoding='utf-8')
         sents = self.vt.split_sentences(text)
         empty = [s for s in sents
