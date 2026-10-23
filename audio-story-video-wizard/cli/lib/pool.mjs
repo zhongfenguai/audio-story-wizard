@@ -1,24 +1,23 @@
-/**
- * 素材池 —— 「每集不再现搜现下，只从池子取」的执行端。
- *
- * 为什么单独一个模块（2026-10-09 用户拍板）：素材以前是**每集现搜现下**。
- * 实测一集素材阶段 77 分钟，其中纯下载只有 ~9 分钟，另外 68 分钟是
- * 「抽帧亲眼看 + 分类名和地域都会骗人 + 下完才发现时长不够 → 重下」的试错 ——
- * 那个循环**每集都在重做一遍**。改成预建池子后，每集只做「从本地挑几条」。
- *
- * 三条边界（别越）：
- *   1. 池子 = **候选库**，不是「同一条反复用」。跨集查重照旧生效（本模块 pick 里就是）。
- *   2. 池子素材入库时池子台账「入库集」列写 `pool`；被某集取用后**才**补全局台账一行
- *      （入库集 = epNNN）。判据必须把 `pool` 排除在「别的集」之外，否则每条都误报重复
- *      （`assets.mjs::auditAssets` 已同步）。
- *   3. 池子按**母题包**分目录（`assets/pool/<pack>/`）—— 一集锁一个包、逐集轮换。
- */
+/** 可选本地候选缓存：按质量选取、复制并记录来源；不决定书目、账号色域或新集取料路线。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import { SKILL_ROOT } from './project.mjs';
 import { parseLedger } from './assets.mjs';
 
 export const POOL_ROOT = path.join(SKILL_ROOT, 'assets', 'pool');
+
+const POOL_MEDIA = {
+  video: /\.mp4$/i,
+  image: /\.(jpe?g|png|webp)$/i,
+};
+
+function poolFiles(dir, kind) {
+  const re = POOL_MEDIA[kind];
+  if (!re) throw new Error(`未知池子媒体类型：${kind}`);
+  return fs.readdirSync(dir)
+    .filter((f) => re.test(f) && !(kind === 'image' && /_sheet\.png$/i.test(f)))
+    .sort();
+}
 
 /** 池子目录 / 池子台账（格式与全局台账完全一致，`parseLedger` 直接复用）。 */
 export function poolDir(pack) { return path.join(POOL_ROOT, String(pack)); }
@@ -30,13 +29,14 @@ export function poolLedger(pack) { return path.join(poolDir(pack), 'POOL.md'); }
  * `raw` 是 POOL.md 的**原始表格行**：取用时要把整行抄进全局台账，
  * 而 `parseLedger` 只解析了 4 列（丢了直链/页面/时长）—— 所以这里自己收整行。
  *
+ * @param {string} [o.kind]      'video'（默认）| 'image' —— 决定从池子里取哪种媒体
  * @returns {{entries: Array, missingLedger: string[], files: string[]}}
- *          entries[i] = {file, abs, id, width, height, raw}
+ *          entries[i] = {file, abs, id, width, height, raw, kind}
  */
-export function listPool(pack) {
+export function listPool(pack, { kind = 'video' } = {}) {
   const dir = poolDir(pack);
   if (!fs.existsSync(dir)) return { entries: [], missingLedger: [], files: [] };
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mp4')).sort();
+  const files = poolFiles(dir, kind);
   let text = '';
   try { text = fs.readFileSync(poolLedger(pack), 'utf8'); } catch { /* 没台账 = 全缺账 */ }
   const rows = parseLedger(text);
@@ -52,7 +52,7 @@ export function listPool(pack) {
   const missingLedger = [];
   for (const f of files) {
     const r = byFile.get(f);
-    if (r) entries.push({ file: f, abs: path.join(dir, f), id: r.id, width: r.width, height: r.height, raw: rawOf.get(f) || '' });
+    if (r) entries.push({ file: f, abs: path.join(dir, f), id: r.id, width: r.width, height: r.height, raw: rawOf.get(f) || '', kind });
     else missingLedger.push(f);
   }
   return { entries, missingLedger, files };
@@ -74,14 +74,15 @@ export function listPool(pack) {
  * @param {number} o.need        要几条
  * @param {string} o.ledgerText  全局台账正文（判断谁被用过）
  * @param {string} o.episode     本集集数（如 ep012）
- * @param {Set<string>} [o.exclude] 额外排除的文件名（本集 clips/ 里已有的）
+ * @param {string} [o.kind]      'video'（默认）| 'image'
+ * @param {Set<string>} [o.exclude] 额外排除的文件名（本集 clips/ 或 images/ 里已有的）
  * @param {(e: {file: string}) => boolean} [o.colorOk] 单条是否落在账号色域窗口；缺省 = 不判色
- * @param {(e: {abs: string}) => boolean} [o.durationOk] 单条片长是否够用；缺省 = 不限制
+ * @param {(e: {abs: string}) => boolean} [o.durationOk] 单条片长是否够用；缺省 = 不限制（图片不判时长）
  * @param {(e: object) => number} [o.hueOf] 素材色相；配合 maxSpread 控制整集跨度
  * @param {number} [o.maxSpread] 整集色相跨度上限
  */
-export function pickForEpisode({ pack, need, ledgerText = '', episode = '', exclude = new Set(), colorOk, durationOk, hueOf, maxSpread, fixedHues = [] }) {
-  const { entries, missingLedger, files } = listPool(pack);
+export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind = 'video', exclude = new Set(), colorOk, durationOk, hueOf, maxSpread, fixedHues = [] }) {
+  const { entries, missingLedger, files } = listPool(pack, { kind });
   // 源 id → 用过它的集（排除 `pool` 这个「还在池子里」的伪集）
   const usedBy = new Map();
   for (const r of parseLedger(ledgerText)) {
@@ -162,9 +163,10 @@ export function chooseFromPool({ fresh = [], reused = [], need = 0, hueOf, maxSp
 /**
  * 池级色域缓存 `assets/pool/<pack>/COLOR.json`。
  *
- * 为什么要缓存：色相要抽帧实测（一条 ~1s），而取料是每集都做的事。
+ * 为什么要有缓存：色相要抽帧实测（一条 ~1s），而取料是每集都做的事。
  * 缓存键 = 文件名，值带 size/mtime —— 文件被换过（同名重下）就重测，不拿旧数判新料。
- * 测不出色相的（抽帧失败/全片过暗）记 `null`，下次仍重测（别把坏帧永久钉死）。
+ * 测不出色相的（抽帧失败/全片过暗/黑白）记 `null`，下次仍重测（别把坏帧永久钉死）。
+ * 扫描**视频和摄影图**两种媒体：只为图片取料时也不能把视频的缓存条目清掉。
  *
  * @param {string} pack 母题包
  * @param {(abs: string) => (null | {hue:number,sat:number,value:number})} measure 注入的实测函数
@@ -176,7 +178,7 @@ export function poolColorCache(pack, measure) {
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* 首次 = 空缓存 */ }
   let files = [];
-  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.mp4')).sort(); } catch { return { cache, measured: 0 }; }
+  try { files = [...poolFiles(dir, 'video'), ...poolFiles(dir, 'image')].sort(); } catch { return { cache, measured: 0 }; }
   let dirty = false;
   let measured = 0;
   for (const f of files) {

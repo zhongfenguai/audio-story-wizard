@@ -11,15 +11,16 @@ import {
   SKILL_ROOT, STATE_FILE, PYTHON,
   findProjectRoot, statePath, readState, stateCommand, stageTable,
   defaultEpisode, loadEpisode, saveEpisode, deriveBudget, ensureDir, parseArgs,
-  detectBenchRoot, run, COLOR_BASELINE, confirmedStages, ttsPython,
+  detectBenchRoot, run, COLOR_BASELINE, confirmedStages, ttsPython, EPISODE_DEFAULTS, resolveColorBaseline,
 } from './lib/project.mjs';
 import { Cache, hashInputs, sha256 } from './lib/cache.mjs';
 import {
   cmdScript, cmdVoice, cmdVoiceAccept, cmdVisual, cmdSubtitle, cmdAssemble, cmdCheck, cmdRender, cmdFeedback, cmdCover,
-  cmdPool, nearestPrevEpisodeDir, voiceAcceptedUnits,
+  cmdPool, nearestPrevEpisodeDir, voiceAcceptedUnits, cmdQuark,
 } from './lib/commands.mjs';
+import { cmdBgm } from './lib/bgm.mjs';
 import { cmdRun } from './lib/pipeline.mjs';
-import { MIN_CLIP_COUNT, measureColor, colorVerdict } from './lib/assets.mjs';
+import { visualPlan, measureColor, colorVerdict } from './lib/assets.mjs';
 import { ffmpegBin } from './lib/media.mjs';
 
 const MOBILE_UA =
@@ -66,11 +67,11 @@ function loadEpisodeOrDie(root) {
 
 function cmdInit(args) {
   const dir = args.positional[0];
-  if (!dir) fail('用法: glm init <项目文件夹> --title "<标题>" [--duration 54] [--host dsh]');
+  if (!dir) fail('用法: glm init <项目文件夹> --title "<标题>" [--duration 65] [--host dsh]');
   const title = args.flags.title;
   if (!title) fail('--title 必填(会写进 PROJECT_STATE.json 与 episode.yaml)');
   const host = args.flags.host || 'dsh';
-  const duration = Number(args.flags.duration || 54);
+  const duration = Number(args.flags.duration ?? EPISODE_DEFAULTS.duration_s);
   if (!Number.isFinite(duration) || duration <= 0) fail('--duration 必须是大于 0 的有限数字');
   const target = path.resolve(dir);
 
@@ -94,7 +95,7 @@ function cmdInit(args) {
   ok(`项目已建:${target}`);
   console.log(`  状态机     ${display(path.join(target, STATE_FILE))}`);
   console.log(`  生产参数   ${display(episodeFile)}`);
-  console.log(`  预算        ${budget.duration_s}s / ${budget.char_budget} 字 ±10% / ${budget.beats} 节拍 / ${budget.images} 张底图`);
+  console.log(`  预算        ${budget.duration_s}s / ${budget.char_budget} 字 ±10% / 段数参考 ${budget.beats} / 图片预算 ${budget.images} 张`);
   if (saved.tools.bench_root) {
     console.log(`  对标工具   ${saved.tools.bench_root}`);
   } else {
@@ -136,6 +137,10 @@ function cmdStatus(args) {
     console.log(C.dim('\n  本集预算:'));
     console.log(`    ${b.duration_s}s · ${b.char_budget} 字 · ${b.beats} 节拍 · 每拍 ${b.beat_seconds}s · 每张底图 ${b.image_seconds}s · 字幕约 ${b.subtitle_cues_estimate} 句`);
     if (episode.book && episode.book.name) console.log(`    挂靠 《${episode.book.name}》 ${episode.book.author || ''}`);
+    if (episode.publish?.cover_style === 'video-frame') {
+      const frames=episode.publish.cover_frames || {};
+      console.log(`    封面从当前视频选帧：竖版 ${frames.vertical?.at ?? '未选'} / 横版 ${frames.horizontal?.at ?? '未选'} 秒`);
+    }
     for (const w of b.warnings) console.log(C.yellow(`    ⚠ ${w}`));
   }
 
@@ -146,41 +151,11 @@ function cmdStatus(args) {
     for (const item of acceptedVoice) console.log(C.dim(`    ${item.unit_id} · ${item.reason}`));
   }
 
-  // 2026-10-04:项目级资产不跨集共享 —— 开新集时这两个目录是空的,曾导致 ep004 静默降级
-  // (退回生图 / 快闪转场消失)。这里让 status 一眼看见,不靠记忆。
-  const cnt = (d, exts) => (fs.existsSync(d)
-    ? fs.readdirSync(d).filter((f) => exts.some((e) => f.toLowerCase().endsWith(e))).length
-    : 0);
-  const nClips = cnt(path.join(root, 'visual', 'clips'), ['.mp4', '.mov']);
-  const nAi = cnt(path.join(root, 'visual', 'ai'), ['.jpg', '.jpeg', '.png', '.webp']);
-  const nCovers = cnt(path.join(root, 'assets', 'covers'), ['.jpg', '.jpeg', '.png', '.webp']);
-  const minClips = Number(episode?.visual?.min_clip_count ?? MIN_CLIP_COUNT);
-  const okClip = nClips >= minClips;
-  const okCover = nCovers >= 2;
-  // 画面素材走实拍(clips)。静态图(AI 意境图)仅兜底 —— 2026-10-04 定案:静态图画面不流动。
-  const okVisual = okClip || nAi > 0;
-  console.log(C.dim('\n  项目级资产(不跨集共享,开新集必须重新准备):'));
-  console.log(`    ${okClip ? C.green('✓') : C.red('✗')} 实拍素材 ${nClips} 段(需 ≥${minClips},**正文主线**)  visual/clips/`);
-  if (nAi) {
-    console.log(`    ${C.dim('·')} AI 意境图 ${nAi} 张(**已停用**,仅兜底)  visual/ai/`
-      + C.yellow('  ⚠ 静态图画面不流动:每 5.9s 一换 + 67% 时间静止,观感"过于紧凑、像翻 PPT"'));
-  }
-  console.log(`    ${okCover ? C.green('✓') : C.yellow('✗')} 书封 ${nCovers} 张(需 ≥2)     assets/covers/`);
-  if (!okVisual || !okCover) {
-    const tips = [];
-    if (!okVisual) {
-      // 🔴 2026-10-09 改：原来这里教 `cp <上一集>/*.mp4` —— 那是**跨集复用**的来源
-      //（画面撞车 + 台账查不出），跟「只从池子取」直接冲突。素材正路是 glm pool。
-      const pack = String(episode?.visual?.motif_pack || 'sea');
-      tips.push(`    glm pool --n ${minClips}      # 从素材池取(assets/pool/${pack}/,母题包 ${pack})`);
-    }
-    if (!okCover) {
-      const p = nearestPrevEpisodeDir(root, path.join('assets', 'covers'));
-      tips.push(`    cp ${p || '<上一集>'}/*.jpg assets/covers/`);
-    }
-    console.log(C.yellow('    抢救命令(书封可跨集复用;素材按新书重新生成/挑选):'));
-    console.log(C.yellow(tips.join('\n')));
-  }
+  const inv = visualPlan(root, episode);
+  console.log(C.dim('\n  项目级资产:'));
+  console.log(`    ${inv.ok ? C.green('✓') : C.red('✗')} ${inv.mode || '待选模式'} · 实拍 ${inv.clips.length} 段 / 摄影图 ${inv.images.length} 张 / AI 图 ${inv.ai.length} 张 / 书封 ${inv.covers.length} 张`);
+  for (const issue of inv.errors) console.log(C.yellow(`    ${issue}`));
+  if (!inv.ok) console.log(C.dim(`    glm visual 自动从夸克按需准备素材；glm visual --dry-run 查看缺口和预算`));
 
   const missing = [];
   for (const rel of table.project_dirs || []) {
@@ -600,18 +575,20 @@ function cmdColor(args) {
       files.push(abs);
     }
   }
+  const project = findProjectRoot();
+  const baseline = resolveColorBaseline(project ? loadEpisode(project) : null);
   const rows = files.map((f) => {
     const m = measureColor(f);
-    const v = colorVerdict(m);
+    const v = colorVerdict(m, baseline);
     return { file: f, ...(m || {}), ok: v.ok, reasons: v.reasons };
   });
   if (args.flags.json) {
     console.log(JSON.stringify(rows));
-    return 0;
+    return args.flags.strict && rows.some((row) => !row.ok) ? 1 : 0;
   }
-  const [hLo, hHi] = COLOR_BASELINE.hue;
-  console.log(C.dim(`账号色域基线:色相 ${hLo}~${hHi}° · 明度 ≥${COLOR_BASELINE.min_value} · `
-    + `饱和 ${COLOR_BASELINE.sat[0]}~${COLOR_BASELINE.sat[1]}(口径 COLOR_BASELINE)`));
+  const [hLo, hHi] = baseline.hue;
+  console.log(C.dim(`账号色域基线:色相 ${hLo}~${hHi}° · 明度 ≥${baseline.min_value} · `
+    + `饱和 ${baseline.sat[0]}~${baseline.sat[1]}(调色板 ${baseline.palette})`));
   let bad = 0;
   for (const r of rows) {
     if (r.hue === undefined) {
@@ -654,7 +631,7 @@ function printHelp() {
 
 用法: glm <命令> [参数]
 
-  init <目录> --title "<标题>" [--duration 54] [--host dsh]
+  init <目录> --title "<标题>" [--duration 65] [--host dsh]
                             建项目:状态机 + episode.yaml + 目录
   status                    当前阶段、硬门控、本集预算、缓存台账
   config [--json]           打印 episode.yaml 与推导预算
@@ -670,17 +647,25 @@ function printHelp() {
 
   script [--pack-only|--force]      出 SCRIPT.md 骨架 / 自检文稿(字数·节拍·禁用项)
   voice  [--force]                  按 voice.engine 配音 + 分句时间戳(默认 VoiceStudio)
+                                    --cooldown N  VoiceStudio 两次新合成之间歇 N 秒散热(默认 15,
+                                    0 关闭;也可设 GLM_VOICE_COOLDOWN),不改音频与验收
   voice-accept --unit <id> --reason "<听审依据>" [--seed N] [--candidate <wav>]
                                     识别器词表外的音节(如 póu)机器判不了时,把「人已听审过的
                                     那一条原声」登记为放行(绑定单元+音频 SHA256);
                                     重跑 glm voice 生效,换音频即失效——不是免验收标记
-  pool   [--pack sea] [--n 6] [--min-duration 20] [--dry-run]
-                                   从**素材池**取本集素材 → visual/clips/(并补全局台账)。
-                                   --n = **目标总段数**(不是"再取 N 条"):先数 clips/ 已有几条,
-                                   再补到 N 条。池子在 assets/pool/<母题包>/ —— 这是素材的唯一正路:
-                                   不再每集现搜现下(那是建池时才做的事),也不从上一集 cp
+  pool   [--pack sea] [--n 6] [--images] [--min-duration 20] [--dry-run]                                   从**素材池**取本集素材 → visual/clips/（并补全局台账）。
+                                   --images 改取摄影图 → visual/images/（用于 hybrid / static）。
+                                   --n = **目标总段数/总张数**（不是"再取 N 条"）：先数目标目录已有几条，
+                                   再补到 N 条。可选缓存位于 assets/pool/<分类>/；新集默认运行 visual。
+                                   本地缓存独立于夸克按需取料；取用后记录来源
                                    --exclude <文件名,...> 排除本集抽帧审查不合适的候选
-  visual [--placeholder|--api]      底图提示词 + 动效与文字层规范 + 底图
+  quark [list|index|search|preview|fetch]
+                                   夸克目录浏览、分页索引、远程预览和精确下载。
+                                   --folder <FID或名称> 指定范围；--config <本机JSON> 指定节点配置。
+                                   index --kind image|video --max-pages 60 --max-items 400
+                                   preview <FID> -o <预览目录>；fetch <FID> -o <候选目录>
+  visual [--dry-run]              按 visual.mode 从夸克补齐缺口、验真并生成画面联系表
+         [--placeholder|--api]   显式生成路线；默认摄影路线不生成文稿场景提示词
   subtitle                         中英双语字幕(中文自动重切;英文缺对照时出待译清单)
   assemble                         实拍优先合成预览:交叉溶解 + 调色 + 烧录字幕
   check  [--file <路径>]            机检断言:时长/分辨率/音轨/响度/字幕越界/魔数
@@ -688,18 +673,24 @@ function printHelp() {
                                    选材端色域实测:逐条报 色相/明度/饱和 并对着账号基线判定。
                                    图片也能测 → 下载前先拿缩略图筛掉偏色素材,别把带宽烧在废片上
   render                           出母片 + 抽帧 + 交付说明
-  cover  [--style book|footage] [--cover-src <书封图>] [--src <素材.mp4>] [--at 3]
-         [--title "《书名》"] [--author "作者"] [--suffix _v2]
-                                   发布封面:横竖双封面各一张,出图即体检,不过即报错
-                                   book(默认) = 本集真书封卡片(虚化底 + 居中卡片 + 顶部
-                                     《书名》/作者,与开场识别段同构);底图自动取
-                                     assets/covers/ 里本集那一本,也可 --cover-src 指定
-                                   footage    = 素材抽帧 + 大书名压字(旧口径,回退),要 --src
-                                   [--check]  只体检已出的封面,不出图
+  cover [--candidates 0.5,2,5]      从当前预览生成横竖候选与缩略图，仅写review
+        [--at-v 2] [--at-h 5]      横竖独立选帧；--at可同时指定，不默认选第3秒
+        [--crop-v x,y,w,h] [--crop-h x,y,w,h]  源视频归一化裁切，保持目标比例
+        [--src <当前母片>]         与当前预览内容一致时才可用；不额外调色或压字
+        [--style book|book-focus|footage]  显式选择其他封面模式
+        [--check]                 检查封面组、选帧配置和源视频指纹
   feedback [--hours 3.5] [--interventions 6] [--metrics "play=..,collect=..,completion=.."]
                                    复盘:自动采集制作事实 + 平台数据 → review/FEEDBACK.md
                                    [--metrics-file <json>] [--platform douyin|xiaohongshu]
                                    判据口径按 episode.yaml 的 publish.platform 切
+
+  bgm list [--safe] [--json]        垫底乐曲库:时长/重心/BPM/调性/定标 volume/授权状态
+  bgm show <id>                     单曲详情(含绝对路径与定标依据)
+  bgm use  <id> [--dry-run]         换曲:同时写 track 与**该曲定标过的 volume**(只换 track 会让
+                                    垫底乐比例跑偏,而 loudnorm 会把响度拉回 -14 LUFS 掩盖它)。
+                                    纯音乐自动清掉 tail_devoice,免得削掉结尾中频
+  bgm check                         清单自洽:文件缺失/未登记/缺定标/本集引用解析不到
+                                    ⚠ publish_safe=false 的曲目是网友上传版,只能试听
 
 常见开关:--force 强制重跑(默认命中缓存就跳过)
 
@@ -708,6 +699,38 @@ function printHelp() {
 }
 
 // ---------------------------------------------------------------- main
+
+function cmdQuarkCli(args) {
+  const root = findProjectRoot();
+  const episode = root ? loadEpisode(root) : null;
+  const budget = episode ? deriveBudget(episode) : null;
+  const log = {
+    ok: (m) => console.log(C.green(`✓ ${m}`)),
+    info: (m) => console.log(`  ${m}`),
+    warn: (m) => console.log(C.yellow(`⚠ ${m}`)),
+    err: (m) => console.error(C.red(`✗ ${m}`)),
+    budget,
+  };
+  return cmdQuark(root, args, log);
+}
+
+/**
+ * `glm bgm` 不强制在项目内 —— 曲库是框架级资产，list / show 要能在任何目录查。
+ * 只有 `use`（要写 episode.yaml）才需要项目根，缺了就由 bgm.mjs 报错。
+ */
+function cmdBgmCli(args) {
+  const root = findProjectRoot();
+  const episode = root ? loadEpisode(root) : null;
+  const budget = episode ? deriveBudget(episode) : null;
+  const log = {
+    ok: (m) => console.log(C.green(`✓ ${m}`)),
+    info: (m) => console.log(`  ${m}`),
+    warn: (m) => console.log(C.yellow(`⚠ ${m}`)),
+    err: (m) => console.error(C.red(`✗ ${m}`)),
+    budget,
+  };
+  return cmdBgm(root, args, log);
+}
 
 const COMMANDS = {
   init: cmdInit,
@@ -721,6 +744,8 @@ const COMMANDS = {
   voice: production(cmdVoice),
   'voice-accept': production(cmdVoiceAccept),
   pool: production(cmdPool),
+  quark: cmdQuarkCli,
+  bgm: cmdBgmCli,
   visual: production(cmdVisual),
   subtitle: production(cmdSubtitle),
   assemble: production(cmdAssemble),

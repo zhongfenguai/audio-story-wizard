@@ -1,61 +1,29 @@
 /**
- * 发布封面 —— 抖音「横竖双封面」的**唯一实现**。
- *
- * 两种版式(`--style`,默认 `book`):
- *
- * ── `book`(默认,2026-10-10 用户裁决)── 真书封卡片
- *     底   = 本集书封放大铺满 + 高斯模糊 + 压暗(颜色从书封自身来)
- *     主体 = 同一张书封等比缩成卡片,居中偏下(给顶部两行字让位)
- *     顶部 = 《书名》+ 作者/著(ASS 压字,版式取 `media.TITLE_STYLE`,与成片顶栏角标同源)
- *   🔴 卡片形态与**开场快闪 / 本集书识别段同源**(`media.BOOK_CARD`)——
- *     封面和片子第一眼是同一个视觉,这是选它的主要理由。
- *   🔴 底图不吃素材抽帧 ⇒「夜雨题材封面太黑」的老账自然清掉:
- *     书封是设计稿、自带亮度,ep010 那种"月亮版亮度只有 14%、城市版 25% 才勉强过线"不再复现。
- *
- * ── `footage`(2026-10-09 立的旧口径,留作回退)── 素材抽帧
- *     原素材帧 → 账号基线 grade(**比正文亮一档**) → 大书名压字。
- *     为什么当时不从成片抽帧:成片是 3:4 塞在 9:16 里,抽出来只有 720×960,
- *     而且过的是**正文调色**(可能是 `film-faded-dark`)—— ep010 实测抽帧整体近全黑,
- *     放进作品网格就是一块黑。
- *   📌 这条口径的**出处是对标**:两个对标号(A「对标账号B读书」/ B 电影感号)作品网格实测 =
- *     「实拍素材 + 居中偏上大书名 + 作者小字」,**没有一张是"书的封面图"**
- *     (铁证 `episodes/ep010/renders/cover_thumb_compare.png`)。
- *     2026-10-10 用户上传了自己手调的封面(书封卡片版)并定调「以后都按这样」——
- *     于是默认切 `book`,`footage` 降为回退。**两条口径并存是有意的**,不是没删干净:
- *     素材抽帧在"这本抓不到书封"时仍是唯一出路。
- *   ⚠️ 但"封面"这个词仍指两层,别串:
- *     ① 发布封面 = 本文这个(作品网格那张图);
- *     ② 开场快闪书封 = **视频内容**元素,用真书封(`assets/covers/*.jpg`)。
- *     2026-10-09 曾把 ② 的需求错迁到 ①,凭模糊记忆提议改书封版 —— 被驳回。
- *   ⇒ **动封面前先读对标段**(`benchmarks/` + 当日记忆 + 本文这两段历史)。
- *
- * 🔴 单一真相源(2026-10-09 定案,2026-10-10 扩到两种版式):
- *   - 文字版式 = `media.mjs::TITLE_STYLE`      (与成片顶栏角标同源)
- *   - 卡片形态 = `media.mjs::BOOK_CARD`        (与开场快闪/识别段同源)
- *   - 抽帧调色 = `media.mjs::gradeChain(账号基线 grade)` (与正文同源)
- *   本文件**只负责拼装**,一个版式常量都不自己写 —— `tests/test_doc_sync.py` 的
- *   `TestCoverSingleSource` / `TestCoverCardSingleSource` 查的就是这条。
+ * 发布封面的统一入口：video-frame提取当前视频；book、book-focus和footage为显式版式。
+ * 选帧保留视频原画面，仅按发布规格裁切缩放。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { run, EPISODE_DEFAULTS, SKIN_PRESETS } from './project.mjs';
 import { ffmpegBin, probe, gradeChain, TITLE_STYLE, BOOK_CARD, ffmpeg } from './media.mjs';
+import { hashFile } from './cache.mjs';
+import { readArtifactRecord } from './artifact-contract.mjs';
+import { COVER_SPECS, coverPaths, coverManifestPath, commitCoverPair } from './cover-output.mjs';
+export { COVER_SPECS, coverPaths } from './cover-output.mjs';
+import { renderFrameCovers, frameCoverEvidenceErrors } from './frame-cover.mjs';
 
 /** libass 找系统字体的目录(macOS)。 */
 export const DEFAULT_FONTS_DIR = '/System/Library/Fonts';
 
-/**
- * 两种发布规格 —— 抖音「横竖双封面」缺一不可(只传竖版,发文助手会一直提示缺失)。
- * `crop` 按**素材高度**定宽:竖版裁 3:4、横版裁 4:3,再缩到目标像素(`footage` 版用)。
- */
-export const COVER_SPECS = [
-  { name: 'vertical', w: 1080, h: 1440, ratio: '3:4', crop: 'crop=ih*3/4:ih,scale=1080:1440' },
-  { name: 'horizontal', w: 1440, h: 1080, ratio: '4:3', crop: 'crop=ih*4/3:ih,scale=1440:1080' },
-];
+/** 新集默认从当前成片选帧，配置默认值只在project.mjs维护。 */
+export const COVER_STYLES = ['video-frame', 'book', 'footage', 'book-focus'];
+export const DEFAULT_COVER_STYLE = EPISODE_DEFAULTS.publish.cover_style;
 
-/** 版式清单 + 默认值。默认 `book` —— 2026-10-10 用户裁决「以后都按这样」。 */
-export const COVER_STYLES = ['book', 'footage'];
-export const DEFAULT_COVER_STYLE = 'book';
+/** 发布封面独立构图，不复用片头卡片的主体比例。 */
+export const BOOK_FOCUS_LAYOUT = {
+  vertical: { maxWidth: 0.84, maxHeight: 0.90 },
+  horizontal: { maxWidth: 0.90, maxHeight: 0.82 },
+};
 
 /**
  * `book` 版式在 3:4 / 4:3 画布上的**摆位**。
@@ -95,7 +63,7 @@ export const COVER_MIN_RANGE_Y = 30;
 
 // ---------------------------------------------------------------- ASS
 
-function escFilterPath(p) {
+export function escFilterPath(p) {
   // ffmpeg 滤镜图里 `:` 是选项分隔符,路径里的冒号必须转义
   return String(p).replace(/:/g, '\\:');
 }
@@ -103,13 +71,41 @@ function escFilterPath(p) {
 /**
  * 封面压字的 ASS —— 版式与 `media.mjs::buildAss` 的 T1/T2 **同源**(字号/MarginV/字体都从 TITLE_STYLE 取)。
  * 与成片的差别只有一处:封面是静态单帧,书名/作者从 0s 全程显示。
+ * 可选 hook: 居中压入情绪/金句钩子大字(8~14字),拉升双列流点击率。
  */
-export function buildCoverAss(w, h, title, author) {
+export function buildCoverAss(w, h, title = '', author = '', hook = '') {
   const ts = Math.round(h * TITLE_STYLE.titleRatio);
   const asize = Math.round(h * TITLE_STYLE.authorRatio);
   const tm = Math.round(h * TITLE_STYLE.titleMarginRatio);
   const am = Math.round(h * TITLE_STYLE.authorMarginRatio);
   const f = TITLE_STYLE.zhFont;
+  const hookSize = Math.round(h * 0.052);
+
+  let cleanHook = String(hook || '').replace(/\r?\n/g, '\\N').trim();
+  if (cleanHook && !cleanHook.includes('\\N') && cleanHook.length > 14) {
+    const mid = Math.floor(cleanHook.length / 2);
+    let splitIdx = -1;
+    for (let offset = 0; offset <= mid - 2; offset++) {
+      for (const idx of [mid + offset, mid - offset]) {
+        if (/[，,；;！!？?\s]/.test(cleanHook[idx])) {
+          splitIdx = idx;
+          break;
+        }
+      }
+      if (splitIdx !== -1) break;
+    }
+    if (splitIdx !== -1) {
+      cleanHook = cleanHook.slice(0, splitIdx) + '\\N' + cleanHook.slice(splitIdx + 1);
+    }
+  }
+
+  const events = [
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  if (title) events.push(`Dialogue: 0,0:00:00.00,0:00:05.00,T1,,0,0,0,,${title}`);
+  if (author) events.push(`Dialogue: 0,0:00:00.00,0:00:05.00,T2,,0,0,0,,${author}`);
+  if (cleanHook) events.push(`Dialogue: 0,0:00:00.00,0:00:05.00,Hook,,0,0,0,,${cleanHook}`);
+
   return [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -122,24 +118,15 @@ export function buildCoverAss(w, h, title, author) {
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: T1,${f},${ts},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,1,8,40,40,${tm},1`,
     `Style: T2,${f},${asize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,8,40,40,${am},1`,
+    `Style: Hook,${f},${hookSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,3,2,5,40,40,0,1`,
     '',
     '[Events]',
-    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    `Dialogue: 0,0:00:00.00,0:00:05.00,T1,,0,0,0,,${title || ''}`,
-    `Dialogue: 0,0:00:00.00,0:00:05.00,T2,,0,0,0,,${author || ''}`,
+    ...events,
     '',
   ].join('\n');
 }
 
 // ---------------------------------------------------------------- 底图定位
-
-/** 封面产出路径(固定口径,别在别处再拼一遍文件名)。 */
-export function coverPaths(outDir, suffix = '') {
-  return COVER_SPECS.map((s) => ({
-    spec: s,
-    file: path.join(outDir, `cover_${s.name}${suffix}.jpg`),
-  }));
-}
 
 /**
  * 从 `assets/covers/` 里挑出**本集书的书封**(`book` 版式的底图)。
@@ -231,6 +218,41 @@ export function renderBookCovers({ cover, title, author = '', outDir, suffix = '
   return results;
 }
 
+/** 大书封保持完整比例，横竖两张都通过检查后才替换；失败回滚已有文件。 */
+export function renderFocusCovers({ cover, outDir, suffix = '' }) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const sourceHash = hashFile(cover);
+  const source = probe(cover);
+  if (!source.width || !source.height) throw new Error('本集书封缺少有效尺寸');
+  return commitCoverPair({
+    outDir, suffix, style: 'book-focus',
+    render(spec, pending) {
+      const layout = BOOK_FOCUS_LAYOUT[spec.name];
+      const scale = Math.min(spec.w * layout.maxWidth / source.width,
+        spec.h * layout.maxHeight / source.height);
+      const width = Math.max(2, Math.round(source.width * scale / 2) * 2);
+      const height = Math.max(2, Math.round(source.height * scale / 2) * 2);
+      const bg = [
+        `scale=${spec.w}:${spec.h}:force_original_aspect_ratio=increase`,
+        `crop=${spec.w}:${spec.h}`, `gblur=sigma=${Math.round(spec.w * BOOK_CARD.blurSigmaRatio)}`, 'setsar=1',
+      ].join(',');
+      ffmpeg(['-i', cover, '-filter_complex', [
+        '[0:v]split=2[bgi][booki]', `[bgi]${bg}[bg]`,
+        `[booki]scale=${width}:${height},setsar=1[book]`,
+        '[bg][book]overlay=(W-w)/2:(H-h)/2',
+      ].join(';'), '-frames:v', '1', '-q:v', '2', pending]);
+    },
+    validate(file) {
+      const audit = auditCover(file, { style: 'book-focus' });
+      if (!audit.ok) throw new Error(audit.reasons.join(';'));
+    },
+    evidence() {
+      if (hashFile(cover) !== sourceHash) throw new Error('封面生成期间源图变化，请重新执行');
+      return { schema_version: 1, source: path.resolve(cover), source_sha256: sourceHash };
+    },
+  });
+}
+
 /**
  * `footage` 版式(旧口径,回退用):从素材抽帧 → 过封面 grade → 大书名压字。
  * @returns {Array<{spec, file, ok, style, error?}>}
@@ -260,9 +282,9 @@ export function renderFootageCovers({ src, at = 3, title, author = '', outDir, s
 }
 
 /**
- * 一次出**横竖双封面** —— 按 `style` 分派到上面两个实现。
+ * 按版式生成横竖封面；video-frame必须绑定当前预览版本。
  * @param {object} o
- * @param {'book'|'footage'} [o.style] 版式;默认 `book`
+ * @param {'video-frame'|'book'|'book-focus'|'footage'} [o.style] 默认video-frame
  * @param {string} [o.cover] `book` 版底图(本集书封);不给则调用方用 `pickBookCover` 兜
  * @param {string} [o.src]   `footage` 版素材(必填)
  * @param {number} [o.at]    `footage` 版抽帧秒
@@ -270,19 +292,31 @@ export function renderFootageCovers({ src, at = 3, title, author = '', outDir, s
  */
 export function renderCovers({
   style = DEFAULT_COVER_STYLE, cover = '', src = '', at = 3,
-  title, author = '', outDir, suffix = '', fontsdir = DEFAULT_FONTS_DIR,
+  title, author = '', outDir, suffix = '', fontsdir = DEFAULT_FONTS_DIR, root, selections, hook,
 }) {
   if (!COVER_STYLES.includes(style)) {
     throw new Error(`未知封面版式:${style}(可选 ${COVER_STYLES.join(' / ')})`);
   }
+  if (style === 'video-frame') {
+    if (!root) throw new Error('video-frame需要本集根目录以验证源视频版本');
+    return renderFrameCovers({root,source:src,selections,outDir,suffix,hook});
+  }
+  if (style === 'book-focus') {
+    if (!cover || !fs.existsSync(cover)) throw new Error('book-focus需要明确的本集书封源图');
+    return renderFocusCovers({ cover, outDir, suffix });
+  }
   if (style === 'book') {
     if (!cover) throw new Error('book 版式需要书封图(--cover-src,或用 assets/covers/ 自动定位)');
     if (!fs.existsSync(cover)) throw new Error(`找不到书封:${cover}`);
-    return renderBookCovers({ cover, title, author, outDir, suffix, fontsdir });
+    const results = renderBookCovers({ cover, title, author, outDir, suffix, fontsdir });
+    if (results.every((result) => result.ok)) fs.rmSync(coverManifestPath(results[0].file), { force: true });
+    return results;
   }
   if (!src) throw new Error('footage 版式需要素材(--src)');
   if (!fs.existsSync(src)) throw new Error(`找不到素材:${src}`);
-  return renderFootageCovers({ src, at, title, author, outDir, suffix, fontsdir });
+  const results = renderFootageCovers({ src, at, title, author, outDir, suffix, fontsdir });
+  if (results.every((result) => result.ok)) fs.rmSync(coverManifestPath(results[0].file), { force: true });
+  return results;
 }
 
 // ---------------------------------------------------------------- 体检
@@ -310,6 +344,7 @@ export function measureImage(file) {
   return {
     meanY: yavg / 255,
     rangeY: (yhigh !== null && ylow !== null) ? (yhigh - ylow) : null,
+    fullRangeY: get('YMAX') !== null && get('YMIN') !== null ? get('YMAX') - get('YMIN') : null,
   };
 }
 
@@ -317,21 +352,42 @@ export function measureImage(file) {
  * 封面体检 —— `glm cover --check` 与 `glm check` 共用的判据实现。
  * 三条:① 尺寸合规格 ② 亮度够(网格里看得见)③ 有反差(不是纯色/全黑)。
  */
-export function auditCover(file) {
+export function auditCover(file, options = {}) {
   if (!fs.existsSync(file)) return { ok: false, reasons: ['文件不存在'], file };
   const reasons = [];
+  const warnings = [];
+  const manifest = readArtifactRecord(coverManifestPath(file));
+  const style = options.style || manifest?.style || 'book';
+  if (options.style && manifest && manifest.style !== options.style) reasons.push('封面版式与当前配置不一致，请重新选帧或生成');
+  if (style === 'video-frame' && !manifest) reasons.push('视频选帧封面缺少版本记录');
+  if (manifest) {
+    const outputs = coverPaths(path.dirname(file),path.basename(file).replace(/^cover_(vertical|horizontal)/,'').replace(/\.jpg$/,''));
+    if (![1,2,3].includes(manifest.schema_version) || !manifest.outputs || !manifest.source
+        || outputs.some(({file:output})=>!manifest.outputs[path.basename(output)])
+        || hashFile(manifest.source) !== manifest.source_sha256
+        || Object.entries(manifest.outputs).some(([name, hash]) => path.basename(name) !== name
+          || hashFile(path.join(path.dirname(file), name)) !== hash)) {
+      reasons.push('封面组或源图指纹已变化，请重新 glm cover');
+    }
+    if (style === 'video-frame') reasons.push(...frameCoverEvidenceErrors(manifest));
+  }
   const info = probe(file);
   const spec = COVER_SPECS.find((s) => s.w === info.width && s.h === info.height);
   if (!spec) {
     reasons.push(`尺寸 ${info.width}×${info.height} 不合规格(应为 ${COVER_SPECS.map((s) => `${s.w}×${s.h}`).join(' / ')})`);
   }
-  const m = measureImage(file) || { meanY: null, rangeY: null };
+  const m = measureImage(file) || { meanY: null, rangeY: null, fullRangeY: null };
+  if (m.meanY === null) reasons.push('无法测量封面像素，不能验收');
+  const observations = ['book-focus','video-frame'].includes(style) ? warnings : reasons;
   if (m.meanY !== null && m.meanY < COVER_MIN_MEAN_Y) {
-    reasons.push(`平均亮度 ${(m.meanY * 100).toFixed(0)}%(< ${(COVER_MIN_MEAN_Y * 100).toFixed(0)}%`
+    observations.push(`平均亮度 ${(m.meanY * 100).toFixed(0)}%(< ${(COVER_MIN_MEAN_Y * 100).toFixed(0)}%`
       + ' —— 作品网格里是最小尺寸,暗到认不出,换底图或提亮)');
   }
   if (m.rangeY !== null && m.rangeY < COVER_MIN_RANGE_Y) {
-    reasons.push(`亮度反差 ${m.rangeY}(< ${COVER_MIN_RANGE_Y} —— 画面太平/近纯色,压字后没有层次)`);
+    observations.push(`亮度反差 ${m.rangeY}(< ${COVER_MIN_RANGE_Y} —— 全图统计不代表书名局部可读性)`);
   }
-  return { ok: reasons.length === 0, reasons, file, spec, info, ...m };
+  if (['book-focus','video-frame'].includes(style) && (m.fullRangeY === null || m.fullRangeY < 20)) {
+    reasons.push('封面像素近纯色，请检查源画面或另选时间点');
+  }
+  return { ok: reasons.length === 0, reasons, warnings, style, file, spec, info, ...m };
 }

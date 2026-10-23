@@ -400,6 +400,15 @@ export function gradeChain(name) {
       'colorbalance=rm=-0.04:gm=0.02:bm=0.05:bs=0.055',
     ];
   }
+  // film-faded-warm(2026-10-17):对标「对标账号A」高赞爆款暖调色域(色相 25°~35°),
+  // 金色暖阳胶片感,高光注入暖黄、阴影带微弱深青褐,大幅提升午后文学阅读的沉浸与治愈度。
+  if (name === 'film-faded-warm' || name === 'faded-film-warm') {
+    return [
+      'lutyuv=y=0.90*val+19',
+      'eq=contrast=1.03:saturation=0.95',
+      'colorbalance=rh=0.04:gh=0.01:bh=-0.03:rs=0.03:bs=-0.04',
+    ];
+  }
   return [];
 }
 
@@ -412,11 +421,30 @@ export function gradeChain(name) {
  * 比例依据见下面 buildAss 的注释(对标「对标账号D」《文城》实测)。
  */
 export const TITLE_STYLE = {
-  zhFont: 'STHeiti Medium',
+  zhFont: 'Xingkai SC',
   titleRatio: 0.082,        // 书名字号 0.082H(对标《文城》两字占屏宽 ≈45%)
   authorRatio: 0.040,       // 作者字号 0.040H
   titleMarginRatio: 0.163,  // 书名 MarginV 0.163H(2026-10-06 上移 47px,避开书封卡片顶边)
   authorMarginRatio: 0.235, // 作者 MarginV 0.235H
+};
+
+/**
+ * 底部品牌水印规范（对标「对标账号A」实测 1:1 解构）。
+ * 居中常显双行落款：
+ *   - 行1 英文品牌名：— SAMPLE READS BOOKS — (大写衬线体加宽字偶距，y≈1525 @ 1080x1920)
+ *   - 行2 中文栏目背书：内容书评感悟 ｜ 示例账号 (文楷/行楷斜体，y≈1590 @ 1080x1920)
+ *   - 底部安全区：留足 ≥320px 避开抖音/视频号/小红书底部评论输入框与交互条
+ */
+export const WATERMARK_STYLE = {
+  enFont: 'Times New Roman',
+  zhFont: 'Xingkai SC',
+  enSizeRatio: 34 / 1080,      // 34px @ 1080w
+  zhSizeRatio: 30 / 1080,      // 30px @ 1080w
+  enMarginRatio: 0.205,        // y≈1526 @ 1920h
+  zhMarginRatio: 0.172,        // y≈1590 @ 1920h
+  defaultName: '示例账号',
+  defaultEn: '— SAMPLE READS BOOKS —',
+  defaultZh: '内容书评感悟 ｜ 示例账号',
 };
 
 /**
@@ -445,9 +473,9 @@ export const BOOK_CARD = {
 export function buildAss(cues, opts = {}) {
   const {
     width = 720, height = 1440,
-    zhFont = TITLE_STYLE.zhFont, enFont = 'Helvetica',
+    zhFont = TITLE_STYLE.zhFont, enFont = 'Times New Roman',
     zhSize = 0, enSize = 0,
-    zhColor = '&H0000D7FF',   // 金色(ASS 是 &HAABBGGRR)
+    zhColor = '&H00FFFFFF',   // 白字黑边
     enColor = '&H00FFFFFF',
     marginV = 0,
     title = '', author = '', duration = 0,
@@ -468,12 +496,23 @@ export function buildAss(cues, opts = {}) {
   // 屏蔽窗口内的最短可见时长:比这个还短就不显示(免得字幕闪一下就没了)。
   const MIN_VISIBLE = 0.35;
 
-  // 字号按画幅缩放:1080 宽对应 72 号中文 / 42 号英文
+  const watermark = Boolean(opts.watermark);
+  const wmName = opts.watermarkName || (typeof opts.watermark === 'string' ? opts.watermark : WATERMARK_STYLE.defaultName);
+  const wmEn = opts.watermarkEn || WATERMARK_STYLE.defaultEn;
+  const wmZh = opts.watermarkZh || `内容书评感悟 ｜ ${wmName}`;
+
+  // 字号按画幅缩放:1080 宽对应 66 号中文(720宽=44px) / 36 号英文(720宽=24px)
   const scale = width / 1080;
-  const zh = zhSize || Math.round(72 * scale);
-  const en = enSize || Math.round(40 * scale);
-  const zhMargin = marginV || Math.round(height * 0.185);
+  const zh = zhSize || Math.round(66 * scale);
+  const en = enSize || Math.round(36 * scale);
+  // 当开启底部水印时，动态中文字幕上移至 y≈1440 (marginV≈0.250H)，与水印 Line 1(y≈1525) 保持 85px 舒适空隙
+  const zhMargin = marginV || Math.round(height * (watermark ? 0.250 : 0.185));
   const enMargin = Math.round(height * 0.140);
+
+  const wmEnSize = Math.round(width * WATERMARK_STYLE.enSizeRatio);
+  const wmZhSize = Math.round(width * WATERMARK_STYLE.zhSizeRatio);
+  const wmEnMargin = Math.round(height * WATERMARK_STYLE.enMarginRatio);
+  const wmZhMargin = Math.round(height * WATERMARK_STYLE.zhMarginRatio);
 
   // 位置按**画布**高度的比例给 —— 对标实测:书名 y≈0.20H、作者 y≈0.265H、
   // 中文行距底边 0.185H、英文行 0.140H。文字压在内容区上,不压黑边。
@@ -488,6 +527,15 @@ export function buildAss(cues, opts = {}) {
   const titleMargin = Math.round(height * TITLE_STYLE.titleMarginRatio);
   const authorMargin = Math.round(height * TITLE_STYLE.authorMarginRatio);
 
+  const progressive = Boolean(opts.progressive);
+  // 逐字显形的节奏(2026-10-17,对标「对标账号A」实测 0.08s/字 + 3~4 帧淡入)。
+  // 旧实现是「句窗 ÷ 字数」—— 句子越长每字越慢,ep027 实测 0.2s/字(比对标慢 2.5 倍),
+  // 观感就是"一个字一个字往外蹦"。改成**固定打字速度**,与句长解耦。
+  // ⚠️ 兜底:句窗/字数 < 目标速度时(短句)退回均分 —— 否则 nChars × perChar 超出句窗,
+  //    最后一个字要等到句子显示结束后才出现(= 那几个字永远不显示)。
+  const progressiveCharS = Math.max(0, Number(opts.progressiveCharS ?? 0.09));
+  const progressiveFadeMs = Math.max(0, Math.round(Number(opts.progressiveFadeMs ?? 90)));
+
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -498,17 +546,23 @@ export function buildAss(cues, opts = {}) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: ZH,${zhFont},${zh},${zhColor},${zhColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${zhMargin},1`,
-    `Style: EN,${enFont},${en},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${enMargin},1`,
-    `Style: T1,${zhFont},${titleSize},${enColor},${enColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,1,8,40,40,${titleMargin},1`,
-    `Style: T2,${zhFont},${authorSize},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,8,40,40,${authorMargin},1`,
+    `Style: Card,${zhFont},10,&HE0FFFFFF,&HE0FFFFFF,&HCCFFFFFF,&H00000000,0,0,0,0,100,100,0,0,1,1,0,5,0,0,0,1`,
+    `Style: ZH,${zhFont},${zh},${zhColor},${zhColor},&H20000000,&H60000000,-1,0,0,0,100,100,0,0,1,1.5,2,2,40,40,${zhMargin},1`,
+    `Style: EN,${enFont},${en},${enColor},${enColor},&H20000000,&H60000000,0,1,0,0,100,100,0,0,1,1.2,1.5,2,40,40,${enMargin},1`,
+    ...(watermark ? [
+      `Style: WM_EN,${opts.watermarkEnFont || enFont || WATERMARK_STYLE.enFont},${wmEnSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,-1,0,0,0,100,100,2,0,1,1.5,2,2,40,40,${wmEnMargin},1`,
+      `Style: WM_ZH,${opts.watermarkZhFont || zhFont || WATERMARK_STYLE.zhFont},${wmZhSize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H60000000,0,1,0,0,100,100,1,0,1,1.2,1.5,2,40,40,${wmZhMargin},1`,
+    ] : []),
+    `Style: T1,${zhFont},${titleSize},${enColor},${enColor},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,1.5,1,8,40,40,${titleMargin},1`,
+    `Style: T2,${zhFont},${authorSize},${enColor},${enColor},&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,1,1,8,40,40,${authorMargin},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
 
   const lines = [];
-  if (title || author) {
+  // 顶栏书名卡:当 opts.bookplate=true 时，交由视频渲染层叠置高清 3D 胶囊书名卡，ASS 不再重复渲染
+  if ((title || author) && !opts.bookplate) {
     const last = cues.length ? cues[cues.length - 1].end : 0;
     const end = assTime(duration > 0 ? duration : last + 1);
     // 书名角标不再从 0s 常驻:旁白还没建立共鸣,画面就先亮书,和开场钩子大字/字幕叠在一起。
@@ -519,9 +573,25 @@ export function buildAss(cues, opts = {}) {
     const from = Math.max(0, Number(opts.titleFrom ?? 0));
     const fade = from > 0 ? '{\\fad(400,0)}' : '';
     const start = assTime(Math.max(0, from));
-    if (title) lines.push(`Dialogue: 0,${start},${end},T1,,0,0,0,,${fade}${title}`);
-    if (author) lines.push(`Dialogue: 0,${start},${end},T2,,0,0,0,,${fade}${author}`);
+    const cardY = Math.round(titleMargin + (authorMargin - titleMargin) / 2 + authorSize / 2);
+    const cardW = Math.round(width * 0.58);
+    const cardH = Math.round((authorMargin + authorSize - titleMargin) + 24);
+    lines.push(`Dialogue: 0,${start},${end},Card,,0,0,0,,${fade}{\\an5\\pos(${Math.round(width / 2)},${cardY})\\p1}m 0 0 l ${cardW} 0 l ${cardW} ${cardH} l 0 ${cardH}{\\p0}`);
+    if (title) lines.push(`Dialogue: 1,${start},${end},T1,,0,0,0,,${fade}${title}`);
+    if (author) lines.push(`Dialogue: 1,${start},${end},T2,,0,0,0,,${fade}${author}`);
   }
+
+  // 底部常显品牌水印（对标「对标账号A」：英文名 + 中文栏目背书）
+  if (watermark) {
+    const last = cues.length ? cues[cues.length - 1].end : 0;
+    const end = assTime(duration > 0 ? duration : last + 1);
+    const from = Math.max(0, Number(opts.watermarkFrom ?? opts.titleFrom ?? 0));
+    const fade = from > 0 ? '{\\fad(400,0)}' : '{\\fad(300,0)}';
+    const start = assTime(from);
+    lines.push(`Dialogue: 0,${start},${end},WM_EN,,0,0,0,,${fade}{\\an2\\pos(${Math.round(width / 2)},${height - wmEnMargin})\\fs${wmEnSize}\\fsp2}${wmEn}`);
+    lines.push(`Dialogue: 0,${start},${end},WM_ZH,,0,0,0,,${fade}{\\an2\\pos(${Math.round(width / 2)},${height - wmZhMargin})\\fs${wmZhSize}\\i1}${wmZh}`);
+  }
+
   // 把 cue 与屏蔽窗口求差:整句落在窗口内 → 不显示;从窗口内起/到窗口内止 → 截到窗口外;
   // 截完短于 MIN_VISIBLE → 不显示(免得闪一下)。窗口两两不相交,顺序处理即可。
   const visibleSpan = (cue) => {
@@ -541,38 +611,92 @@ export function buildAss(cues, opts = {}) {
     if (!span) continue;
     const start = assTime(span[0]);
     const end = assTime(span[1]);
+    const chars = cue.zh && cue.unit_id ? Array.from(cue.zh) : [];
+    const isProg = progressive && chars.length > 1 && span[1] - span[0] > 0.15;
+    const totalDur = span[1] - span[0];
+    const nChars = chars.length;
+
+    let enText = cue.en || '';
+    if (cue.en && cue.unit_id) {
+      // 英文按词换行，保持与中文同窗；长语义单元不再靠切时间来挤进画面。
+      const words = enText.split(/\s+/).filter(Boolean);
+      const target = Math.max(38, Math.ceil(enText.length / 2));
+      const rows = [''];
+      for (const word of words) {
+        const row = rows.at(-1);
+        if (row && row.length + 1 + word.length > target && rows.length < 2) rows.push(word);
+        else rows[rows.length - 1] = row ? `${row} ${word}` : word;
+      }
+      const widest = Math.max(...rows.map((row) => row.length));
+      const size = en;
+      const bottom = height - enMargin + (rows.length > 1 ? 14 : 0);
+      enText = `{\\an2\\pos(${Math.round(width / 2)},${bottom})\\fs${size}}${rows.join('\\N')}`;
+    }
+
     if (cue.zh) {
-      let text = cue.zh;
       if (cue.unit_id) {
         // 显示换行保留同一时间窗，不能为了行长重新估算朗读时间。
-        const chars = Array.from(text);
         const maxLines = Math.max(1, Number(opts.zhMaxLines || 2));
-        const length = Math.max(Number(opts.zhMaxChars || 12), Math.ceil(chars.length / maxLines));
+        // 单行上限 13 字（在 720 宽画布配 44px 字号左右留白 ≥74px，绝不触边）；超长则均衡拆成 2 行
+        const wrapLimit = Math.max(8, Number(opts.zhMaxChars || 13));
         const rows = [];
-        for (let index = 0; index < chars.length; index += length) rows.push(chars.slice(index, index + length).join(''));
-        const size = Math.min(zh, Math.floor((width - 80) / Math.min(length, chars.length)));
-        text = `{\\an2\\pos(${Math.round(width / 2)},${height - zhMargin})\\fs${size}}${rows.join('\\N')}`;
-      }
-      lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${text}`);
-    }
-    if (cue.en) {
-      let text = cue.en;
-      if (cue.unit_id) {
-        // 英文按词换行，保持与中文同窗；长语义单元不再靠切时间来挤进画面。
-        const words = text.split(/\s+/).filter(Boolean);
-        const target = Math.max(38, Math.ceil(text.length / 2));
-        const rows = [''];
-        for (const word of words) {
-          const row = rows.at(-1);
-          if (row && row.length + 1 + word.length > target && rows.length < 2) rows.push(word);
-          else rows[rows.length - 1] = row ? `${row} ${word}` : word;
+        if (chars.length <= wrapLimit || maxLines < 2) {
+          rows.push(chars.join(''));
+        } else {
+          const mid = Math.ceil(chars.length / 2);
+          rows.push(chars.slice(0, mid).join(''), chars.slice(mid).join(''));
         }
-        const widest = Math.max(...rows.map((row) => row.length));
-        const size = Math.max(12, Math.min(en, Math.floor((width - 80) / (widest * 0.62))));
-        const bottom = height - enMargin + (rows.length > 1 ? 14 : 0);
-        text = `{\\an2\\pos(${Math.round(width / 2)},${bottom})\\fs${size}}${rows.join('\\N')}`;
+        // 字号全片严格锁定为 zh（消除随句长忽大忽小），长句靠折行容纳
+        const size = zh;
+        if (isProg) {
+          // 固定打字速度,短句自动退回句窗均分(见 progressiveCharS 的注释)。
+          const perChar = Math.min(progressiveCharS, totalDur / nChars);
+          // 淡入不能超过这个字自己的时间窗,否则渐变被截断、后半段变硬切。
+          const fadeMs = Math.min(progressiveFadeMs, Math.round(perChar * 1000 * 0.7));
+          // 新出现的那个字:从全透明在 fadeMs 内变不透明(`\t` 动画)。
+          // `\alpha&HFF&` 是起始值,必须写在 `\t` 前面,否则这一帧先以不透明闪一下再淡入。
+          const fadeTag = fadeMs > 0 ? `{\\alpha&HFF&\\t(0,${fadeMs},\\alpha&H00&)}` : '';
+          for (let k = 1; k <= nChars; k++) {
+            const tStart = span[0] + (k - 1) * perChar;
+            // 末字吃满句窗剩余时间 —— 否则最后一个字只显示 perChar 就被下一句顶掉。
+            const tEnd = (k === nChars) ? span[1] : (span[0] + k * perChar);
+            let seen = 0;
+            const formattedRows = [];
+            for (const row of rows) {
+              const rChars = Array.from(row);
+              const rLen = rChars.length;
+              if (seen >= k) {
+                formattedRows.push(`{\\alpha&HFF&}${row}`);
+              } else if (seen + rLen <= k) {
+                formattedRows.push(row);
+              } else {
+                const revLen = k - seen;
+                const head = revLen > 1
+                  // 显式把 alpha 拨回不透明:上一行若以 `{\alpha&HFF&}` 结尾会跨 `\N` 继承到这里。
+                  ? `{\\alpha&H00&}${rChars.slice(0, revLen - 1).join('')}`
+                  : '';
+                const tip = rChars[revLen - 1];
+                const hid = rChars.slice(revLen).join('');
+                formattedRows.push(`${head}${fadeTag}${tip}{\\alpha&HFF&}${hid}`);
+              }
+              seen += rLen;
+            }
+            const progText = `{\\an2\\pos(${Math.round(width / 2)},${height - zhMargin})\\fs${size}}${formattedRows.join('\\N')}`;
+            lines.push(`Dialogue: 0,${assTime(tStart)},${assTime(tEnd)},ZH,,0,0,0,,${progText}`);
+            if (cue.en) {
+              lines.push(`Dialogue: 0,${assTime(tStart)},${assTime(tEnd)},EN,,0,0,0,,${enText}`);
+            }
+          }
+        } else {
+          const text = `{\\an2\\pos(${Math.round(width / 2)},${height - zhMargin})\\fs${size}}${rows.join('\\N')}`;
+          lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${text}`);
+        }
+      } else {
+        lines.push(`Dialogue: 0,${start},${end},ZH,,0,0,0,,${cue.zh}`);
       }
-      lines.push(`Dialogue: 0,${start},${end},EN,,0,0,0,,${text}`);
+    }
+    if (cue.en && !isProg) {
+      lines.push(`Dialogue: 0,${start},${end},EN,,0,0,0,,${enText}`);
     }
   }
   return `${header.join('\n')}\n${lines.join('\n')}\n`;
@@ -631,4 +755,129 @@ export function imageMagic(file) {
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpeg';
   if (buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP') return 'webp';
   return 'unknown';
+}
+
+// ---------------------------------------------------------------- 开场布局
+
+export const BOOKPLATE_FADE_S = 0.4;
+
+/** 读出 book-emotion 的报名段与正文钩子段；报名段 = 含栏目语或书名的 cue。 */
+export function bookEmotionHookCues(episode, cues, options = {}) {
+  const list = Array.isArray(cues) ? cues : [];
+  const slogan = String(episode?.visual?.intro_slogan || '今天分享的是').trim();
+  const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
+  const textOf = (cue) => String(cue?.zh || cue?.text || '');
+  const hasBook = (text) => Boolean(bookName && text.includes(bookName));
+  const looksLikeTitle = (text) => Boolean(
+    text.includes('《')
+      || hasBook(text)
+      || (bookName && [...Array(Math.max(1, bookName.length - 1))].some((_, i) => text.includes(bookName.slice(i, i + 2)))),
+  );
+  const first = list.findIndex((cue) => {
+    const text = textOf(cue);
+    // 开头就是引文的，不能因为引文里提到书名就被当成报名；book-emotion 的报名要独立成句。
+    if (/^[「『“"]/.test(text.trim()) && !(slogan && text.includes(slogan))) return false;
+    return Boolean((slogan && text.includes(slogan)) || hasBook(text) || text.includes('《'));
+  });
+  if (first < 0) return { announcementEnd: 0, hookStart: 0, hookEnd: 0, hookHold: 0, hook: [] };
+
+  // 报名可能被字幕拆成多个 cue：从第一句含栏目语/书名的 cue 起，向后拼到书名完整为止。
+  let announcementEnd = first;
+  let combined = textOf(list[announcementEnd]);
+  while (bookName && !combined.includes(bookName)
+    && announcementEnd + 1 < list.length
+    && announcementEnd - first < 3
+    && looksLikeTitle(textOf(list[announcementEnd + 1]))) {
+    announcementEnd += 1;
+    combined += textOf(list[announcementEnd]);
+  }
+
+  // 钩子可以是一到三句：连续 cue、无长停顿、总字数不超过上限；不是只取第一句。
+  const maxHookChars = Number(options.maxHookChars ?? 24);
+  const maxHookCues = Math.max(1, Number(options.maxHookCues ?? 2));
+  const hook = [];
+  let hookChars = 0;
+  for (let i = announcementEnd + 1; i < list.length && hook.length < maxHookCues; i += 1) {
+    const cue = list[i];
+    const text = textOf(cue);
+    if (!text.trim()) continue;
+    if (hook.length) {
+      const gap = Number(cue.start) - Number(hook[hook.length - 1].end);
+      if (Number.isFinite(gap) && gap > 0.8) break;
+    }
+    if (hook.length && hookChars + text.length > maxHookChars) break;
+    hook.push(cue);
+    hookChars += text.length;
+  }
+  const hookStart = hook.length ? Number(hook[0].start) || 0 : 0;
+  const hookEnd = hook.length ? Number(hook[hook.length - 1].end) || hookStart : 0;
+  return { announcementEnd: Number(list[announcementEnd].end) || 0, hookStart, hookEnd,
+    hookHold: Math.max(0, hookEnd - hookStart), hook };
+}
+
+/** 开场布局统一量化到帧，字幕、合成和封面共用相同的时刻。 */
+export function introLayout(root, episode, stem, opts = {}) {
+  let cues = opts.cues;
+  if (!cues) {
+    for (const dir of ['subtitles', 'audio']) {
+      try { cues = JSON.parse(fs.readFileSync(path.join(root, dir, `${stem}.timing.json`), 'utf8')); break; }
+      catch { /* 缺少字幕时间轴时读取配音时间轴。 */ }
+    }
+  }
+  cues = Array.isArray(cues) ? cues : [];
+  const visual = episode.visual || {};
+  const slogan = String(visual.intro_slogan ?? '今天分享的是').trim();
+  const sloganCue = slogan ? cues.find((cue) => String(cue.zh || cue.text || '').includes(slogan)) || null : null;
+  const isBookEmotion = episode?.script?.template === 'book-emotion';
+  const bookHook = isBookEmotion ? bookEmotionHookCues(episode, cues) : null;
+  const leadS = Number(visual.intro_lead_s) > 0 ? Number(visual.intro_lead_s)
+    : sloganCue ? Math.max(0, Number(sloganCue.start) || 0) : Math.max(0, Number(visual.intro_hook_s ?? 0));
+  const baseSloganS = sloganCue ? String(visual.intro_slogan_s).toLowerCase() === 'auto'
+    ? Math.max(0.3, Number(sloganCue.end) - Number(sloganCue.start)) : Math.max(0, Number(visual.intro_slogan_s ?? 1)) : 0;
+  const sloganS = isBookEmotion
+    ? Math.max(0, (bookHook.announcementEnd || 0) - leadS)
+    : baseSloganS;
+  const covers = listImages(path.join(root, 'assets', 'covers')).slice(0, 9);
+  const fps = Math.max(1, Number(visual.fps ?? 30));
+  const onGrid = (seconds) => seconds <= 0 ? 0 : Math.max(1, Math.round(seconds * fps)) / fps;
+  const slot = onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? 0.22)));
+  const xf = onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? 0.06))));
+  const black = onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? 0))));
+  const holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? 1.3));
+  const clips = path.join(root, 'visual', 'clips');
+  const hasBackdrop = ['ai', 'images'].some((dir) => listImages(path.join(root, 'visual', dir)).length)
+    || (fs.existsSync(clips) && fs.readdirSync(clips).some((file) => /\.mp4$/i.test(file)));
+  const wanted = Math.max(0, Number(visual.intro_word_s ?? 0));
+  const wordS = isBookEmotion ? 0 : (wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0);
+  const flashRaw = isBookEmotion ? 0
+    : (covers.length > 1 ? slot * covers.length - xf * (covers.length - 1) + black : 0);
+  const flashS = isBookEmotion ? 0 : (flashRaw > 0 ? flashRaw + holdTarget : 0);
+  const headS = isBookEmotion
+    ? (bookHook.hookEnd > 0 ? bookHook.hookEnd : leadS + sloganS)
+    : (sloganCue ? leadS + sloganS + wordS + flashS : 0);
+  return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue || (bookHook && bookHook.announcementEnd > 0)),
+    covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS,
+    bookEmotion: isBookEmotion, hookStart: bookHook?.hookStart ?? 0, hookHold: bookHook?.hookHold ?? 0 };
+}
+
+/** 计算实际开场与书名卡进场；短片关闭开场时书名卡从零时刻淡入。 */
+export function introPresentation(root, episode, stem, duration = Infinity, opts = {}) {
+  const voice = path.join(root, 'audio', `${stem}.mp3`);
+  // 成片包含尾部留白，开场是否启用仍按真实旁白长度判定。
+  if (fs.existsSync(voice)) {
+    const actual = probe(voice).duration;
+    if (actual > 0) duration = actual;
+  }
+  const layout = introLayout(root, episode, stem, opts);
+  const isBookEmotion = Boolean(layout.bookEmotion);
+  const raw = episode.visual?.montage_s;
+  const isAuto = raw === null || raw === undefined || String(raw).toLowerCase() === 'auto';
+  const montageS = isAuto ? layout.headS : Math.max(0, Number(raw ?? 3));
+  const active = montageS > 0 && duration > montageS + 6;
+  const hasFlash = !isBookEmotion && active && layout.covers.length > 1;
+  const flashStart = isBookEmotion ? 0 : layout.leadS + layout.sloganS + layout.wordS;
+  const flashEnd = isBookEmotion ? 0 : flashStart + layout.flashRaw;
+  const bookplateStart = isBookEmotion ? 0 : (active ? (hasFlash ? flashEnd : layout.headS) : 0);
+  return { layout, duration, montageS, active, hasFlash, flashStart, flashEnd, bookplateStart,
+    bookplateReady: bookplateStart + BOOKPLATE_FADE_S };
 }

@@ -26,7 +26,7 @@ export const PLATFORMS = {
       {
         key: 'collect_rate', label: '收藏率', source: 'computed', num: 'collect', den: 'play',
         pass: 2.0, better: 'high',
-        note: '待办 §4:0.80% → 2% 以上算有效。结尾一句价值提示(「先收藏,碎片时间照着读」)实测能拉高。',
+        note: '收藏/播放单独观察；参考目标2%，实际效果需在相同观察窗口比较，不为指标添加收藏 CTA。',
       },
       {
         key: 'revisit_rate', label: '复访率', source: 'direct', pass: null, better: 'high',
@@ -62,9 +62,9 @@ export const PLATFORMS = {
       { key: 'comment_digg', label: '评论/点赞', num: 'comment', den: 'digg', benchmark: 0.025 },
     ],
     structure_note:
-      '以上三个是**对标内容的互动结构**,分母是点赞,不是播放。用途是写作规则(落点要不要写成'
-      + '「可以转给某个人」),**不是算法权重**。转/赞 0.384 实测自抖音对标号「拓读ToDo」'
-      + '(references/benchmark-playbook.md),抖音算法对转发的权重排在最后 —— 两件回事,别混用。',
+      '以上三个是**对标内容的互动结构**，分母是点赞，不是播放，**不是算法权重**。'
+      + '转/赞0.384来自历史对标样本，不能证明某种文稿组成导致效果，也不要求末句或CTA。'
+      + '参见 references/benchmark-playbook.md；不要与收藏/播放直接比较。',
   },
 
   xiaohongshu: {

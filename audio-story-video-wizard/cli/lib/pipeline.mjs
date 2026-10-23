@@ -9,7 +9,8 @@ import {
   CommandError,
 } from './commands.mjs';
 import { readState, stateCommand, statePath, loadEpisode, confirmedStages, stageTable } from './project.mjs';
-import { MIN_CLIP_COUNT } from './assets.mjs';
+import { visualPlan } from './assets.mjs';
+import { approvedPreviewVersion } from './artifact-contract.mjs';
 
 /** 每个阶段对应的「工具」以及推进它的判据归谁。 */
 const PLAN = [
@@ -30,10 +31,10 @@ const PLAN = [
   {
     stage: 'VISUAL',
     label: '画面',
-    hint: '提示词 + 素材清点',
+    hint: '夸克取料 + 验真 + 联系表',
     impl: (root, args, log) => cmdVisual(root, args, log),
     gate: 'human',
-    humanJudgement: '画面调性(素材是否符合这本书的气质)',
+    humanJudgement: '账号观感、画质与构图',
   },
   {
     stage: 'SUBTITLE',
@@ -84,25 +85,6 @@ function askHuman(log, where, needs, advice, code = 4) {
   return code;
 }
 
-function countFiles(dir, exts) {
-  if (!fs.existsSync(dir)) return 0;
-  return fs.readdirSync(dir).filter((f) => exts.some((e) => f.toLowerCase().endsWith(e))).length;
-}
-
-/**
- * 画面素材清点 —— 与 glm status 同一口径(实拍 clips 是主线,静态图只兜底)。
- * 段数下限与 `glm check` 第 ⑤ 项同源(style-pack 第 3 层:开场吃 3 段 + 正文 ≥2 段 = 5),
- * 不再是 4 —— 4 段在 2026-10-08「每个素材全片只用一次」之后必然塌成 1 段正文(ep004 重跑实案)。
- */
-function visualInventory(root) {
-  const clips = countFiles(path.join(root, 'visual', 'clips'), ['.mp4', '.mov']);
-  const ai = countFiles(path.join(root, 'visual', 'ai'), ['.jpg', '.jpeg', '.png', '.webp']);
-  const covers = countFiles(path.join(root, 'assets', 'covers'), ['.jpg', '.jpeg', '.png', '.webp']);
-  const episode = loadEpisode(root);
-  const minCount = Number(episode?.visual?.min_clip_count ?? MIN_CLIP_COUNT);
-  return { clips, ai, covers, minCount, ok: (clips >= minCount || ai > 0) && covers >= 2 };
-}
-
 function stepHeader(log, i, total, step) {
   console.log('');
   console.log(`\x1b[1m─── [${i}/${total}] ${step.stage} · ${step.label}\x1b[0m \x1b[2m(${step.hint})\x1b[0m`);
@@ -146,6 +128,10 @@ export function cmdRun(root, args, log) {
   // 只认两件事:状态机现在在哪个阶段 + 哪些阶段还没被确认。取两者更靠后的那个,
   // 于是绝不会把已经做完的阶段倒回去重跑(曾经的第一版就是这么把 PREVIEW 退回 SCRIPT 的)。
   const confirmed = confirmedStages(state);
+  if (confirmed.has('PREVIEW')) {
+    try { approvedPreviewVersion(root, state); }
+    catch { confirmed.delete('PREVIEW'); }
+  }
   const currentIdx = stages.indexOf(state.current_stage);
   const firstUnconfirmed = PLAN.findIndex((s) => !confirmed.has(s.stage));
   const explicitFrom = args.flags.from ? stages.indexOf(String(args.flags.from).toUpperCase()) : -1;
@@ -189,13 +175,13 @@ export function cmdRun(root, args, log) {
       '定好后跑:glm advance --to BRIEF --closing-status 已确认 --note "<依据>",再跑 glm run');
   }
 
-  const inv = visualInventory(root);
+  const inv = visualPlan(root, loadEpisode(root), { allowFallback: Boolean(args.flags['allow-fallback']) });
   if (dryRun) {
     console.log('\n计划:');
     for (const [i, s] of todo.entries()) {
       console.log(`  ${i + 1}. ${s.stage.padEnd(13)} ${s.label.padEnd(6)} 判据=${s.gate === 'human' ? '人类' : '机器'}  ${s.hint}`);
     }
-    console.log(`\n素材清点:实拍 ${inv.clips} 段(需 ≥${inv.minCount}) / AI 图 ${inv.ai} 张 / 书封 ${inv.covers} 张 ${inv.ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ 不够\x1b[0m'}`);
+    console.log(`\n素材清点:实拍 ${inv.clips.length} 段(需 ≥${inv.minCount}) / 摄影静图 ${inv.images.length} 张 / AI 图 ${inv.ai.length} 张 / 书封 ${inv.covers.length} 张 ${inv.ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ 不够\x1b[0m'}`);
     console.log(`已确认阶段:${[...confirmedStages(state)].join(', ') || '—'}`);
     return 0;
   }
@@ -222,14 +208,6 @@ export function cmdRun(root, args, log) {
       console.log(`  \x1b[2m${res.stdout}\x1b[0m`);
     }
 
-    // 画面素材只在这一步之前查 —— 放在循环外会抢在写稿前面拦人(写稿不需要素材)。
-    if (step.stage === 'VISUAL' && !visualInventory(root).ok) {
-      const v = visualInventory(root);
-      return askHuman(log, 'VISUAL 前置',
-        `补画面素材(实拍 clips ≥${v.minCount} 段或 AI 图 ≥1 张,书封 ≥2 张);当前 ${v.clips}/${v.ai}/${v.covers}`,
-        `跑 glm pool --n ${v.minCount} 取素材,再准备包含本集书目的书封`);
-    }
-
     // 跑工具。文案是新建骨架时,cmdScript 返回 0 但稿子还没写 → 必须停。
     const scriptFile = path.join(root, 'SCRIPT.md');
     const hadScript = fs.existsSync(scriptFile);
@@ -254,16 +232,18 @@ export function cmdRun(root, args, log) {
         '填完跑 glm script 自检通过后,再跑 glm run');
     }
 
-    const approved = confirmedStages(readState(root)).has(step.stage);
+    const afterStep = readState(root);
+    let approved = confirmedStages(afterStep).has(step.stage);
+    if (step.stage === 'PREVIEW' && approved) {
+      try { approvedPreviewVersion(root, afterStep); }
+      catch { approved = false; }
+    }
     if (step.stage === 'VISUAL' && (stopAtVisual || !approved)) {
-      return askHuman(log, 'VISUAL', '确认画面调性(素材是否符合这本书的气质)',
+      return askHuman(log, 'VISUAL', '查看 review/materials，确认账号观感、画质与构图',
         '确认后跑:glm advance --to VISUAL --closing-status 已确认,再跑 glm run');
     }
 
-    // 🔴 人类判据的阶段绝不自动推进 —— 否则就是机器替人验收。
-    // 坑(写第一版时踩的):advance 是「先记 closing-status,后查门控」,
-    // 所以 advance --to FINAL_RENDER --closing-status 已确认 会先把 PREVIEW 记成已确认,
-    // 门控随即放行 —— 看片验收这道门形同虚设。这里必须在推进之前就停。
+    // 人工验收未覆盖当前产物时，必须在写入下一阶段前停止。
     const next = todo[i + 1];
     if (step.gate === 'human' && !approved && next) {
       return askHuman(log, step.stage,

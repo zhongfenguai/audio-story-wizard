@@ -11,13 +11,55 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { COLOR_BASELINE, MOTIF_PACKS } from './project.mjs';
-import { ffmpegBin } from './media.mjs';
+import { COLOR_BASELINE, MOTIF_PACKS, EPISODE_DEFAULTS, loadEpisode } from './project.mjs';
+import { ffmpegBin, listImages } from './media.mjs';
 
 /** 与 scripts/asset_ledger.py 的 MIN_HEIGHT_DEFAULT 同一个数 —— 改要两处一起改。 */
 export const MIN_CLIP_HEIGHT = 1080;
 /** 每集最少段数：开场吃掉 lead/slogan/(word) 几段 + 正文 body_groups ≥2。 */
 export const MIN_CLIP_COUNT = 5;
+
+
+/** 清点和合成共用素材选择；候选文件不能隐式改变已选模式。 */
+export function visualPlan(root, episode = loadEpisode(root), { allowFallback = false } = {}) {
+  const clipsDir = path.join(root, 'visual', 'clips');
+  const clips = fs.existsSync(clipsDir) ? fs.readdirSync(clipsDir).filter((f) => /\.(mp4|mov|m4v|mkv|webm)$/i.test(f))
+    .sort().map((f) => path.join(clipsDir, f)) : [];
+  const images = listImages(path.join(root, 'visual', 'images'));
+  const ai = listImages(path.join(root, 'visual', 'ai'));
+  const covers = listImages(path.join(root, 'assets', 'covers'));
+  const visual = episode?.visual || {};
+  const errors = [];
+  let mode = visual.mode;
+  // 存量纯视频可直接恢复；混合目录必须明确选择，避免遗留候选吞掉正文视频。
+  if (!mode) {
+    if (clips.length && (images.length || ai.length)) errors.push('混合目录缺少 visual.mode，请明确选择 hybrid / video / static');
+    else mode = clips.length ? 'video' : allowFallback ? 'static' : null;
+  }
+  if (mode && !['hybrid', 'video', 'static'].includes(mode)) errors.push(`未知 visual.mode: ${mode}`);
+  if (!mode && !errors.length) errors.push('请设置 visual.mode；纯静图兜底需显式选择 static 或 --allow-fallback');
+  const minCount = mode === 'hybrid' ? 1 : mode === 'static' ? 0 : Number(visual.min_clip_count ?? MIN_CLIP_COUNT);
+  const minImages = Number(visual.min_image_count ?? EPISODE_DEFAULTS.visual.min_image_count);
+  if (!Number.isInteger(minCount) || minCount < 0) errors.push('visual.min_clip_count 必须为非负整数');
+  if (!Number.isInteger(minImages) || minImages < 1) errors.push('visual.min_image_count 必须为正整数');
+  let selectedClips = [], selectedImages = [];
+  if (mode === 'hybrid') {
+    selectedClips = clips;
+    selectedImages = images;
+    if (clips.length !== 1) errors.push(`hybrid 需要恰好 1 段首镜实拍，当前 ${clips.length} 段；候选请移到 review`);
+    if (images.length < minImages) errors.push(`hybrid 摄影静图不足: ${images.length}/${minImages}，放入 visual/images/`);
+  } else if (mode === 'video') {
+    selectedClips = clips;
+    if (clips.length < Math.max(1, minCount)) errors.push(`实拍素材不足: ${clips.length}/${Math.max(1, minCount)}`);
+  } else if (mode === 'static') {
+    if (images.length && ai.length) errors.push('static 同时存在摄影图和 AI 图，请将未选用的一组移到 review');
+    selectedImages = images.length ? images : ai;
+    if (selectedImages.length < minImages) errors.push(`静图不足: ${selectedImages.length}/${minImages}`);
+  }
+  return { mode, clips, images, ai, covers, selectedClips, selectedImages,
+    sources: [...selectedClips, ...selectedImages], minCount, minImages, errors,
+    ok: errors.length === 0 && covers.length >= 2 };
+}
 
 /**
  * 台账制度建立于 **ep010**（2026-10-08）。这是「存量 / 新稿」的分界线。
@@ -29,23 +71,6 @@ export const MIN_CLIP_COUNT = 5;
  * 现在改按集数分界：ep ≥ 10 一律必须入账；ep < 10 才是真存量（已出片、改名入库、不回改）。
  */
 export const LEDGER_EPOCH_EP = 10;
-
-/**
- * 🔴 「制片只从池子里取」的生效分界（2026-10-10 用户立规）。
- *
- * 规则 = 本集 `visual/clips/` 的每一段素材，**文件名都必须能在 `assets/pool/<母题包>/`
- * 里找到同名**。为什么按文件名判：`glm pool` 取用是 `copyFileSync(p.abs, dest)` **保名复制**
- * —— 于是「clips 里有这个名字」就是「它从池子来」的证据；直抓下来的、手工下的、
- * 从上一集 `cp` 的，都不在池里。不按台账源 id 判，是因为「台账缺行」本身是第 5 条的
- * 阻塞项 —— 两条判据不能互为前提，否则缺账时两条同时瞎（ep008/ep009 的老教训）。
- *
- * 为什么不从 ep011 起卡：ep011（人间草木）的素材是 2026-10-09 老路逐条下的、
- * 且**已发布** —— 对它判红是一条永远修不红的判据（已发内容不回改），只会变噪音。
- * 所以分界落在**还没取素材的集**：ep ≥ 12 阻塞，ep ≤ 11 只提醒。
- * ⚠️ 这和 `LEDGER_EPOCH_EP` / `COLOR_BASELINE.epoch_ep` 一样是**数值分界**，
- * 不是「只在某一集的 yaml 里写」—— 后者就是 ep010 `intro_dissolve_s` 那个新集裸奔的坑。
- */
-export const POOL_EPOCH_EP = 12;
 
 /** 'ep010' → 10。解析不出来返回 NaN（调用方要显式处理，不许静默放宽）。 */
 export function epNum(episode) {
@@ -74,6 +99,7 @@ export function parseLedger(text) {
       width: W,
       height: H,
       episode: cells[6],
+      link: cells[4].replace(/^`|`$/g, ''),
     });
   }
   return rows;
@@ -83,14 +109,18 @@ export function parseLedger(text) {
  * @param {Array} clips  [{name,width,height,fps}] —— 调用方用 probe() 填
  * @param {string} ledgerText 全局台账正文
  * @param {string} episode 本集集数（如 ep010）
- * @param {Set<string>|string[]|null} [poolNames] 池内全部素材名（pool.mjs::poolClipNames）；
- *                 null = 不判第 6 条；空集 = 池子还没建，只提醒先建池
+ * @param {Array} sourceRecords 内容指纹已经验真的本集来源记录
  */
-export function auditAssets({ clips, ledgerText = '', episode = '', minHeight = MIN_CLIP_HEIGHT, minCount = MIN_CLIP_COUNT, poolNames = null }) {
+export function auditAssets({ clips, ledgerText = '', episode = '', minHeight = MIN_CLIP_HEIGHT, minCount = MIN_CLIP_COUNT, sourceRecords = [] }) {
   const errors = [];
   const warnings = [];
   const rows = parseLedger(ledgerText);
   const byFile = new Map();
+  for (const record of sourceRecords) {
+    if (!rows.some((row) => row.file === path.basename(record.file) && row.id === record.id && row.episode === episode)) {
+      rows.push({ file: path.basename(record.file), id: record.id, width: record.width, height: record.height, episode });
+    }
+  }
   for (const r of rows) {
     if (!byFile.has(r.file)) byFile.set(r.file, []);
     byFile.get(r.file).push(r);
@@ -167,40 +197,13 @@ export function auditAssets({ clips, ledgerText = '', episode = '', minHeight = 
     const msg = `${notLedgered.length}/${clips.length} 段素材没在台账里：`
       + `${notLedgered.slice(0, 3).join('、')}${notLedgered.length > 3 ? ' 等' : ''}`
       + ` —— 手工/cp 来的照 ${LEDGER_REL} 表格补一行（源 id 必须记），`
-      + `新抓的改用 scripts/fetch_pexels.py / fetch_pixabay.py（下载即自动入账）`;
+      + `新集运行 glm visual，自动取料并登记来源`;
     if (eraUnknown) {
       warnings.push(msg + '（未传集数，按存量处理；传 episode 才会阻塞）');
     } else if (isLegacyEra) {
       warnings.push(msg + `（ep < ${LEDGER_EPOCH_EP} 是建账前的存量，只提醒、不回改）`);
     } else {
       errors.push(msg);
-    }
-  }
-
-  // 第 6 条：素材必须**从池子取**（2026-10-10 用户立规「制片只从池子里取」，见 POOL_EPOCH_EP）。
-  // `poolNames` 由调用方读好传进来（池目录口径只在 pool.mjs::poolClipNames 一处）；
-  // Set / 数组都收（测试走 JSON 序列化只能传数组）。传 null = 本次不判；
-  // 传空 = 池子一条都没有 —— 那是「先建池」的供给侧问题，不该把每段都判红。
-  const pool = poolNames ? new Set(poolNames) : null;
-  if (pool) {
-    if (!pool.size) {
-      warnings.push('素材池是空的（assets/pool/*/ 一条都没有）—— 「只从池子取」的前置是先建池：'
-        + 'scripts/build_pool.sh <母题包>（要在你自己的终端跑，Agent 出口在境外）');
-    } else {
-      const alien = clips.map((c) => c.name).filter((n) => !pool.has(n));
-      if (alien.length) {
-        const brief = `${alien.slice(0, 3).join('、')}${alien.length > 3 ? ' 等' : ''}`;
-        const msg = `${alien.length}/${clips.length} 段素材不在任何素材池里：${brief}`
-          + ' —— 「制片只从池子取」：新集跑 `glm pool` 取（池子 assets/pool/<母题包>/）；'
-          + '直抓 / 手工下 / 从上一集 cp 都不算，这条就是用来拦它们的';
-        if (eraUnknown) {
-          warnings.push(`${msg}（未传集数，按存量处理；传 episode 才会阻塞）`);
-        } else if (en < POOL_EPOCH_EP) {
-          warnings.push(`${msg}（ep < ${POOL_EPOCH_EP} 是过渡期，只提醒）`);
-        } else {
-          errors.push(msg);
-        }
-      }
     }
   }
 
@@ -412,7 +415,7 @@ export function auditColorPalette({ measurements, baseline = COLOR_BASELINE }) {
 
   if (hue < hLo || hue > hHi) {
     errors.push(`本集主色相 ${hue.toFixed(1)}°(${hueTone(hue)})不在账号窗口 ${hLo}~${hHi}°`
-      + ` —— 按 style-pack 母题池换素材`);
+      + ` —— 按账号调色板更换合格素材`);
   }
   if (value < baseline.min_value) {
     errors.push(`本集明度中位 ${value.toFixed(2)}(< ${baseline.min_value})`
@@ -424,7 +427,7 @@ export function auditColorPalette({ measurements, baseline = COLOR_BASELINE }) {
   }
   if (rows.length > 1 && spread > baseline.max_spread) {
     errors.push(`本集素材色相跨度 ${Math.round(spread)}°(> ${baseline.max_spread}°)`
-      + ` —— 一集里混了两个场(${offClips.slice(0, 2).join(' / ')}),按母题池统一`);
+      + ` —— 更换偏色候选，按本集调色板保持统一观感`);
   }
   if (offClips.length) {
     warnings.push(`${offClips.length}/${rows.length} 段素材色相偏出窗口(${offClips.slice(0, 3).join('、')})`
@@ -436,34 +439,9 @@ export function auditColorPalette({ measurements, baseline = COLOR_BASELINE }) {
 
 // ================================================================ 母题包（style-pack 第 2 层）
 
-/**
- * 本集声明的母题包合不合法 —— 口径唯一出处 `project.mjs::MOTIF_PACKS`。
- *
- * 为什么只报 warning 不阻塞出局包：包是"拍什么"的口径，真正拦颜色的是色域判据；
- * 但**名字写错**必须阻塞 —— 打错字等于这条口径从没生效过（和 skin 打错就抛异常同一个道理）。
- */
+/** 可选本地缓存分类只校验拼写，不按分类推断画面或色域。 */
 export function auditMotifPack(pack, packs = MOTIF_PACKS) {
-  const errors = [];
-  const warnings = [];
   const name = String(pack || '').trim();
-  if (!name) {
-    warnings.push('本集没声明 visual.motif_pack（母题包）—— 它是 style-pack 第 2 层的入口，'
-      + `不写就没法判"这一集按哪个包选的片"（可选：${Object.keys(packs).join(' / ')}）`);
-    return { errors, warnings, summary: '未声明' };
-  }
-  const p = packs[name];
-  if (!p) {
-    errors.push(`visual.motif_pack="${name}" 没有这个母题包（可选：${Object.keys(packs).join(' / ')}）`
-      + ' —— 名字写错等于这条口径从没生效');
-    return { errors, warnings, summary: `${name}(未知)` };
-  }
-  if (p.status === 'retired') {
-    warnings.push(`母题包 ${name}（${p.label}）在账号色域基线下已出局 —— `
-      + '用它整集会被色域判据判红，要么换包，要么这本书换画面方案');
-  }
-  if (p.status === 'off-baseline') {
-    warnings.push(`母题包 ${name}（${p.label}）一般进不了青绿窗口 —— `
-      + '只有实测把明度拉起来、色相收进窗口才可用，色域判据不会为它放宽');
-  }
-  return { errors, warnings, summary: `${name} · ${p.label}` };
+  const errors = name && !packs[name] ? [`未知本地缓存分类：${name}`] : [];
+  return { errors, warnings: [], summary: name ? `${name} · ${packs[name]?.label || '未知'}` : '不限制分类' };
 }
