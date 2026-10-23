@@ -7,7 +7,7 @@ import urllib.request
 CHUNK = 256 * 1024
 
 
-def download(url, out, headers=None, timeout=180):
+def download(url, out, headers=None, timeout=180, max_bytes=None):
     """返回文件总字节数和耗时；失败保留 .part 供续传，正式文件不变。"""
     part = str(out) + ".part"
     done = os.path.getsize(part) if os.path.exists(part) else 0
@@ -38,11 +38,15 @@ def download(url, out, headers=None, timeout=180):
             expected = int(length) if length is not None else None
             received_expected = expected
         received = 0
+        if max_bytes is not None and expected is not None and expected > max_bytes:
+            raise IOError("素材超过下载字节预算")
         with open(part, "ab" if append else "wb") as fp:
             while True:
                 chunk = response.read(CHUNK)
                 if not chunk:
                     break
+                if max_bytes is not None and append + received + len(chunk) > max_bytes:
+                    raise IOError("素材超过下载字节预算")
                 fp.write(chunk)
                 received += len(chunk)
         size = os.path.getsize(part)

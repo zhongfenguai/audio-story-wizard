@@ -23,9 +23,7 @@
   python fetch_pixabay.py search "rice terrace farmer" --min-duration 12
 
   # 2. 按 id 下载最高可用档（默认要求 ≥1080 高；large 4K 缺则 medium 1080p）
-  #    🔴 本脚本只用于**建池/补池**（落 assets/pool/<pack>/，经 build_pool.sh 调）——
-  #    每集取素材的唯一入口是 `glm pool`（2026-10-10 起 `glm check` 会判 clips
-  #    是否都来自池子，直抓到某集 visual/clips/ 会被拦，见 POOL_EPOCH_EP）。
+  #    可选外部视频来源，须明确选择；新集默认使用 glm visual 从夸克按需取料。
   python fetch_pixabay.py fetch 88773 123456 -o ../assets/pool/sea --episode pool \
       --ledger ../assets/pool/sea/POOL.md
 
@@ -45,11 +43,11 @@
   - 台账默认写 `references/素材台账.md`（可用 --ledger 覆盖）。跨集复用同一个
     id 会被 `glm check` 的素材审计挑出来。**同一个 id 只记一行**（`asset_ledger.py`
     判重）—— 重复写会被 check 判成"本集用了两遍"直接阻塞出片。
-  - **色域前置（2026-10-09，默认开）**：`search` 按暖橙标签粗筛（`--allow-warm` 列出来），
+  - **色域前置（2026-10-09，默认开）**：`search --check-color` 按本集调色板测缩略图，
     `fetch` 下载前拉**缩略图**（那条视频的真实帧，187KB / 2.2s）实测色相/明度/饱和，
     判不过就跳过 —— 素材 CDN 实测 ~100KB/s，下完才被 `glm check` 判红等于带宽白烧。
     放行：`--allow-offcolor`（照样下）/ `--no-color-gate`（全关）。
-    判据阈值不在本脚本，走 `node cli/glm.mjs color --json`（唯一出处 `COLOR_BASELINE`）。
+    判据阈值不在本脚本，走 `node cli/glm.mjs color --json`（按当前项目解析 `resolveColorBaseline`）。
     `search --check-color` 逐条测，用来现场筛搜索词。
   - 挑片教训沿用：**必须抽帧亲眼确认地域与调性**；欧美素材为主的问题
     Pixabay 同样存在。
@@ -68,7 +66,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from asset_ledger import (LEDGER_DEFAULT, MIN_HEIGHT_DEFAULT, append_ledger,
                           episode_col, episode_of, row_of_source)
-from color_gate import is_warm, precheck
+from color_gate import precheck
 from media_download import download
 
 API = "https://pixabay.com/api/videos/"
@@ -175,7 +173,6 @@ def search(args):
     data = json.loads(_get(API + "?" + urllib.parse.urlencode(params)))
     rows = []
     low_res = 0
-    warm = 0
     for v in data.get("hits", []):
         f, below = pick_file(v, args.min_height, args.max_height)
         if not f:
@@ -184,36 +181,24 @@ def search(args):
             low_res += 1
             if not args.allow_low_res:
                 continue
-        # 色域前置（2026-10-09）：默认按暖橙标签粗筛 + 缩略图测色，`--no-color-gate` 关掉。
-        # 为什么默认开：实测素材 CDN ~100KB/s，一条 1080 要 1~3 分钟，下完才被 glm check
-        # 判红 = 带宽白烧；缩略图 187KB / 2.2s 就能判。
-        hit = is_warm(v.get("tags", ""))
-        if hit and not args.no_color_gate and not args.allow_warm:
-            warm += 1
-            continue
         if args.orientation == "landscape" and f["width"] < f["height"]:
             continue
         if args.orientation == "portrait" and f["width"] > f["height"]:
             continue
         rows.append((v, f))
     if not rows:
-        sys.exit("0 命中（min-duration=%ds，min-height=%dpx；被高度门槛挡掉 %d 条、"
-                 "被暖橙标签挡掉 %d 条；确要用加 --allow-low-res / --allow-warm）"
-                 % (args.min_duration, args.min_height, low_res, warm))
+        sys.exit("0 命中（min-duration=%ds，min-height=%dpx；被高度门槛挡掉 %d 条）"
+                 % (args.min_duration, args.min_height, low_res))
     print("%-8s %-6s %-11s %-24s %s" % ("id", "时长", "最高档", "标签", ""))
     for v, f in rows:
         q = "4K" if f["width"] >= 3840 else ("%dx%d" % (f["width"], f["height"]))
         flag = "  ⚠低于门槛" if f["height"] < args.min_height else ""
-        if is_warm(v.get("tags", "")):
-            flag += "  ⚠暖橙标签"
         print("%-8d %-5ds %-11s %-24s %s%s" % (
             v["id"], v["duration"], q, v.get("tags", "")[:22], v["pageURL"], flag))
-    if warm:
-        print("\n被暖橙标签筛掉 %d 条（--allow-warm 列出来看）。" % warm)
     if args.check_color:
         print("逐条缩略图测色（前置判据，硬判据仍是 glm check）:")
         for v, f in rows:
-            ok, note = precheck(v.get("tags", ""), (f.get("thumbnail") or ""),
+            ok, note = precheck((f.get("thumbnail") or ""),
                                  v["id"], label="pixabay_%d" % v["id"])
             print("  %s %-8d %s" % ("✓" if ok else "✗", v["id"], note))
     print("\n下一步: python fetch_pixabay.py fetch <id...> -o <目录>")
@@ -296,7 +281,7 @@ def fetch(args):
         # 色域前置：缩略图（真实帧）先判，判不过就别下 1~3 分钟的正文。
         # 已在盘上的补账项不判色 —— 文件都下完了，判色改变不了任何事。
         if not on_disk and not args.no_color_gate:
-            ok, note = precheck(v.get("tags", ""), (f.get("thumbnail") or ""),
+            ok, note = precheck((f.get("thumbnail") or ""),
                                 vid, label="pixabay_%d" % vid)
             if not ok:
                 if not args.allow_offcolor:
@@ -425,16 +410,14 @@ def main():
                              "只做优先，不做硬拒：全档都超上限时仍退回最高档并打 ⚠")
     common.add_argument("--allow-low-res", action="store_true",
                         help="放行低于门槛的素材（会打 ⚠，台账照记）")
-    common.add_argument("--allow-warm", action="store_true",
-                        help="search：连暖橙标签（sunset/dusk…）的一起列出来")
     common.add_argument("--allow-offcolor", action="store_true",
                         help="fetch：色域前置判不过也照下（会打 ⚠，glm check 仍然拦）")
     common.add_argument("--no-color-gate", action="store_true",
-                        help="完全关掉色域前置（标签 + 缩略图测色都不做）")
+                        help="关闭缩略图色域前置")
 
     p = sub.add_parser("search", parents=[common], help="搜候选（1 次 API 请求）")
     p.add_argument("--check-color", action="store_true",
-                   help="逐条拉缩略图测色相（前置判据；默认只按标签粗筛，不额外花请求）")
+                   help="逐条拉缩略图测色相（前置判据；默认搜索不额外请求缩略图）")
     p.add_argument("query")
     p.add_argument("--orientation", default="landscape",
                    choices=["landscape", "portrait"],

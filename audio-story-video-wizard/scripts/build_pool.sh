@@ -97,5 +97,4 @@ echo
 echo "  下一步（人工，机器替代不了）:"
 echo "    · 抽帧亲眼看地域与调性 —— 分类名和地域都会骗人（runbook §4）"
 echo "    · 不合格的删掉：mp4 和 POOL.md 那行一起删（留着会被 glm pool 取给某一集）"
-echo "    · 取用走 glm pool —— 别手工 cp（glm check 第 6 条只认池内同名文件，"
-echo "      分界常量 POOL_EPOCH_EP：ep ≥ 12 阻塞）"
+echo "    · 可选本地缓存使用 glm pool；新集默认使用 glm visual 从夸克按需取料。"

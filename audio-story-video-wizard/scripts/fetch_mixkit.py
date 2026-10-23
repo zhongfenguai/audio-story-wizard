@@ -136,7 +136,7 @@ def search(args):
     if not rows:
         sys.exit("0 命中（query=%r min-duration=%ds）" % (args.query, args.min_duration))
 
-    kept, no_1080, warm, restricted = [], 0, 0, 0
+    kept, no_1080, restricted = [], 0, 0
     for h in rows:
         url, dur, page, thumb, tags = _hit_1080(h)
         if not url:
@@ -145,14 +145,10 @@ def search(args):
         if h.get("licenseType") != "free" and not args.allow_restricted:
             restricted += 1
             continue
-        w = warm_hit(tags) if not args.no_color_gate else None
-        if w and not args.allow_warm:
-            warm += 1
-            continue
         kept.append((h, url, dur, page, thumb, tags))
 
-    print("# query=%r 命中 %d，过 1080/授权/暖橙粗筛后 %d（无 1080 %d、受限授权 %d、暖橙标签 %d）"
-          % (args.query, len(rows), len(kept), no_1080, restricted, warm))
+    print("# query=%r 命中 %d，过 1080/授权筛选后 %d（无 1080 %d、受限授权 %d）"
+          % (args.query, len(rows), len(kept), no_1080, restricted))
     print("%-9s %-6s %-8s %s" % ("id", "时长", "朝向", "标题"))
     for h, url, dur, page, thumb, tags in kept:
         print("%-9d %-5ds %-8s %s" % (h["itemId"], dur or 0,
@@ -160,15 +156,9 @@ def search(args):
     if args.check_color:
         print("逐条缩略图测色（前置判据，硬判据仍是 glm check）:")
         for h, url, dur, page, thumb, tags in kept:
-            ok, note = precheck(tags, thumb, h["itemId"], label="mixkit_%d" % h["itemId"])
+            ok, note = precheck(thumb, h["itemId"], label="mixkit_%d" % h["itemId"])
             print("  %s %-9d %s" % ("✓" if ok else "✗", h["itemId"], note))
     print("\n下一步: python fetch_mixkit.py fetch <id...> -o <目录> --episode pool")
-
-
-def warm_hit(tags):
-    """暖橙标签粗筛（唯一出处在 color_gate.WARM_TAGS，这里只做适配）。"""
-    from color_gate import is_warm
-    return is_warm(tags)
 
 
 def _norm_episode(s):
@@ -202,10 +192,7 @@ def fetch(args):
             return ("skip", vid, "授权不是 free（licenseType=%s），--allow-restricted 才放行"
                     % hit.get("licenseType"))
         if not args.no_color_gate and not args.allow_offcolor:
-            w = warm_hit(tags)
-            if w:
-                return ("skip", vid, "暖橙标签命中 `%s`（日落/黄昏那一挂）" % w)
-            ok, note = precheck(tags, thumb, vid, label="mixkit_%d" % vid)
+            ok, note = precheck(thumb, vid, label="mixkit_%d" % vid)
             if not ok:
                 return ("skip", vid, "色域前置：%s" % note)
         if on_disk:
@@ -353,8 +340,6 @@ def main():
                         help="高度门槛，默认 %d（入账时用于告警）" % MIN_HEIGHT_DEFAULT)
     common.add_argument("--max-height", type=int, default=0,
                         help="兼容 build_pool.sh 的参数位；Mixkit 只取 1080 档，本值不参与")
-    common.add_argument("--allow-warm", action="store_true",
-                        help="search：连暖橙标签的一起列出来")
     common.add_argument("--allow-offcolor", action="store_true",
                         help="fetch：色域前置判不过也照下（会打 ⚠，glm check 仍然拦）")
     common.add_argument("--allow-restricted", action="store_true",
@@ -367,7 +352,7 @@ def main():
     p.add_argument("--min-duration", type=int, default=12)
     p.add_argument("--limit", type=int, default=200)
     p.add_argument("--check-color", action="store_true",
-                   help="逐条拉缩略图测色相（默认只按标签粗筛）")
+                   help="逐条按本集调色板测缩略图（默认搜索不请求缩略图）")
     p.set_defaults(fn=search)
 
     p = sub.add_parser("fetch", parents=[common], help="按 itemId 下载 1080 档并入账")

@@ -41,8 +41,7 @@
     实测色相/明度/饱和，判不过就跳过 —— 实测素材 CDN ~100KB/s，下完才被 `glm check`
     判红等于带宽白烧。放行 `--allow-offcolor`，全关 `--no-color-gate`，
     `search --check-color` 逐条测。阈值不在本脚本，走 `glm color --json`
-    （唯一出处 `project.mjs::COLOR_BASELINE`）。⚠️ Pexels 的对象**没有 tags**，
-    所以暖橙标签粗筛这一路用不上，只有缩略图实测。
+    （口径由 `project.mjs::resolveColorBaseline` 按当前项目解析）。
   - 挑片教训沿用 Mixkit 那条：**slug/作者只是参考，必须抽帧亲眼确认地域与调性**
     （ep004 的东南亚红顶房、ep006 的白人面孔都是这么否掉的）。
   - 搜中国乡土/城市题材时搜索词用英文命中率更高（rice terrace、rainy street），
@@ -153,10 +152,10 @@ def search(args):
             v["id"], v["duration"], f["width"], f["height"],
             v["user"]["name"][:26], v["url"], flag))
     if args.check_color:
-        # Pexels 的视频对象没有 tags，暖橙粗筛在这里用不上，只能靠缩略图实测。
+        # 缩略图与成品共用当前项目的调色板。
         print("逐条缩略图测色（前置判据，硬判据仍是 glm check）:")
         for v, f in rows:
-            ok, note = precheck(None, v.get("image") or "", v["id"],
+            ok, note = precheck(v.get("image") or "", v["id"],
                                 label="pexels_%d" % v["id"])
             print("  %s %-10d %s" % ("✓" if ok else "✗", v["id"], note))
     print("\n下一步: python fetch_pexels.py fetch <id...> -o <目录>")
@@ -196,7 +195,7 @@ def fetch(args):
                 continue
         # 色域前置（2026-10-09）：先用缩略图判色相，判不过就别下 1~3 分钟的正文。
         if not args.no_color_gate:
-            ok, note = precheck(None, data.get("image") or "", vid,
+            ok, note = precheck(data.get("image") or "", vid,
                                 label="pexels_%d" % vid)
             if not ok:
                 if not args.allow_offcolor:

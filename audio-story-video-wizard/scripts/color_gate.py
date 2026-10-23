@@ -1,22 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""选材端色域前置判据 —— 抓素材的两个 fetch 脚本共用。
-
-为什么要有这个文件（2026-10-09）：
-  色域基线的判据原来**只在成品端**（`glm check` ⑤b 逐段素材实测）。而基线自己写的原则是
-  「主杠杆是选材，判据拦在素材层」（见 `project.mjs::COLOR_BASELINE` 注释）。
-  实测素材 CDN 约 100KB/s，一条 1080 要下 1~3 分钟 —— 下完才被 check 判红，带宽和时间全白烧。
-  图库 API 每条都带 `thumbnail`（那条视频的真实帧，187KB / 2.2s），所以**下载前先测缩略图**。
-
-🔴 分工（单一真相源，别在这里加阈值）：
-  - 色相窗口 / 明度下限 / 饱和区间：**只有** `cli/lib/project.mjs::COLOR_BASELINE` 一份。
-    本文件只调 `node cli/glm.mjs color --json`，读它返回的 `ok` 与 `reasons`，不自己比大小。
-  - 暖橙标签过滤：**只有本文件一份**（`WARM_TAGS`），依据是 2026-10-09 抓 15 条海素材的实测
-    （只按「海」搜，捞回来一半是日落；`calm sea horizon` 的第 1 条就是日落）。
-    它是**前置粗筛**，不是判据 —— 缩略图测出色相合格但正文是日落的情况仍然有，
-    最终把关的还是 `glm check`。
-  - 缩略图测的到底是首帧，不是全片：所以这里判不过只说明"大概率偏色"，判过了也不等于全片合格。
-"""
+"""素材下载前测量缩略图；色域规则直接复用当前项目的 glm color。"""
 import json
 import os
 import subprocess
@@ -29,25 +13,7 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 GLM = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                     "..", "cli", "glm.mjs"))
 
-# 标签里出现这些词 = 大概率暖橙（日落/日出/黄昏那一挂）。实测见文件头。
-WARM_TAGS = ("sun", "sunset", "sunrise", "dawn", "dusk", "evening", "twilight",
-             "golden hour", "sunny")
-
 THUMB_CACHE = os.path.join(tempfile.gettempdir(), "glm-thumb-color")
-
-
-def is_warm(tags):
-    """tags 是逗号分隔字符串（Pixabay）或列表（Pexels）。命中暖橙词返回命中的那个词。"""
-    if not tags:
-        return None
-    if isinstance(tags, (list, tuple)):
-        words = [str(t).strip().lower() for t in tags]
-    else:
-        words = [w.strip().lower() for w in str(tags).replace(";", ",").split(",")]
-    for w in WARM_TAGS:
-        if w in words or any(w in x for x in words if len(w) > 5):
-            return w
-    return None
 
 
 def thumb_path(url, key):
@@ -96,15 +62,8 @@ def measure(path):
     return rows[0] if rows else None
 
 
-def precheck(tags, thumb_url, key, label=""):
-    """两条前置粗筛 → (ok, 说明)。
-
-    ok=False 时调用方**默认不下载**（`--allow-offcolor` / `--allow-warm` 才放行）。
-    测不了缩略图按放行处理 —— 前置只是省带宽，硬判据永远是 `glm check`。
-    """
-    warm = is_warm(tags)
-    if warm:
-        return False, "标签命中暖橙词 `%s`（2026-10-09 实测：搜海不带 sunset 也会捞到日落）" % warm
+def precheck(thumb_url, key, label=""):
+    """按本集调色板测缩略图；测量不可用时留给成品检查，不按标签推断颜色。"""
     if not thumb_url:
         return True, "无缩略图，未做色域前置"
     p = thumb_path(thumb_url, key)

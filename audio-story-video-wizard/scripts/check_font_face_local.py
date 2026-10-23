@@ -160,7 +160,14 @@ def _entries_from_system_profiler() -> list[dict]:
         for face in item.get("typefaces", []) or []:
             ps = face.get("_name")
             if ps:
-                entries.append({"family": [face.get("family", "")], "full": [], "ps": [ps]})
+                families = [face.get("family", "")]
+                unique_name = face.get("unique", "").split(";")[0].strip()
+                if unique_name:
+                    families.append(unique_name)
+                    for w in ("Regular", "Bold", "Light", "Black", "Medium", "Thin", "Heavy", "Ultralight"):
+                        if unique_name.endswith(" " + w):
+                            families.append(unique_name[:-len(w)-1].strip())
+                entries.append({"family": [f for f in families if f], "full": [unique_name] if unique_name else [], "ps": [ps]})
     return entries
 
 
@@ -210,10 +217,10 @@ def build_index(fonts: list[dict]) -> tuple[set[str], dict[str, list[str]]]:
     for font in fonts:
         for name in list(font.get("full") or []) + list(font.get("ps") or []):
             keys.add(normalize(name))
-        family = (font.get("family") or [""])[0]
-        if family:
-            bucket = suggestions.setdefault(normalize(family), set())
-            bucket.update(n for n in list(font.get("ps") or []) + list(font.get("full") or []) if n)
+        for family in font.get("family") or []:
+            if family:
+                bucket = suggestions.setdefault(normalize(family), set())
+                bucket.update(n for n in list(font.get("ps") or []) + list(font.get("full") or []) if n)
     ordered = {family: sorted(names, key=_suggestion_rank) for family, names in suggestions.items()}
     return keys, ordered
 

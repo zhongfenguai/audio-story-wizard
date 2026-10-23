@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
-"""配音验收过期巡检：扫工作区各分集，列出验收报告与当前判据代码是否一致。
+"""只读巡检分集配音的生成版本、内容验收与音频指纹。
 
-为什么需要它：下游 subtitle/assemble/render 只认 `audio/<集>.mp3.quality.json`，
-而它绑定了 `checker_sha256`（= scripts/voice_content.py 的文件哈希）。改动该文件
-（以及 voice_identity.py / voicestudio_tts.py / regulate_pauses.py / rejected-takes.json）
-会让**全部分集**的历史验收同时作废，且只有在跑到某集下游命令时才暴露。本脚本把
-「哪些集的验收已过期」一次列出来，配合 voice-accept 报告一起看。
-
-用法:
-  python3 scripts/audit_voice_acceptance.py [工作区目录]
-退出码始终为 0（只读巡检）；是否重跑 glm voice 由人决定。
+用法：python3 scripts/audit_voice_acceptance.py [工作区目录]
+退出码始终为 0；过期产物需要执行 glm voice 后重新验证下游。
 """
 import hashlib
 import json
-import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,7 +37,14 @@ def main():
         report = json.loads(reports[0].read_text(encoding='utf-8'))
         checker = str(report.get('checker_sha256', ''))
         accepted = [u for u in report.get('units', []) if u.get('status') == 'accepted']
-        state = '最新' if checker == current else '已过期'
+        stem = reports[0].name.removesuffix('.mp3.quality.json')
+        try:
+            result = subprocess.run(['node', str(SKILL_DIR / 'cli/lib/voice-artifact.mjs'),
+                                     str(episode), stem], capture_output=True, text=True, timeout=60)
+            errors = json.loads(result.stdout) if result.returncode == 0 else ['无法校验生成版本']
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            errors = ['无法校验生成版本']
+        state = '最新' if not errors else '已过期'
         if state == '已过期':
             stale.append(episode.name)
         note = ', '.join(u.get('unit_id', '?') for u in accepted) or '—'

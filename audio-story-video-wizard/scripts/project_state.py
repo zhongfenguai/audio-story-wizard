@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -304,12 +305,31 @@ def command_advance(args: argparse.Namespace) -> int:
         return 1
 
     current = data["current_stage"]
+    preview_version = None
+    # 机检、人工确认与进入母片阶段共用同一个预览版本校验入口。
+    confirms_current = current == "PREVIEW" and args.closing_status in CONFIRMED_STATUSES
+    confirms_target = target == "PREVIEW" and args.status in CONFIRMED_STATUSES and not (
+        target == current and args.closing_status is not None)
+    confirms_preview = confirms_current or confirms_target
+    if confirms_preview or target == "FINAL_RENDER":
+        contract = Path(__file__).resolve().parent.parent / "cli/lib/artifact-contract.mjs"
+        try:
+            result = subprocess.run(["node", str(contract), str(path.parent)],
+                                    capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"GATE BLOCKED: 无法校验预览版本: {exc}", file=sys.stderr)
+            return 3
+        if result.returncode != 0:
+            print(f"GATE BLOCKED: {result.stderr.strip()}", file=sys.stderr)
+            return 3
+        preview_version = result.stdout.strip()
     if args.closing_status is not None:
         data.setdefault("stage_history", []).append({
             "stage": current,
             "status": args.closing_status,
             "at": now_iso(),
             "note": args.note or "",
+            **({"artifact_version": preview_version} if confirms_current else {}),
         })
         data["stage_status"] = args.closing_status
 
@@ -320,6 +340,9 @@ def command_advance(args: argparse.Namespace) -> int:
                 "stage": stage, "status": "需要返工", "at": now_iso(),
                 "note": args.note or f"{target} 返工，需重新验证",
             })
+    if confirms_target:
+        data["stage_history"].append({"stage": target, "status": args.status, "at": now_iso(),
+                                      "note": args.note or "", "artifact_version": preview_version})
     confirmed = confirmed_stages(data)
     required = ENTRY_GATES.get(target)
     if required and required not in confirmed:
@@ -332,6 +355,13 @@ def command_advance(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 3
+
+    if target == "FINAL_RENDER":
+        confirmation = next((entry for entry in reversed(data["stage_history"])
+                             if entry["stage"] == "PREVIEW"), {})
+        if confirmation.get("artifact_version") != preview_version:
+            print("GATE BLOCKED: 当前预览尚未人工验收，请在 PREVIEW 重新确认。", file=sys.stderr)
+            return 3
 
     data["current_stage"] = target
     data["stage_status"] = args.closing_status if target == current and args.closing_status else args.status
