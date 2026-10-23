@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "SKILL.md"
 WORKFLOW = ROOT / "references" / "workflow.md"
 STATE_SCRIPT = ROOT / "scripts" / "project_state.py"
+SELECTION = ROOT / "references" / "selection.md"
 
 STAGES = [
     "START", "BRIEF", "BENCHMARKS", "WRITING_PACK", "SCRIPT", "VOICE",
@@ -118,6 +119,7 @@ class TestReferencesAndAssets(unittest.TestCase):
             "references/state-schema.md",
             "references/benchmark-playbook.md",
             "references/benchmark-notes.md",
+            "references/selection.md",
             "references/narration-craft.md",
             "references/jianying-export.md",
             "references/writing-and-review.md",
@@ -410,6 +412,85 @@ class TestVisualSelectionBoundary(unittest.TestCase):
         t = self._text("references/素材台账.md")
         self.assertNotIn("按本集主题选择", t, "台账又把选材绑回本集主题")
         self.assertIn("不按本集主题匹配", t)
+
+
+class TestTopicBookSelectionPolicy(unittest.TestCase):
+    """选题与选书（2026-10-23 语录稿口径）——新集只做语录稿，旧模板只读兼容。
+
+    依据：对标账号A 57 条样本 + 13 条全量转写全是语录体（0 书中场景、0 作者叙事）；
+    我们在此基础上加 1–2 句可核原句钉做差异化。选题先定伤口题（你被怎样
+    对待/误解），不选管理题；书做背书位（封面 + tag + 原句钉），正文是
+    替“你”说话的判断句链。
+    这组护栏锁四件事：
+      ① selection.md 是唯一入口，写清书型分层、语录稿、原句钉与候选数；
+      ② SKILL / BRIEF / workflow 真的路由到它，不是只多一份文档；
+      ③ 立项卡字段在场（书型、伤口题、原句钉、书名文案测试、备选、失败条件）；
+      ④ 不新增阶段，旧模板只读、不再作为新集选项。
+    """
+
+    def _text(self, rel):
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_selection_doc_has_tiers_label_and_candidates(self):
+        t = self._text("references/selection.md")
+        for phrase in ("先定伤口题", "书型分层", "语录稿", "book-label",
+                       "至少 3 个候选", "原句钉", "重新定义", "许可"):
+            self.assertIn(phrase, t, f"selection.md 缺选题口径：{phrase}")
+
+    def test_skill_routes_to_selection(self):
+        self.assertIn("references/selection.md", SKILL.read_text(encoding="utf-8"),
+                      "SKILL.md 没有指向选题与选书入口")
+
+    def test_brief_has_the_selection_card(self):
+        t = self._text("assets/brief-template.md")
+        for phrase in ("选题卡", "书型分层", "语录稿", "伤口题", "原句钉",
+                       "备选书目", "失败条件", "书名文案测试"):
+            self.assertIn(phrase, t, f"brief-template.md 缺立项卡字段：{phrase}")
+
+    def test_writing_entrypoints_link_selection(self):
+        for rel in ("assets/writer-rules.md", "references/writing-and-review.md",
+                    "references/writing-craft.md", "references/workflow.md",
+                    "references/production-runbook.md"):
+            self.assertIn("selection.md", self._text(rel), f"{rel} 没指向选题与选书")
+
+    def test_workflow_requires_candidates_inside_brief(self):
+        t = self._text("references/workflow.md")
+        for phrase in ("选题卡", "至少 3 个候选", "选题与选书"):
+            self.assertIn(phrase, t, f"workflow BRIEF 缺：{phrase}")
+
+    def test_backup_book_change_returns_to_brief(self):
+        """换备选书 = 改了已确认书目，必须回 BRIEF 重新确认，不能绕过 ENTRY_GATES。"""
+        selection = self._text("references/selection.md")
+        self.assertIn("回 BRIEF 重新确认", selection,
+                      "selection.md 没写清换另一本书要回 BRIEF 重确认")
+        workflow = self._text("references/workflow.md")
+        self.assertIn("回 BRIEF 重新确认", workflow,
+                      "workflow 没写清换书要回 BRIEF 重确认")
+
+    def test_brief_is_not_a_ghost_command(self):
+        """BRIEF 是方向决策，目前没有 `glm brief`；旧 L1 写了一个不存在的命令。"""
+        workflow = self._text("references/workflow.md")
+        self.assertNotIn("glm.mjs brief", workflow,
+                         "workflow 又写了不存在的 glm brief 命令")
+        self.assertIn("手写 `BRIEF.md`", workflow,
+                      "workflow 没写清 BRIEF 是手写产物")
+
+    def test_book_label_is_the_only_new_template(self):
+        t = self._text("references/selection.md")
+        self.assertIn("只读兼容", t, "selection.md 没写清旧模板只读")
+        self.assertIn("不再作为新集选项", t,
+                      "selection.md 没写清旧模板不再作为新集选项")
+        template = self._text("assets/episode-template.yaml")
+        self.assertIn("template: book-label", template,
+                      "新集模板必须默认 book-label")
+
+    def test_selection_stays_inside_brief_not_a_new_stage(self):
+        """选题是 BRIEF 内的一次方向决策，不是第 12 个阶段。"""
+        workflow = self._text("references/workflow.md")
+        self.assertNotIn("## SELECTION", workflow,
+                         "workflow 新增了 SELECTION 阶段——选题应留在 BRIEF 内")
+        module = load_state_module()
+        self.assertEqual(len(module.STAGES), 11, "阶段数被改成了非 11")
 
 
 if __name__ == "__main__":
