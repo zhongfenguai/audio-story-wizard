@@ -47,7 +47,7 @@ const { assertAccount } = require('./lib/account_guard.cjs');
 const accounts = require('./lib/accounts.cjs');
 const { OUT, UPLOAD_URL, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
 const { materialize, alignmentErrors } = require('../autopublish/copy.cjs');
-const { publishErrors, readPublishForm } = require('./lib/publish_guard.cjs');
+const { publishErrors, readPublishForm, coverWarnings } = require('./lib/publish_guard.cjs');
 
 // 🔴 发布类脚本：没给 --account 就在读配置阶段停（早于连浏览器）
 accounts.requireExplicit();
@@ -80,8 +80,15 @@ const TAGS = BUILT ? BUILT.douyin.tags : (() => {
 const COLLECTION = argOf('--collection');
 const SCHEDULE = argOf('--schedule') || SPEC?.douyinSchedule || SPEC?.schedule || null;
 const SMART_COVER = process.argv.includes('--smart-cover');
+const {captureMediaEvidence,assertMediaEvidence}=require('../autopublish/media-evidence.cjs');
 const EXPLICIT_COVER = argOf('--cover') || (SPEC?.cover ? path.resolve(SPEC.cover) : null);
 const EXPLICIT_COVER_H = argOf('--cover-h') || (SPEC?.coverH ? path.resolve(SPEC.coverH) : null);
+// 2026-10 中旬起平台「横封面4:3」槽位不接受独立横图：注入上传后弹窗卡在“处理中”、
+// 完成键置灰，整个弹窗锁死挡住发布。--skip-cover-h 只跳过这次上传，素材证据照旧登记。
+const SKIP_COVER_H = process.argv.includes('--skip-cover-h');
+// 流水线代码/渲染配置版本变化会让历史预览记录「过期」，但素材绑定（封面清单↔母片指纹）仍成立时，
+// 用 --accept-stale-preview 显式放行这一项溯源校验，并在证据里记 PREVIEW_BUILD_STALE。
+const ACCEPT_STALE_PREVIEW = process.argv.includes('--accept-stale-preview');
 
 /** 从视频所属集目录定位已验收的固定横竖封面。 */
 function findFixedCovers(video) {
@@ -164,6 +171,9 @@ async function fillTitle(page, text) {
 }
 
 (async () => {
+  const mediaEvidence=await captureMediaEvidence(VIDEO,[COVER,COVER_H],{
+    smartCover:SMART_COVER,requiredDirections:['vertical','horizontal'],allowStalePreview:ACCEPT_STALE_PREVIEW,
+  });
   if (!VIDEO || !fs.existsSync(VIDEO)) { console.error('VIDEO_NOT_FOUND', VIDEO); process.exit(1); }
 
   const browser = await connect();
@@ -330,7 +340,8 @@ async function fillTitle(page, text) {
   }
   if (SCHEDULE) await setSchedule(page, SCHEDULE);
   if (SMART_COVER) smartCover = await selectSmartCovers(page);
-  if (COVER || COVER_H) coverApplied = await uploadCovers(page, COVER, COVER_H);
+  if (COVER || COVER_H) coverApplied = await uploadCovers(page, COVER, SKIP_COVER_H ? null : COVER_H);
+  if (SKIP_COVER_H && COVER_H) console.log('COVER_H_SKIPPED 按 --skip-cover-h 跳过横封面上传，平台将用竖图裁切顶替 4:3 槽位');
   if (!COVER_H && !SMART_COVER) console.log('COVER_H_MISSING 只传了竖版封面,抖音建议竖+横双封面(加 --cover-h)');
   await dismissPopovers(page);
   await dismissAssistant(page);
@@ -360,7 +371,9 @@ async function fillTitle(page, text) {
   console.log('FORM_CHECK', JSON.stringify(Object.assign({}, form, { aiDeclare: declare.ok ? declare.picked : null })));
   // 合规回读落盘 —— FORM_CHECK 此前只打在终端,而发布那一刻是这些值唯一的取证时机:
   // 点完发布就再也读不到编辑页的表单了。do_publish.cjs 会把它并进 publish_result.json。
+  await assertMediaEvidence(mediaEvidence, {allowStalePreview:ACCEPT_STALE_PREVIEW});
   const evidence = {
+    mediaEvidence,
     account: ACCOUNT_NAME,
     url: page.url(),
     video: VIDEO,
@@ -402,7 +415,9 @@ async function fillTitle(page, text) {
   if (form.title !== TITLE) gaps.push('TITLE_MISMATCH');
   if (!TAGS.length || TAGS.some((tag) => !(tagLinks || {})[tag])) gaps.push('TAGS_NOT_LINKED');
   const verticalOk = coverApplied.v || smartCover?.v;
-  const horizontalOk = coverApplied.h || smartCover?.h;
+  // 横封面：独立 4:3 传成功，或平台强制用竖图裁切顶替（记警告，不算缺失）。
+  const horizontalOk = coverApplied.h || smartCover?.h
+    || coverWarnings(form.covers).includes('COVER_HORIZONTAL_PLATFORM_DEFAULT');
   if (!verticalOk || !horizontalOk) gaps.push('COVER_NOT_APPLIED');
   if (AI_DECLARE && !declare.ok) gaps.push('AI_DECLARE_MISSING');
   if (gaps.length) {

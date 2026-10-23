@@ -18,6 +18,7 @@ const { sleep, safeScreenshot } = require('./lib/ui.cjs');
 const { setSchedule } = require('./lib/schedule.cjs');
 const { readForm, formErrors } = require('./lib/form.cjs');
 const { setCover } = require('./lib/cover.cjs');
+const {captureMediaEvidence,assertMediaEvidence}=require('../autopublish/media-evidence.cjs');
 const { clearLocation } = require('./lib/location.cjs');
 const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME, FINDER_ID } = require('./lib/config.cjs');
@@ -35,6 +36,8 @@ if (!SPEC_PATH || SPEC_PATH === true) {
   process.exit(2);
 }
 const SPEC = resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resolve(SPEC_PATH), 'utf8')));
+// 流水线代码版本变化会让历史预览记录「过期」；仅此项可显式放行，素材指纹与封面绑定照旧强校验。
+const ACCEPT_STALE_PREVIEW = process.argv.includes('--accept-stale-preview');
 const VIDEO_ABS = path.resolve(SPEC.video);
 if (!fs.existsSync(VIDEO_ABS) || !fs.statSync(VIDEO_ABS).isFile()) throw new Error('VIDEO_NOT_FOUND ' + VIDEO_ABS);
 if (!SPEC.desc || typeof SPEC.desc !== 'string') throw new Error('DESC_REQUIRED');
@@ -60,6 +63,8 @@ function findVerticalCover(video) {
 }
 
 (async () => {
+  const selectedCover=findVerticalCover(VIDEO_ABS);
+  const mediaEvidence=await captureMediaEvidence(VIDEO_ABS,[selectedCover],{requiredDirections:['vertical'],allowStalePreview:ACCEPT_STALE_PREVIEW});
   fs.mkdirSync(OUT, { recursive: true });
   console.log('─'.repeat(52));
   console.log(`  填表（不发表）：${ACCOUNT_NAME}   finderId ${FINDER_ID}   端口 ${ACCOUNT.port}`);
@@ -199,7 +204,7 @@ function findVerticalCover(video) {
 
   // ---------- 6. 竖封面 + 不显示位置 ----------
   // 预览必须已经包含最终封面和「不显示位置」。
-  const coverPath = findVerticalCover(VIDEO_ABS);
+  const coverPath = selectedCover;
   if (!coverPath) throw new Error('COVER_REQUIRED 需要 renders/cover_vertical.jpg，或在 spec 里给 cover');
   const cdp = await page.createCDPSession();
   let readback;
@@ -225,7 +230,8 @@ function findVerticalCover(video) {
   console.log('READBACK', JSON.stringify(readback, null, 2));
 
   await safeScreenshot(page, path.join(OUT, 'publish_preview.png'));
-  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify({ account: ACCOUNT_NAME, at: new Date().toISOString(), spec: SPEC, cover: coverPath, coverRes, locationRes, schedRes, readback }, null, 2));
+  await assertMediaEvidence(mediaEvidence, {allowStalePreview:ACCEPT_STALE_PREVIEW});
+  fs.writeFileSync(path.join(OUT, 'form_check.json'), JSON.stringify({ account: ACCOUNT_NAME, at: new Date().toISOString(), spec: SPEC, cover: coverPath, coverRes, locationRes, schedRes, readback, mediaEvidence }, null, 2));
 
   console.log('');
   console.log('READY_TO_PUBLISH（停在预览，未发表）');

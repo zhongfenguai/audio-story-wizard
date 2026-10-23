@@ -13,6 +13,7 @@ const { sleep, safeScreenshot, findButtonIn } = require('./lib/ui.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME, FINDER_ID } = require('./lib/config.cjs');
 const { readForm, formErrors } = require('./lib/form.cjs');
 const { resolveChannelsSpec } = require('../autopublish/copy.cjs');
+const {assertMediaEvidence,managedFrameRoot}=require('../autopublish/media-evidence.cjs');
 
 function argOf(name) {
   const i = process.argv.indexOf(name);
@@ -26,6 +27,15 @@ let SPEC = SPEC_PATH ? resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resol
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
+  let prepared=null;
+  try { prepared=JSON.parse(fs.readFileSync(path.join(OUT,'form_check.json'),'utf8')); } catch {}
+  if (prepared?.mediaEvidence) {
+    await assertMediaEvidence(prepared.mediaEvidence);
+    if (SPEC?.video && path.resolve(SPEC.video)!==prepared.mediaEvidence.video) throw new Error('MEDIA_SPEC_MISMATCH');
+    if (SPEC?.cover && !prepared.mediaEvidence.covers.includes(path.resolve(SPEC.cover))) throw new Error('MEDIA_SPEC_COVER_MISMATCH');
+  } else if ((SPEC?.video || prepared?.spec?.video) && await managedFrameRoot(SPEC?.video || prepared.spec.video)) {
+    throw new Error('MEDIA_EVIDENCE_MISSING 请重新准备表单');
+  }
   // 不传 spec 时沿用同账号本次填表的目标，仍核对完整文案与排期。
   if (!SPEC) {
     const prepared = JSON.parse(fs.readFileSync(path.join(OUT, 'form_check.json'), 'utf8'));
@@ -59,6 +69,7 @@ let SPEC = SPEC_PATH ? resolveChannelsSpec(JSON.parse(fs.readFileSync(path.resol
     await browser.disconnect();
     return;
   }
+  if (prepared?.mediaEvidence) await assertMediaEvidence(prepared.mediaEvidence);
   await btn.click();
   console.log('CLICKED 发表');
 

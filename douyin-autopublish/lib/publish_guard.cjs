@@ -3,11 +3,33 @@ function ratioOf(img) {
   return match ? Number(match[1]) / Number(match[2]) : 0;
 }
 
+/**
+ * 横封面是否由平台用竖图裁切顶替。
+ * 2026-10 中旬起，创作者中心「横封面4:3」槽位即使上传了独立 4:3 图，
+ * 回读仍是竖图（0.75），弹窗「完成」按钮置灰、无法确认保存。
+ * 这类情况不能算封面缺失，但必须留痕，不能当成正常 4:3 横封面。
+ */
+function horizontalIsPlatformDefault(covers) {
+  const vertical = (covers || []).find((item) => String(item.slot || '').includes('竖'));
+  const horizontal = (covers || []).find((item) => String(item.slot || '').includes('横'));
+  if (!vertical || !horizontal) return false;
+  const v = ratioOf(vertical.img);
+  const h = ratioOf(horizontal.img);
+  return Math.abs(v - 0.75) <= 0.03 && Math.abs(h - 0.75) <= 0.03;
+}
+
 function coversApplied(covers) {
   const vertical = (covers || []).find((item) => String(item.slot || '').includes('竖'));
   const horizontal = (covers || []).find((item) => String(item.slot || '').includes('横'));
-  return !!vertical && Math.abs(ratioOf(vertical.img) - 0.75) <= 0.03
-    && !!horizontal && Math.abs(ratioOf(horizontal.img) - 1.333) <= 0.05;
+  if (!vertical || Math.abs(ratioOf(vertical.img) - 0.75) > 0.03) return false;
+  if (!horizontal) return false;
+  if (Math.abs(ratioOf(horizontal.img) - 1.333) <= 0.05) return true;
+  return horizontalIsPlatformDefault(covers);
+}
+
+/** 放行但需要记一条警告的情况，避免「平台顶替」被当成交付合格。 */
+function coverWarnings(covers) {
+  return horizontalIsPlatformDefault(covers) ? ['COVER_HORIZONTAL_PLATFORM_DEFAULT'] : [];
 }
 
 /** 三个入口共用页面回读，话题核对名称，封面使用自然尺寸。 */
@@ -76,4 +98,4 @@ function publishErrors(prepared, { account, url, form, now = Date.now() }) {
   return errors;
 }
 
-module.exports = { publishErrors, readPublishForm };
+module.exports = { publishErrors, readPublishForm, coversApplied, coverWarnings };

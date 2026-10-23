@@ -7,6 +7,14 @@
 const DOUYIN_TITLE_MAX = 30;
 const CHANNELS_TITLE_MAX = 16;
 
+/**
+ * 抖音固定话题 —— 每条抖音作品必挂，**只作用于抖音**，视频号仍旧只走 spec.tags。
+ * 换固定词只改这一行：materialize 是所有抖音发布入口的唯一派生处，改完全量生效。
+ */
+const DOUYIN_PINNED_TAGS = ['好书分享', '情感疗愈', '治愈系文字分享'];
+/** 退役词：历史上曾当固定词写进 spec.tags，合并时剔除，否则每集话题会堆到 7~8 个。 */
+const DOUYIN_RETIRED_TAGS = new Set(['情感共鸣', '治愈', '文字的力量']);
+
 function chars(text) {
   return [...String(text || '')];
 }
@@ -43,9 +51,13 @@ function channelsDesc({ body, book, author, tags }) {
 function materialize(spec) {
   if (!spec || !spec.hook || !spec.book || !spec.body || !Array.isArray(spec.tags) || !spec.tags.length) return null;
   const tags = [...new Set(spec.tags.map((tag) => String(tag).replace(/^#/, '').trim()).filter(Boolean))];
-  const douyinTags = Array.isArray(spec.douyinTags)
-    ? [...new Set(spec.douyinTags.map((tag) => String(tag).replace(/^#/, '').trim()).filter(Boolean))]
-    : tags;
+  // 抖音话题 = 固定词（前置） + 本集动态词（作者、书名…）。
+  // 动态词取自 douyinTags（显式覆盖）或共用的 tags，并剔除固定词与退役词 —— 否则每集会堆到 7~8 个。
+  const douyinSource = Array.isArray(spec.douyinTags) ? spec.douyinTags : tags;
+  const douyinDynamic = douyinSource
+    .map((tag) => String(tag).replace(/^#/, '').trim())
+    .filter((tag) => tag && !DOUYIN_PINNED_TAGS.includes(tag) && !DOUYIN_RETIRED_TAGS.has(tag));
+  const douyinTags = [...new Set([...DOUYIN_PINNED_TAGS, ...douyinDynamic])];
   return {
     video: spec.video || null,
     hook: spec.hook,
@@ -106,6 +118,7 @@ function resolveChannelsSpec(spec) {
 module.exports = {
   DOUYIN_TITLE_MAX,
   CHANNELS_TITLE_MAX,
+  DOUYIN_PINNED_TAGS,
   channelsShortTitle,
   douyinTitle,
   channelsDesc,

@@ -17,9 +17,10 @@ const path = require('path');
 const { connect, getCreatorPage, getAuthCookies } = require('./lib/cdp.cjs');
 const { findPublishButton, dismissPopovers, dismissAssistant, safeScreenshot } = require('./lib/ui.cjs');
 const { assertAccount } = require('./lib/account_guard.cjs');
-const { publishErrors, readPublishForm } = require('./lib/publish_guard.cjs');
+const { publishErrors, readPublishForm, coverWarnings } = require('./lib/publish_guard.cjs');
 const accounts = require('./lib/accounts.cjs');
 const { OUT, ACCOUNT, ACCOUNT_NAME } = require('./lib/config.cjs');
+const {assertMediaEvidence,managedFrameRoot}=require('../autopublish/media-evidence.cjs');
 
 // 没给 --account 就在这里停
 accounts.requireExplicit();
@@ -29,6 +30,10 @@ console.log(accounts.banner(ACCOUNT, '⚠️ 即将发布到'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  let preparedEvidence=null;
+  try { preparedEvidence=JSON.parse(fs.readFileSync(path.join(OUT,'form_check.json'),'utf8')); } catch {}
+  if (preparedEvidence?.mediaEvidence) await assertMediaEvidence(preparedEvidence.mediaEvidence);
+  else if (preparedEvidence?.video && await managedFrameRoot(preparedEvidence.video)) throw new Error('MEDIA_EVIDENCE_MISSING 请重新准备表单');
   const browser = await connect();
   const auth = await getAuthCookies(browser);
   if (!auth.length) { console.log('NOT_LOGGED_IN'); await browser.disconnect(); process.exit(3); }
@@ -55,6 +60,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const complianceGap = '';
   try { compliance = JSON.parse(fs.readFileSync(path.join(OUT, 'form_check.json'), 'utf8')); } catch { /* 检查器统一报告缺证据 */ }
   const form = await readPublishForm(page);
+  const warnings = coverWarnings(form.covers);
+  if (warnings.length) {
+    console.log('COVER_WARNING', warnings.join(','), '—— 平台「横封面4:3」槽位只接受竖图裁切，独立横封面未生效；不阻断发布，但横版信息流展示为裁切图');
+  }
   const errors = publishErrors(compliance, { account: ACCOUNT_NAME, url: page.url(), form });
   if (errors.length) {
     console.error('COMPLIANCE_EVIDENCE_GAP', errors.join(','), '—— 表单与本次准备记录不一致，请重新准备并核对预览');
@@ -87,6 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   console.log('CLICKING_PUBLISH...');
+  if (preparedEvidence?.mediaEvidence) await assertMediaEvidence(preparedEvidence.mediaEvidence);
   await target.click();
 
   // 等跳转 / 结果

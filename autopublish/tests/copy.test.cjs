@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { materialize, alignmentErrors, resolveChannelsSpec, douyinTitle } = require('../copy.cjs');
+const { materialize, alignmentErrors, resolveChannelsSpec, douyinTitle, DOUYIN_PINNED_TAGS } = require('../copy.cjs');
 
 test('同一金句和书名派生两边标题，书名留在视频号正文', () => {
   const spec = {
@@ -77,12 +77,46 @@ test('标题已有书名时不重复追加，超长金句仍保留唯一书名',
   assert.equal(long.match(/《示例》/g).length, 1);
 });
 
-test('平台不支持的具体话题可显式替换，同时保留另一平台原话题', () => {
+test('平台不支持的具体话题可显式替换，固定词仍前置，另一平台原话题保留', () => {
   const spec = { hook: '示例', book: '示例书名', body: '正文。', tags: ['示例书名'], douyinTags: ['文学经典'] };
   const copy = materialize(spec);
-  assert.deepEqual(copy.douyin.tags, ['文学经典']);
+  assert.deepEqual(copy.douyin.tags, [...DOUYIN_PINNED_TAGS, '文学经典']);
   assert.deepEqual(copy.tags, ['示例书名']);
   assert.match(copy.channels.desc, /#示例书名/);
   assert.deepEqual(alignmentErrors(spec), []);
-  assert.ok(alignmentErrors({ ...spec, douyinTags: [] }).includes('DOUYIN_TAGS_INVALID'));
+  // 非法话题（含空格 / 非数组）仍然拒绝 —— 固定词不掩盖格式错误
+  assert.ok(alignmentErrors({ ...spec, douyinTags: ['有 空格'] }).includes('DOUYIN_TAGS_INVALID'));
+  assert.ok(alignmentErrors({ ...spec, douyinTags: '不是数组' }).includes('DOUYIN_TAGS_INVALID'));
+});
+
+test('抖音固定词前置、退役词剔除，视频号一字不动', () => {
+  const spec = {
+    hook: '示例',
+    book: '示例书名',
+    author: '示例作者',
+    body: '正文。',
+    tags: ['好书分享', '情感共鸣', '治愈', '示例作者', '示例书名'],
+    video: '/tmp/ep.mp4',
+  };
+  const copy = materialize(spec);
+  // 抖音：固定三词在最前，动态词在后；旧固定词被剔除，不重复
+  assert.deepEqual(copy.douyin.tags, [...DOUYIN_PINNED_TAGS, '示例作者', '示例书名']);
+  // 视频号：原样沿用 spec.tags，不注入抖音固定词
+  assert.deepEqual(copy.tags, ['好书分享', '情感共鸣', '治愈', '示例作者', '示例书名']);
+  assert.match(copy.channels.desc, /#情感共鸣/);
+  assert.doesNotMatch(copy.channels.desc, /#情感疗愈/);
+  assert.deepEqual(alignmentErrors(spec), []);
+});
+
+test('现有 spec 的抖音话题都带固定词、无退役词、不重复', () => {
+  const directory = path.join(__dirname, '../../channels-autopublish/spec');
+  for (const filename of fs.readdirSync(directory).filter((name) => name.endsWith('.json'))) {
+    const built = materialize(JSON.parse(fs.readFileSync(path.join(directory, filename), 'utf8')));
+    assert.ok(built, filename);
+    assert.deepEqual(built.douyin.tags.slice(0, DOUYIN_PINNED_TAGS.length), DOUYIN_PINNED_TAGS, filename);
+    for (const retired of ['情感共鸣', '治愈', '文字的力量']) {
+      assert.ok(!built.douyin.tags.includes(retired), `${filename} 仍带退役词 ${retired}`);
+    }
+    assert.equal(new Set(built.douyin.tags).size, built.douyin.tags.length, `${filename} 话题有重复`);
+  }
 });
