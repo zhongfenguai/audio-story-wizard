@@ -4,9 +4,9 @@
 
 ## 目标形态
 
-9:16 画布，实拍画面与旁白时间轴配合，中英字幕按本集配置生成。目标时长用于预算，成片长度以音频实测为准。开场由钩子、栏目语、本集书封识别段构成；书名应在本集书封停住时说出，快闪期间保持预留静音窗。
+9:16 画布，实拍画面与旁白时间轴配合，中英字幕按本集配置生成。目标时长用于预算，成片长度以音频实测为准。新集默认 `book-emotion`：0–4s 报名 + 书名卡，4s 后正文钩子，开场覆盖“报名 + 钩子”，无 9 本书封快闪；旧模板仍按“钩子 → 栏目语 → 书封识别段”排。
 
-完成前需要 glm check、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测。
+完成前需要文稿门 `glm script --check`、成片门 `glm check`、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测；`glm check` 不替代文稿自检。
 
 ## §0 全流程命令串
 
@@ -14,7 +14,7 @@
 
 ~~~bash
 GLM_ENTRY="$(pwd)/cli/glm.mjs"
-node "$GLM_ENTRY" init <本集目录> --title "<标题>" --duration 54 --host <宿主>
+node "$GLM_ENTRY" init <本集目录> --title "<标题>" --duration 65 --host <宿主>
 cd <本集目录>
 node "$GLM_ENTRY" doctor
 node "$GLM_ENTRY" config
@@ -41,7 +41,6 @@ node "$GLM_ENTRY" advance --to SCRIPT --closing-status 已确认 --note "<文稿
 node "$GLM_ENTRY" advance --to VOICE
 node "$GLM_ENTRY" voice
 node "$GLM_ENTRY" advance --to VISUAL --closing-status 已确认
-node "$GLM_ENTRY" pool
 node "$GLM_ENTRY" visual
 node "$GLM_ENTRY" status
 ~~~
@@ -64,7 +63,10 @@ node "$GLM_ENTRY" check
 node "$GLM_ENTRY" advance --to PREVIEW --closing-status 已确认 --note "<预览验收>"
 node "$GLM_ENTRY" advance --to FINAL_RENDER
 node "$GLM_ENTRY" render
-node "$GLM_ENTRY" cover
+node "$GLM_ENTRY" cover --candidates 0.5,2,5
+# 查看候选后分别选定横竖帧；秒数按本集画面确定。
+node "$GLM_ENTRY" cover --at-v <竖版秒数> --at-h <横版秒数>
+node "$GLM_ENTRY" cover --check
 node "$GLM_ENTRY" feedback
 ~~~
 
@@ -105,8 +107,7 @@ run 自动执行机器可判的步骤，在尚未人工确认的 SCRIPT、VISUAL
 
 🔴 **关键路径是配音后端**(串行、单句近 200s),不是带宽也不是 CPU —— 所以
 **别为了「让两个 fetch 并行」去动台账**(加锁 / 拆成分集台账):收益为零还添 race。
-⚠️ 2026-10-09 起**每集不再下载**(改成 `glm pool` 从池子取,本地几秒),带宽只在**建池**时才是约束 ——
-这让集间并行更干净:唯一必须错峰的就是**配音后端**。
+取料可按需下载；集间使用记录提交与配音后端须错峰，避免重复选用同一来源。
 
 ---
 
@@ -116,7 +117,7 @@ run 自动执行机器可判的步骤，在尚未人工确认的 SCRIPT、VISUAL
 
 | 资产 | 门槛 | 缺了会怎样 |
 |---|---|---|
-| `visual/clips/*.mp4` 实拍 | **≥5 段**(同一个数在 `cli/lib/assets.mjs` 的 `MIN_CLIP_COUNT`,个别集走 `visual.min_clip_count`),且每段够长(公式见下) | `glm status` 打 ✗、`glm run` 在 VISUAL 前置就把人拦下;硬凑不够段数 `assemble` **直接 throw 中止**(只有 `--allow-fallback` 才退回静态图,观感明显差) |
+| 画面素材 | 由 `visual.mode` 决定；模式、数量和候选隔离统一见 [风格与素材](style-pack.md) | status / run / assemble / check 共用 visualPlan；不足或选择不明确时停止 |
 | `assets/covers/*.jpg` 书封 | **≥2 张**,建议 9 张 | <2 张同样中止;1 张 = 快闪"切换"动作消失(变定格) |
 | 素材 md5 | **不许有重复** | 正文段数虚高、每段时长被摊薄 |
 
@@ -137,7 +138,7 @@ ep006 实例:正文 2 段(桶 3+2)→ 配额 8.9s / 13.3s;最终素材池 28.6 /
 
 ## §2 文稿(唯一必须人工的一步)
 
-字数预算:54s × 248 字/分 ≈ **223 字**(区间 213~247)。`glm script` 会断言自检。
+字数预算由本集 duration_s ÷ 60 × wpm 计算；默认 65 秒约 269 字（±10% 约 242–296），偏差仅提醒，不阻塞。
 
 ### 开场那一句的写法(决定整条片的节奏)
 
@@ -170,55 +171,30 @@ ep017 实案(2026-10-11):钩子段补一句后 `[+1.7]` 作废,书名 13.34s 落
 **全程不报错** —— 注释正文被克隆音色逐字念了出来,白跑 5 分钟配音,而且要等 `glm check` 的语速读数
 (265 → 226 字/分)才看得出来。
 
-现已两层兜住:① `plainText()` 开头整块剥离 `<!-- -->`(多行也吃);② `glm script --check` /
-`glm check` 报 warning「第 N 个节拍段内有 HTML 注释」,提醒把它挪出去 —— **不阻塞**,因为注释已经不进成片了。
+现已两层兜住:① `plainText()` 开头整块剥离 `<!-- -->`(多行也吃);② `glm script --check` 报 warning「第 N 个节拍段内有 HTML 注释」,提醒把它挪出去 —— **不阻塞**,因为注释已经不进成片了。
 判据复现:`tests/test_cli.py::TestScriptCommentsNotNarration`。
 
-**钩子句本身的三条判据**(2026-10-08 ep009 实测立,`glm check` 会自动报,不用人分析):
+**开场实测与参考**
 
-节拍 1 **不等于**钩子句 —— 它是四段拼起来的:**钩子句**(栏目语之前的所有句)+ 栏目语
-+ 快闪留白 + 报书名。说"改钩子"只改第一段,后三段别动。
+`book-emotion` 的钩子在报名之后：报名 0–4s，正文钩子从 4s 起；`classic` 的钩子仍在栏目语之前。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
 
-| 判据 | 对标/目标 | ep009 实测 | 不达标的后果 |
-|---|---|---|---|
-| 第 2 句起声 | ≤2.0s(对标:第 1 句 ≤0.5s 起、4 秒内起两句) | **3.76s** ✗ | 听众划走了还没听到钩子 |
-| 5s 完播线内说完几句 | ≥2 句 | **1 句** ✗ | 最扎人的那句落在 5s 外(ep009 落在 7.5s) |
-| `hook_hold_s` vs 第 1 句时长 | 差 ≤0.6s | 2.60 vs 3.58s,差 0.98s ✗ | 画面白字比声音早消失约 1 秒 |
-| 钩子占比 | 12%(合格 8~16%) | 11% ✓ | 太瘦撑不住开场 / 太肥会挤掉正文 |
+| 检查 | 作用 |
+|---|---|
+| 第 2 句起声与5s完播线（classic） | 观察重要信息是否过晚，仅作提醒；首句和转折由本集内容决定 |
+| 最强句的位置 | 人工审阅，开场尽快给出牵引力，不强制固定句式 |
+| `hook_hold_s` 与钩子实测时长 | `book-emotion` 取报名后的正文钩子；`classic` 取第一句；变化后重新测量 |
+| 钩子占比 | 仅统计，不设置百分比及格区间 |
 
-**根因不是字数,是句序**。ep009 第一句是陈述(「你十七八岁读《边城》,只觉得什么都没发生」),
-真正扎人的「该说的话一句都没说出口」排在第二 → 5 秒完播线过了才出来。
-🔴 **最强句必须打头**。两种改法:
+首句必须试合成实测，不能由字数推算保证秒数。旧模式曾用1.788秒作参考，但当前间隔来自统一计划、pace与显式留白，不是所有分集共用0.212秒。
 
-- **换序**(推荐):把痛点句挪到第一句,零字数代价、配比不变、时长不变;代价是结构从
-  "时间差悬念"变成"先给结论再交代当年"。
-- **重写成反问句**:钩子更强但更贵 —— ep009 实测 44→57 字、占比 11%→14%、全片 +2.3s,
-  且会稀释摘抄占比(91/414=22% → 91/426=21%),摘抄本就未达标时要一并补。
+`book-emotion` 改报名或正文钩子后，重新测量报名结束点、钩子起声与白字时长；`classic` 改首句、句序或标点后，重新测量钩子段、栏目语与书名留白 `[+X]`，检查快闪段与旁白是否撞车。改正文长度不需要为了钩子占比补句。画面、音色和时长仍沿用本集已确认的配置。
 
-⚠️ `visual.hook_hold_s` **不是固定 2.6**,它必须 = 第一句的实际时长
-(跑完 `glm voice` 看 `audio/*.timing.json` 第 1 句的 `end−start`)。第一句改了就要跟着改(联动表 #17)。
+**文案参考：开场具体锚。**
 
-🔴 **第 1 句有硬上限 1.788s，且必须实测 —— 不能按字数估**（2026-10-10 ep014 立）。
-上限 = 2.0 − 句间静音 **0.212s**（`--gap 0.18` × `pace 0.85`，产线常量、单集改不得）——
-第 2 句起声 = 第 1 句时长 + 0.212，所以第 1 句压不进 1.788s，check 的「第 2 句起声 ≤2.0s」必红。
-
-**改首句（换句 / 换序 / 压短 / 拆句 / 改标点）一律先试合成量**，三个反直觉事实：
-① 同字数不同字时长差 **40%**（10 字 1.421s vs 1.911s）；② 12 字能读到 **1.976s**；
-③ **去标点反而更长**（1.372 → 1.915s，标点决定换气点，压短要改内容）；
-④ 同句时长随**分组**漂移（`group` 模式整组一次请求再切句，旧分组 1.792s / 新分组 1.372s）。
-工序、参数、选型原则、复现命令见 **`references/opening-hooks.md` 第七节**；
-ep014 两轮 8 个候选的实测表见 `episodes/ep014/review/hook-first-sentence.md`。
-⚠️ 压短首句会**连带把钩子占比拉到 8% 以下**，两个约束一起看。
-
-**文案层多一条判据(2026-10-09 外部调研立):钩子段必须有 ≥1 个「具体锚」。**
-
-`glm script --check` 扫**栏目语之前**的所有句(钩子段的界,与 `glm check` 同一个界),
-一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning。
+`glm script --check` 对 `classic` 扫**栏目语之前**的所有句，一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning；`book-emotion` 只检查**报名后的第一句正文**长度，不要求数字或书名当锚（具体动作/断言即可）。`glm check` 是成片门，不替代文稿自检。
 
 依据是三条外部证据同指的一件事 —— **开场要"具体",不能抽象**:
-① A/B 三组对照:倒叙·高潮前置 **85%/52%** ＞ 冲突+疑问 78%/45% ＞ 标准问候 42%/18%;
-② 书单视频四段结构(海螺社)把「金句开场」列为头号错误("金句是结论,结论没有钩子");
-③ 荐书账号变量表(帆软):"工作三年后最容易误解的一个问题" ＞ "这本书值得读吗"。
+外部短视频方法不能直接作为本频道实测结论；场景、反常问题和原句都可试用，证据边界与实测方法见 `references/opening-hooks.md`。
 
 ⚠️ **只判 warning、不阻塞**:判据只报「整个钩子段一个具体锚都没有」,**不判"第 1 句必须含专名"**
 —— 它替人**点出信号**,不替人**决定用哪种句式**。
@@ -505,298 +481,24 @@ ffmpeg -hide_banner -i renders/preview.mp4 -map 0:v -f null - 2>&1 | grep -oE 'f
 
 ---
 
-## §4 素材(人工,唯一"机器认不出"的一步)
+## §4 素材
 
-> **先读 [style-pack.md](style-pack.md)** —— 素材来源锁死在免费图库,所以"统一观感"靠三层:
-> 全账号统一的**后期皮肤 + 账号色域**(`visual.skin`,机器保证)+ 按题材换的**母题包**(人保证)。
-> 选包、英文搜索词、准入清单(≥1080 高 / 每集 ≥5 段 / 台账记源 id)都在那一份里。
->
-> 🔴 **色域基线（2026-10-09 用户拍板「以后账号都按青绿的海做」）**：
-> 每段素材主色相要落在 **150~190°（青绿）**、明度 **≥0.30**、集内跨度 **≤25°**。
-> `glm check` 逐段实测并报数（常量 `project.mjs::COLOR_BASELINE`），**ep ≥ 11 阻塞 / 老集只提醒**。
-> 选材时三条硬规矩（15 条实测教训）：
-> ① tags 带 `sun/sunset/sunrise/dawn/dusk/evening/twilight` 的直接筛掉 —— 只按"海"搜，捞回来一半是日落暖橙；
-> ② **"海"≠"治愈"**，阴天平灰的滩上青绿只会更冷 —— 要「亮青绿 · 有光」；
-> ③ 俯拍水纹（无地平线）只够正文垫场，**开场要开阔地平线**。
-> 抓回来先跑 `fetch_pixabay.py sheet` 抽帧亲眼看 —— 机器认不出"东南亚"和"阴天"，这条永远留给人。
->
-> 🔴 **别先下载再判色**（2026-10-09 把判据前置到选材端）：一条 1080 素材 **6~23MB
-> （均值 16MB）**，链路慢时一条要跑好几分钟，而下完才被 `glm check` 判红 = 带宽和时间白烧。
-> 两个 `fetch_*.py` **默认在下载前**跑同一个判据（`scripts/color_gate.py`）：
-> ① 暖橙标签粗筛（上面第①条规矩，进代码了）；② 拉那条视频的**缩略图**（真实帧，187KB / 2.2s）
-> 实测色相/明度/饱和。判不过默认跳过，`--allow-offcolor` 照样下、`--no-color-gate` 全关。
-> `search --check-color` 可以拿它**现场筛搜索词**（0 条进窗口就是词该换，别硬抓）。
-> 单条/批量随时手测：`glm color <素材|缩略图|目录> [--json] [--strict]`。
-> ⚠️ 前置≠判据：缩略图只是首帧，最终把关仍是 `glm check` ⑤b（逐段正文 + 存量口径）。
->
-> 🔴 **本集用哪个包要写进配置**（同上）：`episode.yaml` 的 `visual.motif_pack`
-> （青绿·治愈包同级：`sea` 默认 / `water` / `mist` / `bamboo` / `meadow` / `forest` / `tea`；
-> 出局 `urban` / `rural`。口径 `project.mjs::MOTIF_PACKS`。**一集锁一个、逐集轮换**）。
-> `glm check` ⑤c 回显包名：名字写错判红，包与账号基线冲突只提醒。
-
-### 抓素材
-
-**🔴 源分工（2026-10-08 定，代码与文档同一套口径）：**
-
-| 源 | 角色 | 怎么抓 | 台账 |
-|---|---|---|---|
-| **Pixabay** | **主力 —— 默认先用它**（但**只能在用户本机跑**，见下） | `scripts/fetch_pixabay.py`（`search` → `fetch` → `sheet`） | **脚本自动记** |
-| **Mixkit** | **备用 —— Agent 环境唯一通的一条**（2026-10-11：免 key、可脚本化） | `SRC=mixkit scripts/build_pool.sh sea` 或 `scripts/fetch_mixkit.py` | **脚本自动记**（源 id 写 `mixkit_<id>`） |
-| **Pexels** | 待并入（脚本已就位，**缺 key**） | `scripts/fetch_pexels.py` | 脚本自动记 |
-
-🔴 **2026-10-11 实测的渠道可达性**（Agent 出口=境外机房，不是用户本机）：
-Pixabay 的 API 和网页**都回 403**（数据中心 IP 被挡，`.pixabay_key` 本身有效），
-Pexels / Coverr 要 key（401），Wikimedia / archive.org / videvo 握手超时。
-⇒ `build_pool.sh` 默认那条腿在 Agent 侧是断的，**只有 `SRC=mixkit` 能当场建池**（实测 2.4 MB/s）。
-反过来说：用户本机仍然优先 Pixabay（出料率和词表响应更好）。
-
-🔴 **一集尽量只用一个源** —— 混源会把 fps / 编码 / 色调基线搅在一起（`glm check` 第 ⑤ 项会报帧率不统一）。
-
-🔴 **「制片只从池子里取」（2026-10-10 用户立规，有判据）**：上表的"怎么抓"只用于**建池/补池**
-（经 `scripts/build_pool.sh`，落 `assets/pool/<pack>/`）；**每集取素材的唯一入口 = `glm pool`**。
-直抓到某集的 `visual/clips/`、手工下载、从上一集 `cp` —— 全都会被 `glm check` 第 6 条判出来
-（判据 = clips 的每一段必须能在池里找到**同名文件**，`glm pool` 是复制保名；
-分界常量 `cli/lib/assets.mjs` 的 `POOL_EPOCH_EP = 12`，**ep ≥ 12 阻塞 / ep ≤ 11 只提醒**）。
-两个默认值别改回去：高度门槛 **≥1080**（`--min-height`，低于它就跳过，确要用 `--allow-low-res`）、
-下载**自动追加** `references/素材台账.md`（`--ledger` 改路径）。台账是跨集查重的唯一凭据 ——
-ep008/ep009 那批改名入库的素材现在连来源 id 都查不到，别再犯一次。
-
-🔴 **下载走三段式：串行收集 → 并发下载 → 串行收尾**（2026-10-09）：
-`--jobs N` 调并发数（默认 **4**，写 1 就是退回串行）。落盘改成 256KB 流式、先写 `<out>.part`
-再改名，于是**断了重跑自动续传**，且正式文件要么不存在、要么完整。
-（旧写法是整个 mp4 读满内存再写盘：并发 N 路就是 N × 20MB 常驻，而且**下载期间文件恒为 0 字节**，
-容易被误判成卡死 —— 当天上午就中过一次。）
-⚠️ 旧写法被中断还会在目标路径留下**0 字节空壳**（文件名在、内容是空的）。新版走 `.part` 不会再产生，
-但从别处 `cp` 来的、或更早留下的仍会遇上 —— 脚本识别到会**自动重下**，`glm check` 也会指名报它。
-**别把空壳当成「编码坏了」去转码**：重跑同一集 fetch 就修好（判据文案已分开，2026-10-09）。
-⚠️ **并发是否提速取决于链路怎么限速，不是必然** —— 所以每次跑完都会打印一行
-`合计 X MB / Ys → 聚合 Z KB/s`。**抓一集就是一次测量**，不用专门去测网速。
-⚠️ 台账是追加写，只许落在并发段**之后**的串行段里（`tests/test_asset_audit.py` 钉住这条）。
-
-🔴 **别把素材下到「候选池」，台账会丢「入库集」**（2026-10-09 ep010 实测）：
-`episode_of()` 只认路径里**恰好等于 `epNNN` 的目录段**；下到 `visual/_sea_candidates`
-这类中间目录 → 返回 `""`，台账第 7 列写成空。后果不是"少一列"，而是
-**跨集查重把空值当成「别的集」** —— `assets.mjs` 里 `r.episode || '(未填)'` 一兜底，
-`others` 就命中，`glm check` 报出**假警**「N 段素材与其他集数重复（…→(未填)）」，
-真正的跨集复用反而被噪声淹没。**修法（2026-10-09 起）**：`fetch` 加了 `--episode epNNN`
-（接受 `11` / `ep11` / `ep011`，统一归一到 `epNNN`）—— 显式优先、其次仍从 `-o` 路径推；
-**两者都拿不到会打印警告**（不再静默写空列）。于是下到候选池也不会丢集号：
-`fetch 12345 -o visual/_sea_candidates --episode ep010`。仍推荐直接下进 `visual/clips/`
-（路径自带集号，不依赖参数记着传）。存量空值手工回填（ep010 已回填 10 行）。
-`tests/test_asset_audit.py::TestWiringGuards::test_fetch_accepts_explicit_episode` 钉住这条。
-
-⚠️ **`fetch` 默认挑「≥门槛里的最高档」**（`pick_file` 排序后取第一个）—— 4K 源单条
-**60~135MB**，在 ~100KB/s 链路上要跑 10~20 分钟；而内容区只有 **720×960**
-（1080p 源裁出来还要再缩小），**4K 是纯浪费**。2026-10-09 ep010 白烧了 ~150MB
-（`138960` 83.8MB / `231925` 67.4MB）。
-
-✅ **已落地（2026-10-09）：`fetch` / `search` 都支持 `--max-height`**（缺省 **0 = 不限**，保持原行为）。
-慢链路、尤其**建素材池**（见下节）一律带 `--max-height 1080`：它优先挑「不超上限的最高档」，
-于是**有 1080 就不下 4K**；全档都超上限（这条素材只有 4K）时**退回最高档并打 ⚠** ——
-不硬拒，硬拒会让这条白搜。
-
-🔴 **fetch 前先查 `duration`，别等 4K 下完才发现太短**（2026-10-09）：
-正文每段 ≈ **（总长 − 开场）÷ 段数**（ep010 实测 **14.36s**），
-`body_groups: 0` 这条路径下**素材短于段长会被静默截短**（ffmpeg 不报错 → 段尾黑屏 + 时间轴错位），
-而 `commands.mjs` 里那段长度校验**只在拼段模式跑**，单段模式**没有兜底**。
-`231925` 11s / `5331` 11.8s 都是这么废掉的。**一条 API 请求就能查到 duration 和每档体积**
-（`videos.large.size`），比下完再判便宜三个数量级。
-
-🔴 **ep010 起「没入账」是阻塞项，不再只是提醒**（`cli/lib/assets.mjs` 的 `LEDGER_EPOCH_EP = 10`）。
-手工抓的、从上一集 `cp` 来的，都算"没入账"，`glm check` 直接判红 —— 照表格式补一行即可（源 id 必须记）。
-原因是**不补台账 ≠ 少一条提示，而是让「高度门槛」和「跨集查重」两条判据同时失效**
-（ep008/ep009 那 13 段 720p 就是这么漏的）。手工入库**建议命名 `mixkit_<id>.mp4`**：
-脚本落盘名自带源前缀（`pixabay_11721.mp4`），手工那批全是中文名，事后判不出源。`ep < 10` 的存量只提醒。
-
-**✅ 2026-10-08:Pixabay 的 key 与脚本已经打通,别再走手工下载。**
-`fetch_pixabay.py` 的 key 解析已改成与 `volc_tts.py` 同构的四级:
-`--api-key` > 环境变量 `PIXABAY_API_KEY` > 仓库根 `.pixabay_key` > `~/.pixabay_key`。
-本机 key 已落在 **`audio-story-video-wizard/.pixabay_key`**(不进仓库),平时**不用再 export**。
-实测:`search "moon night sea" --min-duration 12` 返回 10 条(4 条 4K + 4 条 1920x1080),
-`fetch 11721` 下到真 1920x1080(14MB)、台账自动追加一行。**Pixabay 的 medium 档 1080p 是
-全量的** —— 画质下限天然高过 Mixkit 的 720p,城市·世情包先从这里挑。
-(`fetch_pexels.py` 仍缺 key,主力源还差这一家;Pexels 免费 key = 200 次/小时,
-注册地址见脚本头部注释。)**key 落文件而不是只扔进 `.zshrc`,是因为抓素材的 agent
-未必跑在交互式 shell 里 —— 写在 `.zshrc` 的 export 它 source 不到。**
-
-Mixkit 音频直链 `https://assets.mixkit.co/active_storage/sfx/<id>/<id>-preview.mp3` 是**音效**;
-🔴 **视频直链（2026-10-09 更正，「Mixkit 锁死 720p」作废）**=
-`https://assets.mixkit.co/active_storage/video_items/<id>/<ts>/<id>-video-{360|720|1080}.mp4`
-—— **有 1080p**（实测 69.9MB/条，HTTP 200 直下），所以它够格当备用源，不再是"只有 720p"。
-`<id>` / `<ts>` 从分类页 `https://mixkit.co/free-stock-video/` 源码里抓
-（`assets.mixkit.co/...-video-360.mp4` 直接出现在页面里）。必须带 UA，部分直链还要 Referer(`https://mixkit.co/`)。
-（旧式 `videos/preview/mixkit-<slug>-large.mp4` 已失效。**`videos/<id>/<id>-{720|1080}.mp4` 不是"全失效"而是"逐条分"** ——
-2026-10-11 实测 202 条：索引里三种路径风格并存，`.../<id>-1080.mp4` 1913 条、
-`active_storage/video_items/<id>/<ts>/<id>-video-1080.mp4` 109 条、无扩展名哈希路径 130 条，
-**逐字取用全部 206 可下**（45~126MB 真身）；但**按 id 自己拼就 403**（拼出来的和实际存的那档对不上）。
-⇒ 直链只有一个可信来源：Algolia 索引 `overviewData.video_1080_url` 的**原值**，`fetch_mixkit.py` 已这么取。）
-
-**1080 现状(2026-10-07 复测)**:1080 直链**按素材逐条分**,不是一刀切封死:
-老 ID(≈2026-10-03 前入库:4132/21577/2385/51689/3323/40657)实测仍 200,
-ep004 起的新 ID(11973/10114/20560/17120)全 403;4K 直链全 403。
-`<id>-1080.mp4` 是真 1920x1080(ffprobe 实证)。**选片时先 HEAD 探测**:
-`curl -s -o /dev/null -w "%{http_code}" -I https://assets.mixkit.co/videos/<id>/<id>-1080.mp4`
-—— 200 就用 1080(比 720 多 1/4 宽度,横裁竖后 810x1080),403 就换候选或走 Pexels/Pixabay。
-
-**🔴 别一条条 HEAD 猜,分类页直接告诉你哪条有 1080(2026-10-08 ep010 实测)**
-`https://mixkit.co/free-stock-video/<分类>/` 的 HTML 里有 `<script type="application/ld+json">`,
-每个 `VideoObject` 的 `contentUrl` **就是那条素材的最高档直链**:指到 `-1080.mp4` 的有 1080,
-指到 `-720.mp4` 的没有。一次抓页 = 几十条候选连分辨率一起拿到,顺带 `name`(选片要看)
-和 `copyrightNotice`(出现 `Mixkit Restricted License` 的**直接丢**,不是免费商用)。
-实测扫 40 个分类 = **257 条带 1080**,城市·世情包(夜/街/雨窗/咖啡馆/画画/烟雾)一路 **103 条**
-—— 一集只要 5 段,池子远够用。**⚠️ style-pack 第 3 层第 1 条和 `asset_ledger.py` 注释
-在 2026-10-08 前都写着「Mixkit 拿不出 1080」,与本节矛盾,已改正。** 下次别再被那两句劝去要 Pexels key。
-
-**🔴 2026-10-11 再进一步:别抓分类页,直接查素材索引**（`scripts/fetch_mixkit.py` 就是这么走的）
-Mixkit 站内搜索是 Algolia 索引 `mixkit_prod_v4`,凭证就公开嵌在每个页面 HTML 的
-`data-algolia-analytics-*-value` 里(**只读 search key**,不是绕权限)。一次请求同时给
-`itemId / duration / orientation / licenseType / overviewData.video_1080_url` —— 分类页那套
-ld+json 能给的它全给,还多了**时长**和**授权**,并且能按词翻页(分类页 `?page=N` / `/2/` 都无效,
-服务端直接忽略,翻页这条路只有索引能走)。`numericFilters=duration>=12` 就是脚本的时长门槛。
-🔴 **按 id 反查必须锁 `filters=objectID:"video-<id>"`**:这个索引混装 `video` / `sfx` 等条目且
-itemId 会撞(实测 2894 两条),只用 `numericFilters=itemId=` 会先命中音效那条 —— 它没有
-`video_1080_url`,于是整条被误判成「没有 1080 档」而跳过。
-**实测青绿落桶(n=274 张缩略图过 `glm color`)**:精确色词 30.9%(29/94,全量判完未外推)
-vs 泛词 12.8%(23/180 抽样) —— 与 Pixabay 的 36% vs 0~7% 同向,再证一次**出料率由词决定,不由 pack 决定**。
-
-**下载顺序:先 360 选片,再对最终几条下 1080(单连接很慢,别串行拉 1080)**
-- `-360.mp4` 一条 0.7~2.8MB,17 条并行几秒下完 → `ffprobe` 一次拿到**时长/帧率/朝向**,
-  再用它出联系表抽帧看地域。**选片阶段根本不需要 1080。**
-- 1080 一条 30~165MB,**单连接实测 ~100KB/s**(4433 那条 165MB 串行要 27 分钟)。
-  ⇒ 定稿的 5~7 条一起 `curl … &…& wait` 并行下,几分钟完事;串行一条条拉必卡。
-- 竖版(1080x1920)优先挑:按 style-pack 第 1 条它 0.667 下采样、宽度全用,比横版底子好。
-
-**认存量素材是哪个源的(不用台账也能认源)**:Mixkit 文件固定指纹 =
-视频轨 `handler_name = "ETI ISO Video Media Handler"` + 无 `ENCODER` tag + H.264 Main。
-ep003~ep009 那 40 段实测**全部命中**(即全是 Mixkit;`素材台账.md` 0 行 = Pexels/Pixabay 从没真跑过)。
-⚠️ 指纹只认得出**源**,认不出**哪一条** —— 跨集查重仍然要 md5。
-
-### 选素材 —— 抽帧亲眼看,别信分类名
-`fps=1/8,scale=320:-1,tile=3x1` 一张联系表就够。**分类名会骗人,地域更会。**
-ep006 否掉的:海边长椅独坐(白人面孔+沙滩)、高楼落地窗西装剪影(商务感)、雪地铁轨(和已有素材同质)。
-ep004 的 clip_03 是东南亚红顶房 + 椰树,混进中国乡土一眼出戏。
-
-### 进库后必做
-```bash
-# 时长门槛(ffmpeg -i 解析,注意这种调用必定非零退出,别看退出码)
-ffmpeg -i xx.mp4 2>&1 | grep -o "Duration: [0-9:.]*"
-# md5 去重,输出必须为空
-md5 clips/*.mp4 | awk '{print $NF}' | sort | uniq -d
-```
-
-### 素材池（池子预取 —— 「一次建库·逐集取」，2026-10-09 立）
-
-**为什么**：实测 ep010 一天里 **素材阶段跨 77 分钟**，而配音 9 分钟、渲染 6 分钟 ——
-但拆开看，**纯网络下载只占约 9 分钟**（本机实测聚合 ~484 KB/s，一集 250~335MB），
-另外 **~68 分钟是「选片 → 抽帧判色 → 发现不合格 → 重下」的试错循环**，而且**每集都要重来一遍**。
-⇒ 把网速优化到无穷快最多省 9 分钟；**真正的解是别再每集重做筛选**。
-
-**是什么**：按 `visual.motif_pack` 分目录的**候选库**（`assets/pool/<pack>/`）。
-⚠️ 它**不违反**「每集素材全片只用一次」—— 那条禁的是**跨集复用同一条**；
-池子是候选库、每集挑**不同**的 6 条，跨集查重照旧生效。
-
-**每集取用** —— 在项目目录里跑，一条命令（2026-10-09 起，这是素材的**唯一正路**）：
+选材按账号统一观感，不与书目、文稿题材或逐拍场景绑定。模式、数量、画质和色域统一见 [风格与素材](style-pack.md)，夸克操作、预算与恢复见 [夸克摄影素材流程](quark-material-spec.md)。BENCHMARKS 里的视觉母题、素材锚点只作氛围参考，不是选材判据；不得以“匹配度低”拒收、换料或要求补拍。
 
 ```bash
-glm pool              # 按本集 visual.motif_pack 取到 min_clip_count 段（默认 5）
-glm pool --n 6        # `--n` = **目标总段数**（不是"再取 N 条"）—— 先数 clips/ 现已有几条，
-                      # 再补到 N 条；已有 3 条时 `--n 6` 只再取 3 条。多要几条留挑选余地。
-glm pool --pack mist  # 临时换包（默认读 episode.yaml 的 motif_pack）
-glm pool --dry-run    # 只看会取哪几条，不复制、不记账
+node "$GLM_ENTRY" visual --dry-run
+node "$GLM_ENTRY" visual
 ```
 
-它把三件事一次做完、**不留半成品**：① 按母题包定位 `assets/pool/<pack>/`；
-② 优先挑**没被任何集取过**的（不够才复用，并明确 warn 是哪几集用过）；
-③ 复制进 `visual/clips/` **同时**把 `POOL.md` 那行改标成本集、追加进全局台账。
+VISUAL 先从夸克按需补齐视频与摄影图，验真并生成 review/materials/contact-sheet.jpg，再等待人工确认。某个目录低清时继续其他目录和分页；预算耗尽时报告未查完的范围与剩余缺口。需要登录时只要求恢复可用会话，不让用户承担搜索和选渠道的工作。
 
-🔴 **池深体检：不只看总数，要看「fresh 且够长」的**（2026-10-10 ep014 立）。
-**总深度**规矩写在 `cli/lib/pool.mjs`（注释 + pick 逻辑）：**≥ 60 条/pack**（= 每集 6 条
-× 「同一条间隔 ≥10 集」）—— 它保证的是**跨集不撞车**，原来 runbook 一处没写。
+Chrome 会话报 `SESSION`（Apple Events 不可用）时，不改用 GUI 自动化、不读 cookie、不换素材来源；先用本机 `share_url` 建临时 `mode: share` 配置，`GLM_QUARK_CONFIG=... glm visual` 直连分享。分享模式的节点边界、预算定向和下载失败语义见 [夸克摄影素材流程](quark-material-spec.md) 的「会话阻塞：分享直连」节；分享也不可用时报告实测阻塞，等用户决定来源。
 
-⚠️ **总数达标 ≠ 够用**。ep014 实案：sea 池总数 **59 条 ≈ 达标**，但 **fresh 且 ≥13s**
-的**只有 4 条**（正文配额 ≥12.9s，见 §4「素材时长的硬门槛」），本集要 6 段正文
-→ **2 段被迫跨集复用**（1085→ep011、112722→ep010，`check` 报观感项）。⇒ **体检数两遍**：
+来源记录保存在 visual/materials.json；候选与正式选用分开，正式文件进入 visual/clips 和 visual/images。使用记录追加到 references/素材台账.md，重跑只补缺口。同集重复内容不放行，自动取料跳过其他集已用来源。
 
-1. **总数** ≥60 —— 少了 = 跨集间隔保证不了 → 补建池；
-2. **fresh 且够长的** ≥ **本集正文段数 × 2** —— 少了 = 这一集只能靠复用凑 → 补建池。
-   量法：逐条 `ffmpeg -i <文件>` 看 `Duration:`（这种调用**必非零退出**，别看退出码）。
-   不够时**先换颜色指向词 / `MAXCAND` 放大**重跑建池，别硬取 —— 硬取的代价就是跨集复用 + 段尾黑屏。
+本地已有缓存可用 `glm pool --pack <分类>` 手动取用，`--n` 表示目标总段数而非新增数量，但不是生产前提。不要求先建大池，也不依据分类推导调色板。`scripts/fetch_mixkit.py`、`fetch_pixabay.py`、`fetch_pexels.py` 仅在明确选择其他来源时使用；当前 Pixabay 脚本只支持视频，不能宣称已有照片接口。素材源按当前实测可达性判断，不沿用其他环境的可达性结论。
 
-🔴 **不要再从上一集 `cp` 素材** —— 那是跨集复用的来源（画面撞车，且台账里看不出是谁拷的）。
-`glm status` 原来就教这条，已于 2026-10-09 改成引导 `glm pool`。
-（**书封**是唯一例外：`assets/covers/` 允许跨集复用。）
-
-🔴 **这条规则有判据，不只是约定（2026-10-10）**：`glm check` 第 6 条要求 clips 的每一段
-都能在 `assets/pool/<包>/` 里找到**同名文件** —— `glm pool` 取用是**复制保名**，
-所以"池内有同名"就是"从池子来"的证据；直抓 / 手工下 / `cp` 都不在池里，会被它拦下。
-取值端 `cli/lib/pool.mjs::poolClipNames()`，判据在 `cli/lib/assets.mjs::auditAssets`，
-分界 = `POOL_EPOCH_EP = 12`（**ep ≥ 12 阻塞 / ep ≤ 11 只提醒** —— ep011 的素材是 10-09
-老路下的且已发布，对它判红是一条永远修不红的判据）。池子**一条都没有**时不逐段判红，
-只提醒先建池 —— 那是供给侧问题，不是取用违规。
-
-**建池子**（一次性、低频）—— 一条命令：
-
-```bash
-cd audio-story-video-wizard
-scripts/build_pool.sh sea            # 搜候选 → 判色 → 下载 → 自动入账
-# 换 pack / 换词：scripts/build_pool.sh mist "green mist" "foggy green"
-# 要更多：       MAXCAND=500 scripts/build_pool.sh sea
-```
-
-🔴 **这一步在「你自己的终端」跑，不要丢给 agent。** Agent 执行环境的网络出口在**境外**
-（洛杉矶机房，见 `素材源速度调研.md` 的「测量环境警告」）—— 在那里下载既慢、**也不代表你本机的链路**，
-拿它的速度做决策等于用错误的尺子量。
-
-手动等价命令（想拆开单独跑时）：
-
-```bash
-cd audio-story-video-wizard/scripts
-for q in "turquoise sea" "emerald sea" "green sea water"; do
-  python3 fetch_pixabay.py search "$q" --min-duration 12 --limit 200 | awk '/^[0-9]/{print $1}'
-done | sort -u > ../assets/pool/sea/CANDIDATES.txt
-head -n 240 ../assets/pool/sea/CANDIDATES.txt | xargs -n 40 python3 fetch_pixabay.py fetch \
-  -o ../assets/pool/sea --episode pool \
-  --ledger ../assets/pool/sea/POOL.md --max-height 1080 --jobs 4
-```
-
-🔴 **`--limit` 必须给足（200），别用默认 20**：Pixabay 视频 API 的 `per_page` **上限就是 200**。
-实测 10 个颜色指向词在 `--limit 200` 下出 **824 条候选**（去重后）；用默认 20 只有 ~150 条 ——
-「每集都要现下」的真凶一直是**用小勺舀**。
-
-🔴 **真瓶颈是 API 额度，不是带宽。** Pixabay 免费 key 约 **100 请求/60s**，而 `fetch` 要**按 id
-逐个查元数据**（1 次/条）—— 不限流的话几百次会在几秒内发完，服务端直接回 **403 Forbidden**
-（2026-10-09 实测：45 条候选的 fetch 当场 403；密集 search + 判色也会触发）。
-**403 不是封号**，等约 1 分钟自动恢复。`fetch_pixabay.py` 已内置全局限流
-（默认 **0.7s/次 ≈ 85 req/min**，可用 `PIXABAY_API_MIN_INTERVAL` 覆盖）。
-⚠️ 下载正文**不走**这条限流，所以它不占带宽。
-
-🔴 **中断了直接重跑，别加 `--force`。** `fetch` 是幂等的：① 文件在盘上**且已入账** → 跳过，
-**一个 API 都不调**（省额度）；② 文件在盘上但**台账缺行**（上次被杀在收尾段之前）→ **自动补账**；
-③ 0 字节空壳 → 重下。所以 600s 单命令上限、断网、Ctrl-C 都不怕，重跑即续。
-
-🔴 **出料率由关键词质量决定，不是由「包」决定**（2026-10-09 实测，第一轮 151 条候选；
-后续 `--limit 200` 放大后单次可拿 824 条，**通过率不变**，放大的是候选量不是合格率）：
-
-| 关键词 | 通过前置判色 | 为什么 |
-|---|---|---|
-| `turquoise sea` | **5/14 ≈ 36%** | 要的就是「绿松石 / 翠绿」这类**颜色指向**的词 |
-| `misty forest` / `fog mountain` / `dew grass`… | 3/45 ≈ **7%** | 雾/露天然偏草绿(90~130°)、橙黄(32~72°)、灰白 —— **正好避开 150~190°** |
-| `sea water surface` | 0/9 = **0%** | 泛词捞回的全是 220° 青蓝（窗口右外侧） |
-
-⇒ **别用泛题材词**（`sea` / `water` / `mist`），要用**颜色指向**词（turquoise / emerald / teal / green）。
-**池子不出料先换词，别急着换包** —— `mist` 包 7% 不是包不行，是词不对。
-
-**台账怎么算**：池子素材**不进全局 `references/素材台账.md`**，走**自己的清单** `assets/pool/<pack>/POOL.md`
-（`--ledger` 覆盖路径 + `--episode pool`，于是「入库集」列写 `pool` = 在池中、未分配）。
-被某集取用时**才**补记全局台账（入库集 = `epNNN`）—— `glm pool` **自动做这件事**，不用手工抄：
-全局台账的语义因此不变（只记「已进某集」），`glm check` 的跨集查重**一行都不用改**。
-⚠️ 取用**必须补全局台账**（`LEDGER_EPOCH_EP = 10` 之后「没入账」是**阻塞项**）—— 所以
-`glm pool` **不提供**「只挑不抄」的开关，避免留下半成品。
-⚠️ `POOL.md` 可能**滞后于磁盘** —— 建池若在收尾段（记台账）之前被中断，会有素材已落盘却无账。
-**重跑一次 `fetch` 会自动补齐**（2026-10-09 起），不用手工回填；`glm pool` 会把这些「没账的」列出来提醒。
-⚠️ 池子行（入库集 = `pool`）**不算「别的集用过」** —— 判据里已显式排除，否则每条从池子取的都会被误报成跨集重复。
-
----
+画面验收看账号治愈氛围、画质、构图、人物和运动，机器不自动确认。不要再从上一集复制正式素材冒充新取料；本集书封须可追溯且末张对应本集书目。
 
 ## §5 字幕
 
@@ -1155,13 +857,13 @@ glm check
 测试:`tests/test_bilingual_subtitle.mjs`(20 项,含"拿 ep016~ep021 真数据跑:该红的三集必须红、
 该绿的三集必须绿"—— 判据不跑存量 = 白立)。
 
-**写稿阶段必看的一项(2026-10-08 加):`glm script` 的「你+我」人称密度,对标下限 19/千字。**
-ep009 初稿 0.0/千(全旁白腔)→ 补到 20.7 才过。**"共鸣感少"先查这条,别先改措辞。**
-判据与补法见 `writing-craft.md` §三·五。
+写稿审阅统一见 [写手规则](../assets/writer-rules.md) 和 [写作与审稿](writing-and-review.md)。
 
-**passed 不代表好看。** check 只拦机器能量化的,§10 那些必须人眼。
-
----
+- 新集默认 `book-emotion`：报名 + 钩子 → 一个书中场景 + 1 句核心原句 → “你可能也”镜像 → 重新定义 → 许可。
+- `book-emotion` 不追求 50% 摘抄；旧模板 `mainline` 等可参考原文占比 50% 以上（仅作编辑建议，不规定处数）。
+- 认知细节、对举按需加入，六拍仅作起稿参考；不要求末段出现“你/我”或声明落点类型。
+- `book-emotion` 结尾用重新定义 + 许可；旧模板可原句收尾，先看它是否承接前文；不得拼接或改写成伪引文。
+- 机器检查报名、首句/单句/末句长度、引文标记、CTA 和人称参考区间，不能证明出处真实。事实、语境、说话人和删除测试由人工审核。
 
 ## §8 渲染
 
@@ -1184,25 +886,25 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | 2 | 栏目语那句旁白 | `intro_slogan_s` 必须保持 **`auto`** | 填死秒数会和句子长度脱节,快闪起点错位 |
 | 3 | `body_groups` | 素材时长门槛(配额 = 段长÷份数) | 素材不够长 → 回绕重播 + 段尾黑屏 |
 | 4 | `visual.size` / `canvas` | `check` 的分辨率断言 | 成片尺寸对不上,机检报错 |
-| 5 | `hook_text`(钩子字) | SCRIPT.md 第一句 | 画面说 A、旁白说 B |
+| 5 | `hook_text`(钩子字) | `book-emotion` = 报名后的正文钩子；`classic` = SCRIPT.md 第一句 | 画面说 A、旁白说 B |
 | 6 | 加了/换了 `sfx.tick` 素材 | 确认**衰减 <30ms**(包络峰值掉到 -20dB 的时间) | 相邻两枪重叠,又变成"咔咔咔" |
 | 7 | ~~换书目 → 重做尾卡~~ **尾卡已整体取消(2026-10-08 用户裁决,永久)**:`audio.end_card` 不再配置,结尾 = 末帧冻帧 + BGM 淡出,不再出现「大家都在搜索」搜索卡。ep008 是最后一集有尾卡。历史:`assets/search-card.png` 曾按书目重做(ep007 串过集) | ~~成片尾卡给上一本书导流~~(已随尾卡一起消失) |
 | 8 | 换了书目 | **重抓读者声库**:`scripts/fetch_reader_comments.py <书名> --min-chars 70`,细筛后出 `epXXX/review/reader-voice/READER_VOICE.md` | 上一集的读者感悟措辞串进这一集(同 #7 尾卡串集教训) |
 | 9 | 读者素材进稿 | **不带归属语**。`glm script` 已自动拦「有人读完写道 / 还有人写 / 评论区有人…」并判 **error**;要当讲书人自己的感慨说 | ep009 v2 三处归属语连着出现 = 听感变成念评论区,被当场砍掉 |
 | 10 | 稿件字数/时长 | `duration_s` 是**计划值**(下游一律以音频为时间基准),稿子定稿后按实际长度回填;`script.enforce_budget: false` 连参考提示都关掉 | 为了凑时长去删读者素材 —— 用户 2026-10-08:不需要在原有基础上去压字数 |
-| 11 | 引了书里的原句 | 必须用**直角引号「」**包起来(讲书人自己的话不要用) | `glm script` 靠「」统计摘抄占比,不标就算不出配比 —— 对标正文摘抄占 60%~100%,我们曾只有 11%(用户:原文摘抄也少了) |
-| 12 | 摘抄/细节对举改了 | 重跑 `glm script`:摘抄需 ≥2 处且 ≥25% 字数;全片 ≥1 处**生活细节对举**(物件换算/数量反转) | 只堆议论 = 听众变旁观者。判据见 writing-craft §三·七 |
+| 11 | 引了书里的原句 | 必须用**直角引号「」**包起来(讲书人自己的话不要用) | `glm script` 靠「」识别可核原句；`book-emotion` 至少 1 句，旧模板参考 50% 摘抄；不标就算不出 |
+| 12 | 原文或段落组织改了 | 重跑 `glm script --check`，核对 `review/QUOTE_CHECK.md`；`book-emotion` 至少 1 句原句，旧模板参考 50%；认知、对举按需，段数可变 | 不为配比拆引文或补空槽；文稿改动撤销 SCRIPT 与下游旧确认 |
 | 13 | **改了 `cli/` 里的生产逻辑**(分段/分句/混音/字幕) | **四处一起改**:① 代码 ② `tests/` 加不变式 ③ **本 runbook 对应章节** ④ **`assets/episode-template.yaml`**(新集默认) | ep009 连修 4 个 bug 全是"代码改了、框架没跟" —— 模板和 runbook 里 `tail_devoice` 是 0 处,`SKILL.md` 的 `segKey` 还停在 v5(代码已 v7,且文档内一处写 v6 一处写 v5 自相矛盾)。**新集会原样再踩一遍** |
 | 14 | 改了**分句**逻辑(`voicestudio_tts.split_sentences`) | 配音缓存 key 的版本串(现 `'split-v2'`) | 同文本命中旧产物 = 白改,重跑也听不出区别 |
-| 15 | 改了**画面分段/分桶**逻辑 | `segKey` 版本号(**现 `'v7'`**) + `SKILL.md` 里那句版本说明 | 命中旧缓存,成片仍是老分段 |
+| 15 | 改了**画面分段/分桶**逻辑 | `segKey` 输入依赖（模式、分段参数与超采样倍率）及实现版本；同步缓存行为测试 | 命中旧缓存,成片仍是老分段 |
 | 16 | 给 BGM 加了新能力(如 `tail_devoice`) | 老集想用要**逐集补配置**,代码不会自动生效 | 默认关闭 = 老集继续有问题(ep006/007/008 待补) |
-| 17 | **改了开场第一句**(钩子句) | ① `visual.hook_text`(必须 = 新第一句的前两个分句)② `visual.hook_hold_s`(必须 = 新第一句的实际时长)③ **先试合成量首句**（`references/opening-hooks.md` 第七节；首句硬上限 **1.788s**） | ① 只改文稿不改这两处 = 画面白字跟旁白不是一句、字比声音早消失(`glm check` 会报"白字挂 X s、第一句实际说 Y s") ② **按字数估首句时长必错**:同字数差 40%、去标点反而变长、随分组漂移 → 不实测就会写出一条永远过不了「第 2 句起声 ≤2.0s」的第一句(ep014 实测:旧读数 1.792s → 新分组 1.372s) |
+| 17 | **改了开场钩子句** | `book-emotion`：① `visual.hook_text` = 报名后的正文钩子 ② `visual.hook_hold_s` = 该钩子实测时长；`classic`：① `hook_text` = 新第一句前两个分句 ② `hook_hold_s` = 新第一句实测时长 ③ **先试合成量首句**（`references/opening-hooks.md` 音频与画面联动；旧模式1.788s仅作参考） | ① 只改文稿不改这两处 = 画面白字跟旁白不是一句、字比声音早消失(`glm check` 会报"白字挂 X s、第一句实际说 Y s") ② **按字数估首句时长必错**:同字数差 40%、去标点反而变长、随分组漂移 → 不实测就会写出一条永远过不了「第 2 句起声 ≤2.0s」的第一句(ep014 实测:旧读数 1.792s → 新分组 1.372s) |
 | 18 | 改了复盘口径(`cli/lib/metric-profiles.mjs`) | ① `assets/episode-template.yaml` 的 `publish.platform` 注释 ② `references/workflow.md` FEEDBACK 段 ③ `tests/test_cli_production.py` 的 TestFeedback | 复盘表和文档口径分叉 —— 抖音会用小红书的指标指导优化,方向是反的(2026-10-08 实案) |
-| 19 | 改 **`cli/lib/text.mjs` 的 `CTA_PATTERNS`**(禁 CTA 判据) | `assets/writer-rules.md`「落点」节第 5 条(永久规则的出处) | `tests/test_cli_production.py::test_check_rejects_forward_cta_variants` | **判据窄于规则 = 规则没定**。ep004~007 带病出片,根因是 pattern 只写 `转发给`、实际措辞是「转给她」;改词表必须把**真实句式**写进测试,别只测教科书写法 |
+| 19 | 改 **`cli/lib/text.mjs` 的 `CTA_PATTERNS`**(禁 CTA 判据) | `assets/writer-rules.md`「预算与口播」禁用项 | `tests/test_cli_production.py::test_check_rejects_forward_cta_variants` | **判据窄于规则 = 规则没定**。ep004~007 带病出片,根因是 pattern 只写 `转发给`、实际措辞是「转给她」;改词表必须把**真实句式**写进测试,别只测教科书写法 |
 | 20 | 改 **`cmdFeedback` 的落盘 / `GENERATED_MARK`** | 本文 §14 纪律 4;`episodes/*/review/FEEDBACK.md`(手写 DOU+ 诊断) | `TestFeedback` 的 `test_handwritten_feedback_is_not_overwritten` | **要挡的是所有会写 `FEEDBACK.md` 的路径**(含无平台数据那次)。命令的输出全是局部 `lines.push`,新分支很容易落在提前 `return` 之后 —— 改完逐个分支确认都过那道标记检查 |
 | 21 | **查明一条运维/环境结论**(后端卡死、性能异常、宿主能力) | ① **本 runbook 对应章节**(如 §3 配音)② `SKILL.md` 同主题节 ③ `tests/test_doc_sync.py` 加关键词护栏 | 结论只活在 Agent 记忆里 —— 下一集照 runbook 排查会重新踩一遍。**ep009 配音卡死就是这么漏的**:`flush-memory` / `ram_available` 在 runbook 里 **0 处**,护栏也只盯代码字段、盯不到运维知识 |
 | 22 | 改**后期皮肤**(grade/grain/vignette/particles/dissolve/zoom/motion 任一项) | `cli/lib/project.mjs` 的 `SKIN_PRESETS`(**一处改,新集全生效**)+ `references/style-pack.md` 那张表 + `assets/episode-template.yaml` 的 `skin` 注释 | 逐集手抄 = ep003~ep009 那种"每集一套皮肤",想统一得回头改七个文件、每集重跑一次渲染 |
-| 23 | 改**素材准入口径**(高度门槛 / 每集段数 / 台账列) | ① 高度数字两处一起改:`scripts/asset_ledger.py` 的 `MIN_HEIGHT_DEFAULT`(抓取端)+ `cli/lib/assets.mjs` 的 `MIN_CLIP_HEIGHT`(体检端)② **段数只有一处**:`assets.mjs` 的 `MIN_CLIP_COUNT` —— `glm run` 的 VISUAL 闸门、`glm status`、`glm check` 第 ⑤ 项都引用它,个别集用 `visual.min_clip_count` 覆盖 ③ `references/style-pack.md` 第 3 层 ④ 台账列序改了要同步 `asset_ledger.HEADER` 与 `assets.mjs` 的 `parseLedger` | 两处数字不一致 = 抓取脚本放行的素材被 `glm check` 判阻塞(或反过来,谁都拦不住);段数曾在闸门/status/文档各写一个(4 / 4 / 5),2026-10-08 收成一个常量。`TestWiringGuards.test_single_source_of_truth_for_the_number` 盯高度,`TestVisualGateCount` 盯段数 |
+| 23 | 改素材准入或台账格式 | 模式与数量统一改assets.mjs的visualPlan；全视频下限取MIN_CLIP_COUNT，本集可覆盖。高度同步抓取端MIN_HEIGHT_DEFAULT与体检端MIN_CLIP_HEIGHT；台账格式同步asset_ledger.HEADER与parseLedger | status / run / assemble / check直接消费相同规则，回归覆盖模式选择与数量边界 |
 
 | 24 | 改 **`cli/lib/text.mjs` 的 `OPENING_ANCHOR_PATTERNS`**（开场具体锚判据，2026-10-09 外部调研立） | ① `references/opening-hooks.md`（证据与三条范式的取值处）② `assets/writer-rules.md` 开场节的引用段 ③ `assets/episode-template.yaml` 的 `hook_text` 注释 ④ `tests/test_doc_sync.py::TestOpeningHookEvidenceDocumented` | 判据与证据各说各话 —— 下一集改钩子还是靠拍脑袋（这次连改四轮都是同一句式换词，根因就是没有取值处）。**这条判据刻意只判 warning**：它替人**点出信号**、不替人**决定句式**（2026-10-09 更正：旧版此处引的"用户裁决第 1 句固定句式豁免"**不存在**）|
 
@@ -1218,16 +920,21 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | 28 | 改 **`scripts/sfx_audition.py` 的三个角色电平口径**(床 RMS / 点 PEAK / 落点 PEAK 的目标值) | 本文 §6「要换快闪音效」表的三个数;`assets/sfx/LICENSE.md` 候选池 | 试听件与产线电平分叉 → 按试听选的方案上机后响度不对,"听着挺好一上机就打架"。口径来源 = **ep010 现用素材折算后的电平**,现用素材换掉时必须重算 |
 | 29 | 往 `assets/sfx/` 或 `candidates/` **加音效素材** | `assets/sfx/LICENSE.md` 的入库表 / 候选池表(**下载当场记 URL**) | 素材站抹 metadata,**事后反查不了**。授权链断了 = 这条片子不能商用,而且查不回来 |
 | 30 | 立一条**集间并行**结论(两集能不能同时跑) | 本文 §0「两条流水线能不能同时跑」;`SKILL.md` 的「阶段顺序」节;`tests/test_doc_sync.py::TestEpisodeParallelismDocumented` | 结论只活在 Agent 记忆里 —— 下一集又会把「写稿 ∥ 下素材」误判成不能并(2026-10-09 当场发生过),或反向去给台账加锁(收益为零还添 race) |
-| 31 | **改素材入口**（从「现搜现下 / 从上一集 `cp`」改成「只从池子取」） | `cli/lib/pool.mjs`；`commands.mjs::cmdPool`；`cli/glm.mjs` 的 help + `cmdStatus` 提示；本文 §0 第 4 步 + §4「素材池」；`tests/test_doc_sync.py::TestPoolIntakeDocumented` | 素材入口是**三条判据的交汇点**：台账入账（阻塞项）、跨集查重、色域基线。改一处不更另两处 → 要么 `check` 误报（池子行被当成「别的集用过的」），要么记账漏（`glm pool` 不写台账 → 撞「没入账」阻塞）；再者台账必须**原子追加**而非整文件重写 |
+| 31 | **改素材入口** | materials.mjs、commands.mjs 的 visual/quark、pipeline.mjs、assets.mjs、夸克参考与素材行为测试 | 默认夸克按需取料，先准备再验收；来源、内容指纹和正式使用分别记录，候选不直接进入合成 |
 | 32 | 修改 `voice.pause_threshold` / `voice.pause_target` | 单元内 `regulate_pauses.py`、计划间隔保护、成品缓存键、停顿机检及模板 | 只规整独立单元内部静音；计划间隔在规整和变速后插入 |
 | 33 | 修改 `voice.pace` 或局部句子节奏 | 朗读计划、单元 PCM 变速、实测时间轴、成品缓存、字幕与回归测试 | 全局与局部比例作用于单元；局部比例不改变计划间隔；缓存命中不重复变速 |
 | 34 | 修改 `voice.clause_gap` / `voice.group_gap_pad` / `voice.min_sentence_gap` | 统一朗读计划、框架默认、样本级装配、下游计划校验及模板 | 逗号间隔与句末间隔分别定义；显式 `[+X]` 覆盖默认；只重装配已缓存单元 |
 
-| 35 | **开新集时「抄上一集 `episode.yaml`」**（这是唯一入口，但要**逐段核对**，不是只抄 `voice` 段） | 五段一个都不能少：`voice` / `audio` / `visual` / `subtitle` / `publish`；`glm check` 的「句间垫乐」判据（`commands.mjs::cmdCheck`，2026-10-11 补）+ `tests/test_bgm_tail.py::TestGapBedLevel` | 抄漏一整个段 = 静默降级，机器不报：ep018 抄出过 `voice.engine` 缺省→**静默走 edge-tts**（2026-10-11 已立判据）；ep017/ep018 又漏了整个 `audio:` 段 ⇒ **全片无垫底乐**（对标 5/5 有），当时 check 只漏出「结尾留白仅 0.50s」这种下游症状。新判据实测分离度：有垫乐 -22.7~-27.1dB / 无垫乐 -91dB，阈值 **-45**；统计量取**中位**（"最长间隙"被开场书封音效占着，会漏判"有音效没垫乐"） |
+| 35 | 新集初始化 | 使用 glm init 创建配置；默认值来自 EPISODE_DEFAULTS，本集明确覆盖优先 | 核对 voice、audio、visual、subtitle、publish；不复制旧集状态或整份配置，避免错误继承素材模式与时长 |
 
 | 36 | 改 **`stripCuePunct` 的标点口径**（烧字幕前剥哪些标点） | ① `commands.mjs::stripCuePunct`（**唯一改动点**）② `glm check` 判据 ②b「字幕残留破折号」（error）③ `tests/test_subtitle_punct.py` ④ 本文 §5「烧进画面前的标点剥离」表 | 标点漏剥 = 大字字幕挂半个符号（2026-10-11 用户报「字幕有好几个 -- 」）。🔴 **不要顺手改 `splitChineseCue`**：改分句会同时改字幕轨的**条数**和**每条的文本**，中英对照跟着错位（ep017 实案：破折号→逗号后条数仍是 48，旧的条数校验放行了，但英文 "I get zero" 挂到了「闹钟关了」下面 —— 已回退）。2026-10-12 起 `en.json` 改按 **at/zh 锚**对齐、配不齐直接 error（见 §5「②d 双语字幕必须真的落地」），**但错位风险没消失，只是从「静默」变成「报错」** —— 改分句后仍要重出 `en.todo.md` 重对。剥离层不动字符数 ⇒ 边界与时间轴零影响。⚠️ 别把单个半角 `-` 也剥掉（`well-known` / `1975-1985`） |
 
-| 37 | 改**钩子段长度**（钩子句加/减、换序 —— 用户报「字幕有好几个 -- 」那次收尾时立，2026-10-11 ep017/ep018 实案） | ① SCRIPT.md 里的 `[+X]`（**必须重新量**，不是照抄上一集）② `visual.hook_hold_s`（= 新第一句实测时长）③ 判据全在 `glm check` ④ ⑥：钩子占比 / 5s 线 / **「快闪段与旁白撞车」** ⑤ `references/opening-hooks.md` 第七节「联动」 | 🔴 **钩子段一变，栏目语那句的落点与时长都会动，`[+X]` 就作废**。机制有两层：① 钩子段加长 ⇒ 栏目语整体后移（`leadS` 变）⇒ 快闪起点 `flashStart = leadS + sloganS + wordS` 同步后移，这层**自己会抵消**；② **栏目语那句自身时长随分组漂移**（`max_per_group: 3`，它从「与钩子同组」变成「单独成组」时 ep017 实测 **2.12s → 1.47s**）⇒ 书名旁白落点相对快闪**提前 0.65s** ⇒ 撞车。ep017 实案：只补了钩子占比，书名起声 13.34s 落在快闪窗 12.47~13.77s 内，`glm check` 报「快闪段与旁白撞车」；`[+1.7]` → `[+2.2]` 后书名 13.92s ✓、快闪落回留白。**别用「上一集留白能用」当依据** —— 留白只跟本集实测的两句时长有关 |
+| 37 | 改**钩子段长度**（钩子句加/减、换序 —— 用户报「字幕有好几个 -- 」那次收尾时立，2026-10-11 ep017/ep018 实案） | ① SCRIPT.md 里的 `[+X]`（**必须重新量**，不是照抄上一集）② `visual.hook_hold_s`（= 新第一句实测时长）③ 判据全在 `glm check` ④ ⑥：钩子占比 / 5s 线 / **「快闪段与旁白撞车」** ⑤ `references/opening-hooks.md` 的音频与画面联动「联动」 | 🔴 **钩子段一变，栏目语那句的落点与时长都会动，`[+X]` 就作废**。机制有两层：① 钩子段加长 ⇒ 栏目语整体后移（`leadS` 变）⇒ 快闪起点 `flashStart = leadS + sloganS + wordS` 同步后移，这层**自己会抵消**；② **栏目语那句自身时长随分组漂移**（`max_per_group: 3`，它从「与钩子同组」变成「单独成组」时 ep017 实测 **2.12s → 1.47s**）⇒ 书名旁白落点相对快闪**提前 0.65s** ⇒ 撞车。ep017 实案：只补了钩子占比，书名起声 13.34s 落在快闪窗 12.47~13.77s 内，`glm check` 报「快闪段与旁白撞车」；`[+1.7]` → `[+2.2]` 后书名 13.92s ✓、快闪落回留白。**别用「上一集留白能用」当依据** —— 留白只跟本集实测的两句时长有关 |
+
+| 38 | 写作策略变更 | 同步 writer-rules、BRIEF、写作包、模板、机检、审稿说明和行为测试；检查新集入口及在制分集 | 规则单一来源，段数、占比与收尾偏好不得伪装成硬门槛；事实与引用核验仍保留 |
+| 39 | 改**画面运镜平滑度 / 字幕逐字节奏**（2026-10-17 立；用户反馈原话「图片还是一抖一抖的，**机器感**很重」，对标「对标账号A」逐帧实测） | ① `EPISODE_DEFAULTS.visual.zoom_supersample`（框架默认 **3**）② `EPISODE_DEFAULTS.subtitle.progressive_char_s`（**0.09**，对标 0.08）+ `progressive_fade_ms`（**90**，≈3 帧）③ `commands.mjs::supersampled()` / `fpsNormalize()` ④ `glm check` 第 ⑤⑥ 条判据 ⑤ `tests/test_motion_smoothness.mjs` | 🔴 **画面抖、节奏不匀、逐字过慢，机器一条都不报** —— 成片照出、`check` 照过，只有人眼能发现，所以必须钉成判据。两条根因：A `zoompan` 把裁剪窗口**取整到整像素**（缓推每帧只挪 0.33px ⇒ 几帧不动后"咯噔"跳 1px）；B 低帧率素材（24fps）直接 `fps=30` 是**复制帧**，源帧 3:2 抽拉。ep027 实测：开场 7.9s 内 ≥0.5px 跳帧 **16 → 1 次**（剩下的 1 次是书封转场本身）；帧差变异系数 **0.664 → 0.450**，周期性 1.2~1.45 尖峰整段消失；渲染只慢 32%（1.6s→2.1s / 5s 素材），补帧反而更快（帧间差异小、编码更省）。⚠️ **新加 zoompan 必须走 `supersampled()`** —— 直接写 `scale=${cw}:${ch}` 就是退回抖；⚠️ `zoom_supersample: 1` = 显式退回旧行为，`check` 会 warn |
+
+| 40 | 夸克 `SESSION` / Apple Events 不可用（2026-10-20 立） | ① `references/quark-material-spec.md` 的「会话阻塞：分享直连」节 ② 本文 §4 ③ `SKILL.md` 的「降级路径」 ④ `tests/test_doc_sync.py::TestMaterialProductionContract` ⑤ `tests/test_quark.py` 的 share 路径行为测试 | 下一集又把“会话不可用”当成素材源不可用，去点 GUI、读 cookie 或换图库，或者把可用的分享链接浪费掉。分享模式不适用个人网盘节点与目录别名；全量索引预算耗尽只表示未查完 |
 
 ---
 
@@ -1244,22 +951,9 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 
 ---
 
-## §11 ep006 黄金配置(新集直接抄)
+## §11 参数来源
 
-`episodes/ep006/episode.yaml` 全文可直接复制,改这几处即可:
-
-```yaml
-book: { name, author }              # 书目
-title:                              # 标题
-visual.hook_text:                   # 铺垫段的钩子字(2 行)
-visual.intro_sources:               # lead / slogan 各指定一段素材名
-visual.body_groups: 2               # 5 段素材 → 2 段正文
-audio.sfx.*                         # 三条音轨(一般不动)
-```
-
-**不要动的**(改了会破坏已验证的平衡):
-`audio.bgm`(单曲贯穿)、`sfx.cover_volume: 1.3`(调高会盖住咔哒)、
-`intro_slogan_s: auto`、`intro_word_s: 0`、`flash_hold_s: 1.5`。
+新集从§0的glm init建立，默认值仅由EPISODE_DEFAULTS提供。本集已确认的覆盖写入episode.yaml；恢复时读取本集状态与真实产物，不复制其他集的配置或确认记录。字段说明见 [配置模板](../assets/episode-template.yaml)，素材模式见 [风格与素材](style-pack.md)。
 
 ---
 
@@ -1271,7 +965,7 @@ audio.sfx.*                         # 三条音轨(一般不动)
 | 挑素材 | 人工 + 抽帧 | 机器认不出贴题与否 |
 | 抓书封 | `scripts/fetch_covers.py` | 豆瓣直链,必须带 Referer |
 | 英文字幕 | 出待译清单后人工填 `*.en.json` | — |
-| 发布封面 | `glm cover` | 竖版 3:4 + 横版 4:3 一次出两张(口径全在 `cli/lib/cover.mjs`,单一真相源)。**默认 book 版式(2026-10-10 用户裁决)**:真书封卡片(虚化底 + 居中卡片 + 顶部书名/作者),与开场快闪/识别段同构,底图吃 `assets/covers/` 不依赖素材抽帧。命令见 §13 |
+| 发布封面 | `glm cover` | 新集video-frame：从当前构建视频选横竖帧与裁切，不另调色压字；先候选，再选帧，最后检查。规格与旧模式见[发布封面](cover-design.md) |
 | 发布 | `douyin-autopublish` 半自动,见 §13 | 需用户单独点头 |
 | 分集产物清理 | `scripts/episode_cleanup.py`(默认只演练) | **发布后手工触发**,不挂定时/不自动删 —— 见 §15 |
 
@@ -1281,16 +975,14 @@ audio.sfx.*                         # 三条音轨(一般不动)
 ## §13 抖音发布(douyin-autopublish,ep007 首次全流程实测 2026-10-06)
 
 ```bash
-# 0. 先出封面(横竖双封面,发布时一起传)。
-cd episodes/epNNN                                  # 在**本集目录**跑(glm 靠 episode.yaml 定位)
-node ../../audio-story-video-wizard/cli/glm.mjs cover            # 默认即 --style book,省略也等价
-# node ../../audio-story-video-wizard/cli/glm.mjs cover --style book        # 显式写法
-#   默认 book 版式:底图自动从 assets/covers/ 按 book.name 定位本集书封
-#   (定位不到才需要 --cover-src <书封图> 显式给;回退旧口径用 --style footage --src <素材>)
-#   书名/作者默认取 episode.yaml 的 book.name/author(自动套《》);要覆盖才传 --title/--author
-#   → renders/cover_vertical.jpg (1080x1440) + cover_horizontal.jpg (1440x1080)
-#   🔴 出图即体检(尺寸 / 平均亮度 ≥20% / 亮度反差 ≥30),**不过就非零退出**并说明原因;
-#      只想复验已有封面:`glm cover --check`
+# 0. 从当前构建视频选封面；横竖可选不同帧，先看候选再生成正式图片。
+cd episodes/epNNN
+node ../../audio-story-video-wizard/cli/glm.mjs cover --candidates 0.5,2,5
+node ../../audio-story-video-wizard/cli/glm.mjs cover --at-v <竖版秒数> --at-h <横版秒数>
+node ../../audio-story-video-wizard/cli/glm.mjs cover --check
+# → renders/cover_vertical.jpg (1080×1440) + cover_horizontal.jpg (1440×1080)
+# 候选秒数仅为示例；裁切缩放保留视频原画面，不另调色或压字。
+# 发布前须通过当前PREVIEW验收；存量book模式需显式选择，详见cover-design.md。
 
 cd douyin-autopublish
 node serve.cjs                 # 起持久化 Chrome(CDP :9222,登录态留在 profile/)
@@ -1298,11 +990,13 @@ node login.cjs 900             # 登录态过期时:二维码持续写入 out/qr
 node publish.cjs <video> "<描述>" \
   --tags "<用交付说明里的「标签:」行,别手拼>" \
   --collection "示例账号·好书金句" \
-  --schedule "2026-10-08 12:30" \
+  --schedule "2026-10-08 18:00" \
   --cover   episodes/epNNN/renders/cover_vertical.jpg \
   --cover-h episodes/epNNN/renders/cover_horizontal.jpg
 node do_publish.cjs            # 点「发布」并回报
 ```
+
+- 固定发布时间：视频号与抖音统一 `18:00`（`publish.channels_window` / `publish.window`，落在 17:00–20:00 时段内）；`glm init` 新集默认写入。
 
 🔴 **标签三槽框架**(2026-10-10 立,替代「每集手抄整串 tags」——那是 ep010「键只在自己 yaml」同款病灶):
 - 槽A `tags_classify` 归类大词(账号固定:好书分享/情感共鸣,不逐集动);
@@ -1319,40 +1013,23 @@ node do_publish.cjs            # 点「发布」并回报
 写稿规则见 `assets/writer-rules.md` §五;`glm check` 会读 SCRIPT.md 的「标题:」行,
 缺《书名》**报错拦截**。
 
-🔴 **稿子 2.0 = 产线默认**(2026-10-11 用户拍板「后续所有的稿子都走这个」):
-- 规则全文 = `assets/writer-rules.md` §〇(三段骨架+槽位装配;**认知槽 ≥1 是 2.0 与六拍的分水岭**);
-- 默认链路:`EPISODE_DEFAULTS.script = { framework: 2, template: six-beat }`(project.mjs)
-  → `glm init` 直接写进新集 yaml;`glm script` 骨架按 `script.template` 出槽
-  (six-beat 叙事 / testimony 证词 / object-chain 物串),**不写 framework 也按 2.0 判**;
-- 判据(`cli/lib/text.mjs::resolveFramework`,走 `glm script --check`):认知槽 ≥1 = **error**;
-  落点型声明/唯一/三集轮换、槽数 4~7 = warning;
-- 回退:老六拍集 yaml 显式写 `script: { framework: 1 }` —— 判据与骨架都回旧六拍;
-- 护栏:`tests/test_framework2_checks.mjs`(13 条,含默认值翻转 3a/回退 3b/骨架默认 7)
-  + `test_cli_production.py::test_init_defaults_to_framework2`;
-- 样稿:ep017《呼兰河传》(证词型)、ep018《陶庵梦忆》(物串型),yaml 均已实写 `framework: 2`。
+🔴 **book-emotion = 新集默认**(2026-10-23 落地):
+- 规则全文见 `assets/writer-rules.md` 与 `references/script-review-checklist.md`。默认 `script.template: book-emotion`：报名 + 钩子 → 一个书中场景 + 1 句核心原句 → 镜像 → 重新定义/许可；旧模板 `mainline`、`six-beat`、`testimony`、`object-chain` 保留兼容。
+- `book-emotion` 至少 1 句可核原句，不追求 50% 摘抄；旧模板可参考 50% 以上，仅作建议。认知、对举按需；段数按主线调整。
+- `glm script --check` 不按拍数、认知槽、落点类型或人称密度拦截；机检不能证明原句真实。
+- 改稿前回退 SCRIPT 撤销下游旧确认，保留旧产物作对照；新稿人工定稿后再重建配音、字幕和预览。
 
-**封面口径**(`glm cover`,2026-10-10 切 book 卡片;**单一真相源在 `cli/lib/cover.mjs`**):
-- **默认 `book` 版式 = 真书封卡片**(2026-10-10 用户裁决"以后都按这样"):书封放大铺满虚化做底
-  + 完整书封居中卡片 + 顶部《书名》白字/作者小字。证据 = `episodes/ep010/renders/cover_bookcard_AB.png`
-  (左 = 用户手调实拍截图网格裁片,右 = 复刻版,版式对上)。
-  **形态类常量从 `media.mjs::BOOK_CARD` 取**(卡片宽比/虚化 sigma 比/压暗饱和),与**开场快闪/识别段共用一份** ——
-  卡片在封面和成片里是同一个东西,只是画布尺寸不同。摆位(卡片 y/字号)在 `cover.mjs::BOOK_LAYOUT`。
-- **底图 = `assets/covers/` 本集书封**(864×1152,原生 3:4),**不依赖素材抽帧** ——
-  旧口径"夜雨素材封面太黑"的素材层问题从根上消失;书封是设计稿,**不过影片调色**(过 grade 会脏)。
-  🔴 底图定位规则:`pickBookCover` 按 book.name 匹配,匹配不到取**编号最大**那张(01~08 是固定快闪书单,本集书是最后入册的)。
-- **`footage` 版式保留为回退**(`--style footage --src <素材.mp4>`):素材帧 → 账号基线 skin 的 grade
-  (`SKIN_PRESETS[skin].grade`,不是 dark 系)→ 再轻提 0.035 亮度 → 大书名压字。不写死 grade 名 ——
-  基线改一处封面自动跟。🔴 **亮度是素材层的账**:夜雨/夜景题材天然吃亏 —— book 版式直接绕开了这个坑。
-- **版式与成片同源**:字体/字号从 `media.mjs::TITLE_STYLE` 取 —— **封面不自己写这些常量**。
-  `tests/test_doc_sync.py::TestCoverSingleSource` + `TestCoverCardSingleSource` 查唯一性:
-  旧脚本 `scripts/make_cover.py` 已删(留着 = 第二口径);BOOK_CARD 不许在 commands.mjs/cover.mjs 写第二份字面量。
-- **机检**:`glm cover` 出图即体检;`glm check` 也会带一行封面判据
-  (缺/不合格**只告警**,便于回看老集 —— ep001~010 本就没封面)。
-- **平台「封面诊断」= 第二道机检**(2026-10-10 起,发布页手动点,查图面质量:文字对比度/排版协调):
-  上传封面后点一下,红项只修**对比度/清晰度**,**不动版式** —— 书封卡片+大书名是账号资产(铁律 26),
-  它的示例全是满屏大字的生活号风格,别被带偏;它也看不懂「书名占封面 = 搜索入口」这层策略。
-  待办实验(2026-10-10):同一集分别用「视频帧」与 `cover_vertical.jpg` 各跑一次诊断记分差,
-  定「选帧 vs 设计封面」的悬案(用户 00:48 截图:ep011 钩子字压浪花,对比度弱 —— 疑似选帧当封面)。
+**发布封面**：新集默认`video-frame`，流程和完整参数见[发布封面](cover-design.md)与[风格与素材](style-pack.md)。
+
+- **坚守 Option B 纯净美学**：对标 56/57 条作品保持画面纯净留白，严禁在封面正中添加粗大钩子大字；封面 100% 留给纯净的高清单反摄影自然/人物意境（深林、晨雾、阳光、素衣背影）。
+- **智能横版顶边锚定**：开启顶栏胶囊时，系统底层自动执行横版顶边锚定（$y=240\text{px}$），使横版（1440×1080）与竖版（1080×1440）拥有完全一致的 52px 顶留白，彻底消除腰斩黑胶胶囊的底层隐患。
+- 先从当前构建视频生成候选，再分别选择横竖帧和裁切区域。候选只写review，不替换正式封面。物理拦截开场快闪轮播区间（防止张冠李戴）。
+- 封面不新增文字或改变调色；主体、字幕是否被裁掉需人工看图。
+- `cover-output.mjs`维护发布规格与双图提交，`frame-cover.mjs`维护选帧与版本证据，`cover.mjs`统一分派和检查。
+- 文稿、音频、字幕、素材或视频变化会使旧封面失效；只改封面选择不会使视频验收失效。
+- 抖音准备和提交两阶段验证同组横竖封面，视频号验证竖版。更换本地同名文件后必须重新准备表单。
+- 缺少cover_style的存量集兼容book；book、book-focus、footage可显式调用，选帧失败不自动回落。
+- 平台诊断及本地像素检查不能代替实际预览；需要核对平台裁切后的画面。
 
 
 - **表单自动化已全线实现**(2026-10-07,`lib/tags.cjs` + `lib/publish_extras.cjs`,3 轮草稿实测):
@@ -1396,7 +1073,7 @@ node do_publish.cjs            # 点「发布」并回报
 四条纪律:
 
 1. **两种分母不可混比**。率(/播放)是平台算法看的;结构比(/点赞)是对标拆解得到的互动形态。
-2. **转/赞 0.384 保留,但只服务写作规则**(落点写成"可以转给某个人"),不是抖音的优化目标 —— 原先复盘模板把它当"本赛道核心指标",在抖音上会把优化方向带反。
+2. 转/赞0.384仅描述历史样本互动结构，不要求稿件追加可转发落点或CTA。自有作品分别比较留存、收藏/播放和转发/播放，不跨分母计算差距。
 3. **权重排序是调研得到的启发式**,抖音官方从未公布精确权重。达标线只填有依据的项,`null` = 无判据,**不编数**;缺的字段留 ⬜ 并提示去后台哪一页看。
 4. **人工写的复盘不会被命令覆盖**。生成的那份首行带 `generated-by: glm feedback` 标记;
    `review/FEEDBACK.md` 没这个标记 → 本次生成落 `review/FEEDBACK.auto.md` 并警告。

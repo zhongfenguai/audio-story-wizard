@@ -25,6 +25,8 @@ node <技能目录>/cli/glm.mjs voice
 
 profile_id 写在本集配置中；speed、guidance、seed、num_step 使用本集已确认值。
 
+合成（GPU）与内容验收识别（CPU）严格交替、中间没有空档，整集会持续发热。`glm voice` 默认在两次新合成之间歇 15 秒（`--cooldown N` 或 `GLM_VOICE_COOLDOWN`，0 关闭）。冷却由 scripts/voice_cooldown.py 包在 voicestudio_tts.py 之外，不改请求与音频，也不进配音指纹，历史缓存和验收保持有效；代价是新合成较多的集耗时约增加三成。
+
 支持三种合成模式：
 
 - group：按分组请求，减少每次生成的固定开销，同时保持较短文本的时间轴精度。
