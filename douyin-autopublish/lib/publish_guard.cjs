@@ -33,7 +33,7 @@ function coverWarnings(covers) {
 }
 
 /** 三个入口共用页面回读，话题核对名称，封面使用自然尺寸。 */
-const { readFieldValue, aiLike } = require('./declare.cjs');
+const { readFieldValue } = require('./declare.cjs');
 
 async function readPublishForm(page) {
   const form = await page.evaluate(() => {
@@ -82,8 +82,12 @@ function publishErrors(prepared, { account, url, form, now = Date.now() }) {
   if (!Number.isFinite(age) || age < 0 || age > 12 * 3600000) errors.push('STALE_FORM_CHECK');
   if (prepared.account !== account) errors.push('ACCOUNT_MISMATCH');
   if (prepared.url !== url) errors.push('FORM_PAGE_CHANGED');
-  if (!prepared.title || form.title !== prepared.title) errors.push('TITLE_CHANGED_OR_EMPTY');
-  if (!/《[^》]+》/.test(form.title || '')) errors.push('TITLE_BOOK_MISSING');
+  // 标题 = 《书名》(2026-10-26 用户裁决;10-24「留空」口径已废止),publish.cjs 恒填:
+  // prepared.title 非空才核对 —— 为空只可能是旧调用或实验臂,不因此报错。
+  if (prepared.title) {
+    if (form.title !== prepared.title) errors.push('TITLE_CHANGED_OR_EMPTY');
+    if (!/《[^》]+》/.test(form.title || '')) errors.push('TITLE_BOOK_MISSING');
+  }
   if (!form.desc || form.desc !== prepared.desc) errors.push('DESC_CHANGED_OR_EMPTY');
   // 富文本会插入话题间距和换行；剥离链接后按正文内容核对，拒绝截断或打字碎片。
   if (Object.hasOwn(prepared, 'targetDesc') && String(form.bodyText || '').replace(/\s+/g, '') !== String(prepared.targetDesc || '').replace(/\s+/g, '')) errors.push('DESC_BODY_MISMATCH');
@@ -96,8 +100,9 @@ function publishErrors(prepared, { account, url, form, now = Date.now() }) {
       if (!form.scheduleRadio || form.immediateRadio || form.scheduleValue !== prepared.schedule) errors.push('SCHEDULE_MISMATCH');
     } else if (!form.immediateRadio || form.scheduleRadio) errors.push('IMMEDIATE_MODE_MISMATCH');
   }
-  // 2026-10-24 起：发布不带 AI 声明。字段读回是 AI 生成类取值（残留/误选）= 拦下人工清。
-  if (aiLike(form.aiDeclare)) errors.push('AI_DECLARE_SET');
+  // 2026-10-24 同日二次变更（分平台）：抖音恢复必勾 AI 声明（视频号在 channels 侧维持不标）。
+  // aiRequired=false（显式 --no-ai-declare）时不核；否则回读值必须仍是勾选的那个 AI 生成类取值。
+  if (prepared.aiRequired !== false && (!prepared.aiDeclare || form.aiDeclare !== prepared.aiDeclare)) errors.push('AI_DECLARE_CHANGED_OR_MISSING');
   return errors;
 }
 

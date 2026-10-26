@@ -73,6 +73,26 @@ const def = defaultEpisode('ep999', '标题占位');
     `缺:${missing.join(', ')} —— 这些键写进模板但 init 不写,新集等于没有`);
 }
 
+// ── 1b. 模板值 = glm init 真值(防"键在、值漂")────────────────────────
+{
+  const EXAMPLE_ONLY = new Set(['episode', 'title', 'voice.profile_id']);
+  const drift = [];
+  const walk = (a, b, prefix = '') => {
+    for (const [k, av] of Object.entries(a || {})) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (EXAMPLE_ONLY.has(key)) continue;
+      const bv = key.split('.').reduce((o, part) => (o == null ? undefined : o[part]), def);
+      if (av && typeof av === 'object' && !Array.isArray(av)) walk(av, bv, key);
+      else if (JSON.stringify(av) !== JSON.stringify(bv)) {
+        drift.push(`${key}: 模板 ${JSON.stringify(av)} ≠ 默认 ${JSON.stringify(bv)}`);
+      }
+    }
+  };
+  walk(tpl, def);
+  check('模板值与 EPISODE_DEFAULTS 一致(除刻意示例字段)', drift.length === 0,
+    `${drift.join('; ')} —— 模板与 init 两套值又分叉了`);
+}
+
 // ── 2. 三个"静默丢过"的值/键,别再被改回去 ────────────────────────────
 {
   check('DEFAULTS.visual.hook_text 存在(空数组 = 代码按旁白首句推导)',
@@ -96,13 +116,13 @@ const def = defaultEpisode('ep999', '标题占位');
     && EPISODE_DEFAULTS.audio.bgm.tail_fade_lead === 0,
     '新集不带 tail_devoice ⇒ 结尾 BGM 人声哼唱会露出来');
   check('script.enforce_budget 进 DEFAULTS', EPISODE_DEFAULTS.script.enforce_budget === true);
-  check('快闪三声部进 DEFAULTS',
-    EPISODE_DEFAULTS.audio.sfx.cover_volume === 1.3
-    && EPISODE_DEFAULTS.audio.sfx.tick === 'camera-click-1434.mp3'
-    && EPISODE_DEFAULTS.audio.sfx.tick_volume === 2
-    && EPISODE_DEFAULTS.audio.sfx.card === 'page-turn-single-1104.mp3',
-    '缺 tick/card ⇒ glm init 出来的新集继续漏快门和落定声');
-  check('放映机床缺声部会失败', CLI.includes('function requireFlashVoices(')
+  check('快闪单轨棘轮进 DEFAULTS(旧三声部退役)',
+    EPISODE_DEFAULTS.audio.sfx.cover === 'candidates/mixkit-1434-ratchet90.wav'
+    && Number(EPISODE_DEFAULTS.audio.sfx.cover_volume) === 0.6
+    && EPISODE_DEFAULTS.audio.sfx.tick === null
+    && EPISODE_DEFAULTS.audio.sfx.card === null,
+    'ep033/034 终选是连续棘轮「慢90」+ tick/card null;回到旧三声部 = 新集复刻已退役听感');
+  check('旧放映机床缺声部会失败(存量兼容)', CLI.includes('function requireFlashVoices(')
     && CLI.includes('快闪三声部不完整'));
   check('visual.watermark 进 DEFAULTS 且默认为 true',
     EPISODE_DEFAULTS.visual.watermark === true
@@ -118,6 +138,47 @@ const def = defaultEpisode('ep999', '标题占位');
     EPISODE_DEFAULTS.publish.channels_window === '18:00'
     && EPISODE_DEFAULTS.publish.window === '18:00',
     '发布时段改回旧值会与实际排期不一致');
+}
+
+// ── 2b. ep033/ep034 黄金口径:新集默认必须复刻终品 ─────────────────────
+{
+  const v = EPISODE_DEFAULTS.visual;
+  check('画面: 10 图 / 暖皮 / 绿蓝窗 / 人物 3 / 视频与图片包分工',
+    v.images === 10 && v.min_image_count === 10
+    && v.skin === 'faded-film-warm' && v.grade === 'film-faded-warm'
+    && v.color_palette === 'warm'
+    && JSON.stringify(v.color_window) === JSON.stringify([70, 240])
+    && v.max_spread === 170 && v.min_people === 3
+    && v.motif_pack === 'river' && v.image_pack === 'example_pack',
+    'ep033/034 的素材口径没进 DEFAULTS ⇒ 新集又回到 8 图/青绿/暖金');
+  check('开场: 12 本 / 0.10s 刀 / 0.2s 黑场 / 1.8s 识别段 / 1.05s 淡入',
+    v.flash_covers === 12 && v.flash_slot_s === 0.10
+    && v.flash_xfade_s === 0 && v.flash_black_s === 0.2
+    && v.flash_hold_s === 1.8 && v.intro_card_fade_s === 1.05
+    && v.intro_card_linger_s === 0.45
+    && v.intro_lead_s === 1.4 && v.intro_flash === 'after_hook',
+    '开场参数没跟 ep033/034 ⇒ C1/C3/C4 直接红,或新集开场结构分叉');
+  check('音频: target_lufs -15 / 峰值压限在 audio 顶层',
+    EPISODE_DEFAULTS.audio.target_lufs === -15
+    && EPISODE_DEFAULTS.audio.peak_tamer_threshold_db === -4
+    && EPISODE_DEFAULTS.audio.bgm.peak_tamer_threshold_db === undefined,
+    'ep034 把 peak_tamer_threshold_db 写在 audio 顶层,代码也读顶层;留在 bgm 下等于静默失效');
+  check('BGM 仪式动态进 DEFAULTS',
+    EPISODE_DEFAULTS.audio.bgm.ritual_swell_db === 0
+    && EPISODE_DEFAULTS.audio.bgm.ritual_flash_boost_db === 0,
+    '新集 BGM 默认不是 0/0 ⇒ 会重新抬快闪/书名段；新标准是全程平稳');
+  check('字幕默认中文单语',
+    EPISODE_DEFAULTS.subtitle.bilingual === false,
+    'ep033/034 是中文单语;默认 true 会让新集无声卡在双语待译');
+  check('封面标准品牌帧 6.5s',
+    EPISODE_DEFAULTS.publish.cover_frames.vertical.at === 6.5
+    && EPISODE_DEFAULTS.publish.cover_frames.horizontal.at === 6.5,
+    'ep033/034 封面都取 6.5s;默认 null 会让批量出片卡在人工选帧');
+  check('发布标签四词 + 书名压轴',
+    JSON.stringify(EPISODE_DEFAULTS.publish.tags_classify)
+      === JSON.stringify(['读书分享', '文字共鸣', '文学', '情感共鸣'])
+    && EPISODE_DEFAULTS.publish.tags_exp.length === 0,
+    '旧三词/作者名话题已在 2026-10-24 退役');
 }
 
 // ── 3. 开场白字:推导兜底必须在,且是"画面字 = 旁白字" ──────────────────
@@ -136,25 +197,26 @@ const def = defaultEpisode('ep999', '标题占位');
     '又退回单一 subtitleFrom 标量 ⇒ 没法只屏蔽大字那几秒');
   check('commands.mjs 有字幕屏蔽窗口的唯一口径函数',
     CLI.includes('function subtitleSuppressWindows('));
-  check('屏蔽窗口只含三段(钩子白字/栏目语/书名开窗)',
-    /subtitleSuppressWindows[\s\S]{0,1200}?\[hookFrom, hookFrom \+ hookHold\][\s\S]{0,200}?sloganFrom \+ layout\.sloganS[\s\S]{0,200}?wordFrom \+ layout\.wordS/.test(CLI)
-      && CLI.includes('const hookFrom = 0; // 钩子先行:白字从 0s 画起'),
-    '屏蔽范围被改宽 ⇒ 钩子旁白又会全程没字幕(ep017/018/019 实案)');
+  check('屏蔽窗口 = 报名段(栏目语→书名 cue 结束),不含旧钩子白字',
+    CLI.includes('const signupEnd = Math.max(')
+      && CLI.includes('windows.push([layout.leadS, signupEnd])')
+      && !CLI.includes('const hookFrom = 0; // 钩子先行:白字从 0s 画起'),
+    '屏蔽范围改成整个片头或只盖栏目语 ⇒ 报名段书名会露出底边字幕/或正文钩子被误伤');
   check('cmdSubtitle 传的是窗口而不是整个片头',
     !CLI.includes('subtitleFrom: introHeadS') && CLI.includes('suppress,'),
     'subtitleFrom: introHeadS = 一刀切整个开场');
 
-  // ── 4b. 开场统一钩子先行(2026-10-24 定版):合成层只走一条路 ──
+  // ── 4b. 开场只此一套:报名段先行(2026-10-26 ep033/034 定版)──
   check('开场只此一套:报名先行分支(book_emotion_intro)已删',
     !CLI.includes('book_emotion_intro'),
     '报名先行分支复活 ⇒ 又出现两套开场范式');
   check('显式关快闪时不要求书封(intro_flash:false 可用)',
     CLI.includes('flashWanted && realCovers.length < 2'),
     '关掉快闪的集仍被书封硬门槛拦住');
-  check('钩子白字从 0s 画(钩子先行)',
-    CLI.includes('const hookFrom = 0; // 钩子先行,白字从 0s 起')
-      && CLI.includes('between(t,${hookFrom.toFixed(2)}'),
-    '白字不从 0s 起 ⇒ 钩子先行被破坏');
+  check('正文钩子按报名段之后解析(与 script 共用 bookLabelHookCues)',
+    CLI.includes('bookLabelHookCues(episode, voiceTiming')
+      && CLI.includes('signupFirst'),
+    'check 又按"钩子=前两句"算 ⇒ 报名段会被误报成钩子慢');
 }
 
 // ── 5. 切句边界:全局最优分配(不再是逐边界掷硬币)────────────────────
@@ -204,7 +266,7 @@ const def = defaultEpisode('ep999', '标题占位');
 {
   const first = defaultEpisode('example-a', '示例');
   first.duration_s = 80;
-  first.subtitle.bilingual = false;
+  first.subtitle.bilingual = true;
   const next = defaultEpisode('example-b', '示例');
   check('本集覆盖不污染后续新集默认', next.duration_s === EPISODE_DEFAULTS.duration_s && next.subtitle.bilingual === EPISODE_DEFAULTS.subtitle.bilingual);
   check('图片预算独立于段数', deriveBudget({ ...next, beats: 3 }).images === EPISODE_DEFAULTS.visual.images);

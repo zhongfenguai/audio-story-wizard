@@ -3,6 +3,7 @@
  * 所有错误都以异常抛出 —— "错误写成断言"而不是写在散文里。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { run, ttsPython, EPISODE_DEFAULTS } from './project.mjs';
 
@@ -34,8 +35,38 @@ export function ffmpegBin() {
   );
 }
 
+// ---------------------------------------------------------------- 线程上限
+//
+// ffmpeg/x264 默认吃满全部核心 —— 渲染期间风扇拉满、机器没法干别的(2026-10-24
+// ep033 实测:一遍终编把所有核打满 ~81s)。默认留 2 核给系统;
+// GLM_FFMPEG_THREADS=N 覆盖,=0 不设限(赶时间出母片可用)。
+export function ffmpegThreads() {
+  const env = Number(process.env.GLM_FFMPEG_THREADS);
+  if (Number.isFinite(env)) return env > 0 ? Math.floor(env) : 0;
+  return Math.max(2, os.cpus().length - 2);
+}
+
+/** 全局滤镜线程参数(简单/复杂滤镜图共用,位置不限)。 */
+function filterThreadArgs() {
+  const n = ffmpegThreads();
+  return n > 0 ? ['-filter_threads', String(n), '-filter_complex_threads', String(n)] : [];
+}
+
+/** `-threads N`:编码趟贴输出文件(输出选项),解码/分析趟贴 -i(输入选项)。 */
+function threadArgs() {
+  const n = ffmpegThreads();
+  return n > 0 ? ['-threads', String(n)] : [];
+}
+
 export function ffmpeg(args) {
-  const result = run(ffmpegBin(), ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
+  const threads = threadArgs();
+  const head = ['-hide_banner', '-loglevel', 'error', '-y', ...filterThreadArgs()];
+  // 末参是输出文件(全部编码调用都是这个形态)时把 -threads 贴过去;
+  // 末参是 `-` 的分析趟(frame-cover 的 signalstats)只加滤镜线程,不硬塞输出选项。
+  const argv = threads.length && args.at(-1) !== '-'
+    ? [...head, ...args.slice(0, -1), ...threads, args.at(-1)]
+    : [...head, ...args];
+  const result = run(ffmpegBin(), argv);
   if (!result.ok) {
     throw new Error(`ffmpeg 失败:${(result.stderr || result.error || '').split('\n').slice(-4).join(' ')}`);
   }
@@ -53,7 +84,7 @@ export function ffmpeg(args) {
  *    真值是 0.239s(塌陷) vs 0.612s(正常),只有取**跨边界的静音段全长**才看得见。
  */
 export function scanSilences(file, { noiseDb = -38, minDur = 0.12 } = {}) {
-  const r = run(ffmpegBin(), ['-hide_banner', '-i', file,
+  const r = run(ffmpegBin(), [...threadArgs(), '-hide_banner', '-i', file,
     '-af', `silencedetect=noise=${noiseDb}dB:d=${minDur}`, '-f', 'null', '-']);
   const text = `${r.stdout || ''}\n${r.stderr || ''}`;
   const starts = [...text.matchAll(/silence_start:\s*(-?[\d.]+)/g)].map((m) => Number(m[1]));
@@ -128,9 +159,10 @@ export function probe(file) {
  */
 export function measureBandLevel(file, start, dur, lo = 300, hi = 3000) {
   try {
+    // -vn:只测音频频段电平,不连带解码视频窗 —— check 对成片逐段 BGM 都开一个这样的进程
     const r = run(ffmpegBin(), [
-      '-hide_banner', '-ss', String(Math.max(0, start)), '-t', String(Math.max(0.2, dur)),
-      '-i', file, '-af', `highpass=f=${lo},lowpass=f=${hi},volumedetect`, '-f', 'null', '-',
+      ...threadArgs(), '-hide_banner', '-ss', String(Math.max(0, start)), '-t', String(Math.max(0.2, dur)),
+      '-i', file, '-vn', '-af', `highpass=f=${lo},lowpass=f=${hi},volumedetect`, '-f', 'null', '-',
     ]);
     const m = `${r.stdout}\n${r.stderr}`.match(/mean_volume:\s*(-?[\d.]+)\s*dB/);
     return m ? Number(m[1]) : null;
@@ -139,12 +171,8 @@ export function measureBandLevel(file, start, dur, lo = 300, hi = 3000) {
   }
 }
 
-/** 实测响度 —— 渲染管线的预混值不被信任,只认成片实测。 */
-export function measureLoudness(file, extraFilter = '') {
-  const result = run(ffmpegBin(), [
-    '-hide_banner', '-i', file, '-af', `${extraFilter}loudnorm=print_format=json`, '-f', 'null', '-',
-  ]);
-  const text = `${result.stdout}\n${result.stderr}`;
+/** loudnorm JSON 解析 —— measureLoudness 与 analyzeAv(合并趟)共用同一份口径。 */
+function loudnessFromText(text) {
   const match = text.match(/\{[\s\S]*"input_i"[\s\S]*\}/);
   if (!match) return null;
   try {
@@ -153,10 +181,22 @@ export function measureLoudness(file, extraFilter = '') {
       input_i: Number(json.input_i),
       input_tp: Number(json.input_tp),
       input_lra: Number(json.input_lra),
+      input_thresh: Number(json.input_thresh),   // 两遍式 linear=true 需要 measured_thresh
+      target_i: Number(json.target_i),
     };
   } catch {
     return null;
   }
+}
+
+/** 实测响度 —— 渲染管线的预混值不被信任,只认成片实测。 */
+export function measureLoudness(file, extraFilter = '') {
+  // -vn:只测响度,不连带解码视频流(check 对成片、render 对母片都调它,视频解码是纯浪费)
+  const result = run(ffmpegBin(), [
+    ...threadArgs(), '-hide_banner', '-i', file, '-vn',
+    '-af', `${extraFilter}loudnorm=print_format=json`, '-f', 'null', '-',
+  ]);
+  return loudnessFromText(`${result.stdout}\n${result.stderr}`);
 }
 
 // ------------------------------------------------------------------ 时间
@@ -191,13 +231,8 @@ export function assTime(seconds) {
  * ⚠️ 已知边界:纯色/极平滑的画面即使做了缩放也几乎不产生像素变化,会被判为静止。
  * 所以判据用**冻结占比**而不是"有没有冻结",阈值取 0.7。
  */
-export function freezeStats(file, noiseDb = -60, minDur = 0.3) {
-  const result = run(ffmpegBin(), [
-    '-hide_banner', '-i', file,
-    '-vf', `freezedetect=n=${noiseDb}dB:d=${minDur}`,
-    '-map', '0:v', '-f', 'null', '-',
-  ]);
-  const text = `${result.stdout}\n${result.stderr}`;
+/** 冻帧统计解析 —— freezeStats 与 analyzeAv(合并趟)共用同一份口径。 */
+function freezeFromText(text, file) {
   const num = (re) => [...text.matchAll(re)].map((m) => Number(m[1]));
   const starts = num(/freeze_start:\s*([\d.]+)/g);
   const durations = num(/freeze_duration:\s*([\d.]+)/g);
@@ -212,6 +247,37 @@ export function freezeStats(file, noiseDb = -60, minDur = 0.3) {
   //    若它长到十几秒 ⇒ 视频流被截断(容器时长来自音频,画面早没了,播放器冻在最后一帧)。
   //    ep017 实测:934 帧/31.1s 的视频 + 97.4s 的容器 ⇒ tail 66.3s / 71%。
   return { frozen_s: Number(total.toFixed(2)), events: starts.length, tail_s: Number(tailS.toFixed(2)) };
+}
+
+export function freezeStats(file, noiseDb = -60, minDur = 0.3) {
+  const result = run(ffmpegBin(), [
+    ...threadArgs(), '-hide_banner', '-i', file,
+    '-vf', `freezedetect=n=${noiseDb}dB:d=${minDur}`,
+    '-map', '0:v', '-f', 'null', '-',
+  ]);
+  return freezeFromText(`${result.stdout}${result.stderr}`, file);
+}
+
+/**
+ * 成片的「响度 + 冻帧」合并测量(2026-10-24):`glm check` 原来对同一份成片先后跑
+ * 两遍全解码(loudnorm 一遍、freezedetect 一遍),两遍只差一个滤镜。一条命令同时挂
+ * `-af loudnorm` 与 `-vf freezedetect`,一遍全片解码出两个数,check 的解码趟减半。
+ * 无音轨等场景 `-af` 会拖垮整条命令、连冻帧数据一起丢 —— 此时退回 freezeStats 单测视频。
+ */
+export function analyzeAv(file, { noiseDb = -60, minDur = 0.3 } = {}) {
+  const result = run(ffmpegBin(), [
+    ...threadArgs(), '-hide_banner', '-i', file,
+    '-vf', `freezedetect=n=${noiseDb}dB:d=${minDur}`,
+    '-af', 'loudnorm=print_format=json',
+    '-f', 'null', '-',
+  ]);
+  const text = `${result.stdout}${result.stderr}`;
+  const loudness = loudnessFromText(text);
+  const freeze = freezeFromText(text, file);
+  if (!loudness && freeze.events === 0) {
+    return { loudness: null, freeze: freezeStats(file, noiseDb, minDur) };
+  }
+  return { loudness, freeze };
 }
 
 function videoDuration(file) {
@@ -452,20 +518,11 @@ export const WATERMARK_STYLE = {
 };
 
 /**
- * 书封卡片形态 —— **开场快闪 / 本集书识别段 / 发布封面共用一份**。
+ * 书封卡片形态 —— **仅 `cover_style: book` 的存量封面**继续使用。
  *
- * 出处:对标「对标账号E」逐帧实测(2026-10-04 22:10)——「居中卡片(约屏宽 50%)+ 底层同一张
- * 书封放大虚化,封面之上不叠任何字」。开场把它实现成 `cmdAssemble` 里的两段(快闪 / 识别段);
- * 发布封面(`cover.mjs` 的 book 版式)必须**同构** —— 封面和片子第一眼得是同一个视觉。
- *
- * 🔴 前两个数是**比例**,不是像素 —— 换画布必须按比例走:
- *   - `widthRatio` 本身就是比例(开场 `cardW = cw × 0.52`);
- *   - `blurSigmaRatio` = 24/720:开场在 **720×1280** 画布上取 `sigma=24`,封面竖版 1080 宽
- *     → 36、横版 1440 宽 → 48。写死 24 会让大画布上"糊不够",两张封面看着不是一套。
- *   - 压暗/降饱和是**观感值**,与画布大小无关,直接照搬。
- *
- * 谁要用这套形态就 import 这里,不许再写字面量 0.52 / 24 / -0.10 / 0.85
- * (`tests/test_doc_sync.py::TestCoverCardSingleSource` 判红)。
+ * 开场快闪/识别段自 2026-10-24 起改为**全屏出血**书封(见 commands.mjs 的快闪段),
+ * 不再使用居中小卡片;`video-frame` 封面也直接用成片帧。这里的比例只服务旧封面模式,
+ * 保留单一出处是防止 cover.mjs 再抄一份字面量。
  */
 export const BOOK_CARD = {
   widthRatio: 0.52,          // 卡片宽 / 画布宽(开场实测口径)
@@ -539,7 +596,7 @@ export function buildAss(cues, opts = {}) {
   // ⚠️ 兜底:句窗/字数 < 目标速度时(短句)退回均分 —— 否则 nChars × perChar 超出句窗,
   //    最后一个字要等到句子显示结束后才出现(= 那几个字永远不显示)。
   const progressiveCharS = Math.max(0, Number(opts.progressiveCharS ?? 0.09));
-  const progressiveFadeMs = Math.max(0, Math.round(Number(opts.progressiveFadeMs ?? 90)));
+  const progressiveFadeMs = Math.max(0, Math.round(Number(opts.progressiveFadeMs ?? EPISODE_DEFAULTS.subtitle.progressive_fade_ms)));
 
   const header = [
     '[Script Info]',
@@ -769,7 +826,7 @@ export const BOOKPLATE_FADE_S = 0.4;
 /** 读出 book-label 的报名段与正文钩子段；报名段 = 含栏目语或书名的 cue。 */
 export function bookLabelHookCues(episode, cues, options = {}) {
   const list = Array.isArray(cues) ? cues : [];
-  const slogan = String(episode?.visual?.intro_slogan || '今天分享的是').trim();
+  const slogan = String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
   const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
   const textOf = (cue) => String(cue?.zh || cue?.text || '');
   const hasBook = (text) => Boolean(bookName && text.includes(bookName));
@@ -794,8 +851,8 @@ export function bookLabelHookCues(episode, cues, options = {}) {
     if (firstBook >= 0 && firstBook <= 1) return firstBook;
     return -1;
   })();
-  // 语录稿默认无口语报名：书名只在原句钉引出行出现时，钩子 = 第 1 句断言钩
-  // （announcementEnd 记 0，下方钩子循环从头开始收集）。
+  // 语录稿报名段 = 栏目语 + 书名（不念作者），位于旁白最前；钩子 = 报名段之后第一句正文。
+  // 无报名段（ritual）时钩子从第 1 句起。
   const noAnnouncement = first < 0;
   if (first < 0 && !list.length) return { announcementEnd: 0, hookStart: 0, hookEnd: 0, hookHold: 0, hook: [] };
 
@@ -839,8 +896,9 @@ export function bookLabelHookCues(episode, cues, options = {}) {
 /** 开场布局统一量化到帧，字幕、合成和封面共用相同的时刻。 */
 /**
  * 灵活解析快闪进入时机（visual.intro_flash）：
- * 支持 'after_hook'（钩子+报名+书名说完后自动位）| 'start' | 'mention' | 纯数字（如 6.7） | false | null
- * 2026-10-24 定版：开场统一为钩子先行（classic）——钩子白字 → 报名 → 书名 → 快闪 → 定格 → 溶解进正文。
+ * 支持 'after_hook'（报名+书名说完后自动位）| 'start' | 'mention' | 纯数字（如 6.7） | false | null
+ * 2026-10-24 深夜定版：开场仪式 = 报名段（栏目语+书名）→ 书封快闪 → 识别段 → 正文钩子；
+ * `after_hook` 是历史字段名，落点仍是报名段结束，不再表示“钩子先行”。
  */
 export function parseFlashAt(visual = {}, firstMention = null) {
   if (visual.intro_cover === false || visual.intro_flash === false || visual.intro_flash === 'none') {
@@ -879,24 +937,44 @@ export function introLayout(root, episode, stem, opts = {}) {
   }
   cues = Array.isArray(cues) ? cues : [];
   const visual = episode.visual || {};
-  const slogan = String(visual.intro_slogan ?? '今天分享的是').trim();
+  const slogan = String(visual.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
   const sloganCue = slogan ? cues.find((cue) => String(cue.zh || cue.text || '').includes(slogan)) || null : null;
   const bookName = episode.book?.name || '';
   const firstMention = bookName
     ? cues.find((c) => String(c.zh || c.text || '').includes(bookName) || String(c.zh || c.text || '').includes(`《${bookName}》`))
     : null;
   const flashCfg = parseFlashAt(visual, firstMention);
-  let leadS = Number(visual.intro_lead_s) > 0 ? Number(visual.intro_lead_s)
-    : sloganCue ? Math.max(0, Number(sloganCue.start) || 0) : Math.max(0, Number(visual.intro_hook_s ?? 0));
-  const sloganS = sloganCue ? String(visual.intro_slogan_s).toLowerCase() === 'auto'
+  // 2026-10-24 深夜定版(ASR 实测对标账号A:栏目语 0-1.1s/书名 2.9-4.4s 都是**念**的,只是不给字幕):
+  // 报名段(栏目语+书名)在旁白流内,开场由旁白锚定 —— leadS 认栏目语 cue 的实际位置(在 0 即 0),
+  // intro_lead_s 只在 ritual(旁白无报名段)模式下当无声栏目卡时长。
+  let leadS = sloganCue ? Math.max(0, Number(sloganCue.start) || 0)
+    : Math.max(0, Number(visual.intro_lead_s ?? EPISODE_DEFAULTS.visual.intro_lead_s));
+  let sloganS = sloganCue ? String(visual.intro_slogan_s).toLowerCase() === 'auto'
     ? Math.max(0.3, Number(sloganCue.end) - Number(sloganCue.start)) : Math.max(0, Number(visual.intro_slogan_s ?? 1)) : 0;
-  const covers = listImages(path.join(root, 'assets', 'covers')).slice(0, 9);
+  // 2026-10-24 晚对齐对标账号A(开场四段仪式):旁白**没有**栏目语时,不再是"书名卡 0s 常驻的裸开场",
+  // 而是 无声栏目卡(intro_lead_s 秒,大字「今天分享的是」) → 书封快闪 → 识别段 → 配音整体平移 headS 进。
+  // 复用栏目语段的渲染与时间轴公式(leadS=0、sloganS=cardS),flashAt/headS 公式不动;
+  // 旁白含栏目语 = 现行进场(报名段在旁白流内);旁白无栏目语 = ritual(无声栏目卡+整体平移)。
+  let ritual = false;
+  if (!sloganCue) {
+    ritual = true;
+    leadS = 0;
+    sloganS = Math.max(0, Number(visual.intro_lead_s ?? EPISODE_DEFAULTS.visual.intro_lead_s));
+  }
+  // 2026-10-25 对齐对标账号A节奏:栏目语说完后栏目卡**多停 0.45s** 再进快闪(对标账号A:人声止于 1.1s,卡到 1.5s 才切) ——
+  // 立刻闪会显得赶。停留量可配,intro_card_linger_s。
+  const cardLingerS = Math.max(0, Number(visual.intro_card_linger_s
+    ?? EPISODE_DEFAULTS.visual.intro_card_linger_s ?? 0.45));
+  // 快闪本数可配(2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切;原 9 本/0.22s 是 ep005 时代口径,
+  // 上限 16 = 对标账号A前 5s 最多切点数的两倍兜底)。
+  const flashCovers = Math.max(2, Math.min(16, Number(visual.flash_covers ?? EPISODE_DEFAULTS.visual.flash_covers)));
+  const covers = listImages(path.join(root, 'assets', 'covers')).slice(0, flashCovers);
   const fps = Math.max(1, Number(visual.fps ?? 30));
   const onGrid = (seconds) => seconds <= 0 ? 0 : Math.max(1, Math.round(seconds * fps)) / fps;
-  const slot = onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? 0.22)));
-  const xf = onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? 0.06))));
-  const black = onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? 0))));
-  const holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? 1.3));
+  const slot = onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));
+  const xf = onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? EPISODE_DEFAULTS.visual.flash_xfade_s))));
+  const black = onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? EPISODE_DEFAULTS.visual.flash_black_s))));
+  const holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? EPISODE_DEFAULTS.visual.flash_hold_s));
   const clips = path.join(root, 'visual', 'clips');
   const hasBackdrop = ['ai', 'images'].some((dir) => listImages(path.join(root, 'visual', dir)).length)
     || (fs.existsSync(clips) && fs.readdirSync(clips).some((file) => /\.mp4$/i.test(file)));
@@ -906,10 +984,12 @@ export function introLayout(root, episode, stem, opts = {}) {
     ? slot * covers.length - xf * (covers.length - 1) + black
     : 0;
   const flashS = flashRaw > 0 ? flashRaw + holdTarget : 0;
-  const headS = sloganCue ? leadS + sloganS + wordS + flashS : 0;
-  const flashAt = flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at : leadS + sloganS + wordS;
+  const headS = (sloganCue || ritual) ? leadS + sloganS + cardLingerS + wordS + flashS : 0;
+  const flashAt = flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at
+    : leadS + sloganS + cardLingerS + wordS;
   return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue),
-    covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS, flashAt, hasFlash: flashS > 0 && covers.length > 1 };
+    covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS, flashAt, hasFlash: flashS > 0 && covers.length > 1,
+    ritual, cardLingerS };
 }
 
 /** 计算实际开场与书名卡进场；短片关闭开场时书名卡从零时刻淡入。 */

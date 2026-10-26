@@ -43,11 +43,11 @@ test('少摘抄与自撰收尾仅提醒，框架回退不能恢复旧硬门槛',
   }
 });
 
-test('mainline 提示不再用于新集（开场已统一钩子先行），book-label 不提示（ep033 模板漂移的护栏）', () => {
+test('mainline 提示不再用于新集（开场已改为报名段仪式），book-label 不提示（ep033 模板漂移的护栏）', () => {
   const text = '灯在窗边亮着，河水带走了最后一片叶子。';
   const mainline = validateScript(script([text]), mainlineEpisode, budget);
   assert.deepEqual(mainline.errors, []);
-  assert.ok(mainline.warnings.some((message) => message.includes('钩子先行')),
+  assert.ok(mainline.warnings.some((message) => message.includes('不再用于新集')),
     'mainline 无提示 ⇒ 新集又会在不知情下用旧模板与讲书稿机检口径');
   const bookLabel = validateScript(script([text]), episode, budget);
   assert.ok(!bookLabel.warnings.some((message) => message.includes('不再用于新集')));
@@ -117,8 +117,8 @@ test('语录稿报名降级为提示，原句钉是阻塞；句长/末句是提�
   ]);
   const announcedResult = validateScript(announced, ep, b);
   assert.deepEqual(announcedResult.errors, []);
-  assert.ok(announcedResult.warnings.some((message) => message.includes('钩子先行')),
-    '报名打头抢钩子位要提示');
+  assert.ok(announcedResult.warnings.some((message) => message.includes('报名段出现作者名')),
+    '报名段念作者要提示');
   const announcedAfterHook = script([
     '别人说你孤僻，说你清高。今天分享的是，作者《测试书名》。',
     '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
@@ -126,8 +126,16 @@ test('语录稿报名降级为提示，原句钉是阻塞；句长/末句是提�
   ]);
   const afterHookResult = validateScript(announcedAfterHook, ep, b);
   assert.deepEqual(afterHookResult.errors, []);
-  assert.ok(!afterHookResult.warnings.some((message) => message.includes('钩子先行')),
-    '报名放钩子后是标准结构，不提示');
+  assert.ok(!afterHookResult.warnings.some((message) => message.includes('缺报名段')),
+    '报名在节拍 1 内、顺序不强制，不提示缺段');
+  const noSignup = script([
+    '别人说你孤僻，说你清高。',
+    '「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
+    '你不是不合群，是不想陪笑。不用向谁解释。',
+  ]);
+  const noSignupResult = validateScript(noSignup, ep, b);
+  assert.ok(noSignupResult.warnings.some((message) => message.includes('缺报名段')),
+    '节拍 1 缺栏目语/书名要提示');
 });
 
 test('book-label 跨节拍找钩子，且不把“其他”和引文里的“你”算进人称', () => {
@@ -294,4 +302,77 @@ test('写作包只承接文稿结论，剔除画面选材条件', () => {
   const pack = renderPackManifest(episode, budget, notes);
   assert.match(pack, /只用于文稿、结构与发布/);
   assert.match(pack, /不构成选材判据/);
+});
+
+test('声口层判据：对抗场景首句、无时间纵深、辩护句、无生活锚各自提示（2026-10-24 立，全 warning）', () => {
+  const ep = {
+    ...episode,
+    book: { name: '测试书名', author: '作者' },
+    visual: { ...episode.visual, intro_slogan: '今天分享的是' },
+    script: { ...episode.script, template: 'book-label' },
+  };
+  const b = { ...budget, duration_s: 65, char_budget: 269 };
+
+  // 辩护者声口稿：对抗场景首句 + 无时间纵深 + 辩护句 + 无生活锚（ep033 病型的最小复现）
+  const defender = parseScript([
+    '## 旁白',
+    '### 第1段', '别人说你孤僻，说你清高。他们只是没见过，你不想陪笑的样子。',
+    '### 第2段', '书里说：「一句可核的原句。」你不是不合群，是不想陪笑。',
+    '### 第3段', '不用向谁解释。你本就值得。',
+  ].join('\n'));
+  const d = validateScript(defender, ep, b);
+  assert.ok(d.warnings.some((m) => m.includes('声口:首句是')), '对抗场景首句要提示');
+  assert.ok(d.warnings.some((m) => m.includes('时间纵深')), '缺时间纵深要提示');
+  assert.ok(d.warnings.some((m) => m.includes('辩护句')), '辩护句要提示');
+  assert.ok(d.warnings.some((m) => m.includes('生活实事锚')), '缺生活锚要提示');
+
+  // 过来人声口稿：完成时结论首句 + 时间纵深 + 叹息式规律 + 生活锚 —— 声口四条全静默
+  const elder = parseScript([
+    '## 旁白',
+    '### 第1段', '人到了一定的年纪，就开始享受一个人了。一个人吃饭，不是没有伴，是不想再陪笑。',
+    '### 第2段', '以前怕别人说自己孤僻，后来才懂，懂事的人，并没有因为懂事而过得更好。书里说：「一句可核的原句。」',
+    '### 第3段', '你不是不合群，是不想再解释。不用向谁解释。把热闹还给热闹，把自己还给自己。',
+  ].join('\n'));
+  const e = validateScript(elder, ep, b);
+  assert.ok(!e.warnings.some((m) => m.includes('声口')), '过来人声口不应触发声口提示');
+});
+
+test('发布面单一文案工件：占位提示、摘录不符 error、禁项 error、正常摘录全过（2026-10-24 立）', () => {
+  const ep = {
+    ...episode,
+    book: { name: '测试书名', author: '作者' },
+    publish: { tags_classify: ['读书分享', '文字共鸣', '文学', '情感共鸣'], tags_exp: [] },
+    script: { ...episode.script, template: 'book-label' },
+  };
+  const b = { ...budget, duration_s: 65, char_budget: 300 };
+  const head = '## 发布信息(不进旁白)';
+  const narration = [
+    '### 第1段', '人到了一定的年纪，就开始享受一个人了。一个人吃饭，不是没有伴，是不想再陪笑。',
+    '### 第2段', '书里说：「一句可核的原句。」你不是不合群，是不想再解释。',
+    '### 第3段', '不用向谁解释。把热闹还给热闹，把自己还给自己。',
+  ];
+  const goodCaption = '人到了一定的年纪，就开始享受一个人了。一个人吃饭，不是没有伴，是不想再陪笑。把热闹还给热闹，把自己还给自己。';
+  const goodTags = '读书分享 文字共鸣 文学 情感共鸣 测试书名';
+
+  // 缺文案行(骨架占位) → 只提示不阻塞
+  const placeholder = parseScript([head, '- 文案:（待摘：定稿时从旁白摘 3–5 句）', `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
+  const p = validateScript(placeholder, ep, b);
+  assert.ok(p.warnings.some((m) => m.includes('缺「文案:」行')));
+  assert.deepEqual(p.errors.filter((m) => m.includes('发布文案')), []);
+
+  // 文案句不在旁白 → error(防“发布时另写一稿”)
+  const forged = parseScript([head, '- 文案:这是一句稿子里根本不存在的自撰发布文案，写得很长用来通过字数线，但逐字对不上。', `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
+  const f = validateScript(forged, ep, b);
+  assert.ok(f.errors.some((m) => m.includes('不是旁白摘录')), '非旁白摘录要 error');
+
+  // 文案含禁项(书名号+作者名) → error
+  const banned = parseScript([head, `- 文案:人到了一定的年纪，就开始享受一个人了。一个人吃饭，不是没有伴，是不想再陪笑。作者在《测试书名》里写透了这一切，读完你就懂了。把热闹还给热闹，把自己还给自己。`, `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
+  const n = validateScript(banned, ep, b);
+  assert.ok(n.errors.some((m) => m.includes('发布文案含禁项')), '禁项要 error');
+
+  // 正常摘录 + 标签含书名 → 无发布面 error
+  const good = parseScript([head, `- 文案:${goodCaption}`, `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
+  const g = validateScript(good, ep, b);
+  assert.deepEqual(g.errors.filter((m) => m.includes('发布文案') || m.includes('标签行')), []);
+  assert.ok(!g.warnings.some((m) => m.includes('退役词')), '标签行无退役词不应提示');
 });

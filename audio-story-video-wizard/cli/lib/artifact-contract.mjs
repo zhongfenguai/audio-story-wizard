@@ -34,9 +34,38 @@ function treeFiles(dir, ancestors = new Set()) {
   const nextAncestors = new Set([...ancestors, realDir]);
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
-    const stat = fs.statSync(file);
+    // 2026-10-26：链接化后断链（池被移走/重命名）会让 statSync 抛 ENOENT，
+    // 整个指纹计算随之崩溃且没有可读原因。断链按「成员缺失」计入指纹，
+    // 让下游得到正常的 PREVIEW_BUILD_STALE，而不是一个裸 ENOENT。
+    let stat;
+    try { stat = fs.statSync(file); } catch { return [file]; }
     return stat.isDirectory() ? treeFiles(file, nextAncestors) : stat.isFile() ? [file] : [];
   });
+}
+
+/**
+ * 判断文件是否以「链接」形态存在，覆盖软链与硬链接两种。
+ * 写文件前必须先解除：链接态下就地写入会把链接目标（通常是已交付母带）一并改掉。
+ * 硬链接的 lstat 仍是普通文件，只能靠 nlink > 1 识别；但对单链接的普通文件返回 false，
+ * 所以调用方用它决定「先 unlink 再写」是安全的 —— 解除后路径独立，不影响其他文件。
+ */
+export function isLinkedFile(file) {
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) return true;
+    return fs.statSync(file).nlink > 1;
+  } catch { return false; }
+}
+
+/**
+ * 两个路径是否指向同一个 inode（软链或硬链接都算同一文件）。
+ * 用于「已经是同一份内容就别再复制一份」的判断，比 realpath 更可靠。
+ */
+export function isSameFile(a, b) {
+  try {
+    const sa = fs.statSync(a);
+    const sb = fs.statSync(b);
+    return sa.ino === sb.ino && sa.dev === sb.dev;
+  } catch { return false; }
 }
 
 /** 预览依赖包含目录成员；增删素材与修改内容都会使构建失效。 */

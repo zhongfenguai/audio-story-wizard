@@ -4,9 +4,9 @@
 
 ## 目标形态
 
-9:16 画布，实拍画面与旁白时间轴配合，中英字幕按本集配置生成。目标时长用于预算，成片长度以音频实测为准。开场统一钩子先行（2026-10-24 定版，与模板无关）：钩子白字 0s 起 → 报名（保留口语报名时）→ 书名 → 9 本书封快闪 → 识别段 → 正文，见 [开场结构](intro-template.md)。
+1080×1920 画布、3:4 内容区居中 + 上下 240px 黑边；实拍画面与旁白时间轴配合，字幕默认中文单语（双语按本集配置）。目标时长用于预算，成片长度以音频实测为准。开场只此一套（2026-10-26 ep033/ep034 定版）：**报名段（栏目卡 0–1.4s → 12 本书封快闪 0.10s/刀 + 0.2s 黑场 → 识别段书名卡 2.9s 起 + 水墨淡入 1.05s）→ 正文钩子 4.5–6.0s**，报名段念栏目语/书名但不给字幕，见 [开场结构](intro-template.md)。
 
-完成前需要文稿门 `glm script --check`、成片门 `glm check`、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测；`glm check` 不替代文稿自检。
+完成前需要文稿门 `glm script --check`、成片门 `glm check`（含 C1–C6 对标账号A对照判据）、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测；`glm check` 不替代文稿自检。
 
 ## §0 全流程命令串
 
@@ -42,6 +42,7 @@ node "$GLM_ENTRY" advance --to VOICE
 node "$GLM_ENTRY" voice
 node "$GLM_ENTRY" advance --to VISUAL --closing-status 已确认
 node "$GLM_ENTRY" visual
+# init 已按曲库随机选曲；要换曲再跑：node "$GLM_ENTRY" bgm use --random
 node "$GLM_ENTRY" status
 ~~~
 
@@ -63,8 +64,8 @@ node "$GLM_ENTRY" check
 node "$GLM_ENTRY" advance --to PREVIEW --closing-status 已确认 --note "<预览验收>"
 node "$GLM_ENTRY" advance --to FINAL_RENDER
 node "$GLM_ENTRY" render
-node "$GLM_ENTRY" cover --candidates 0.5,2,5
-# 查看候选后分别选定横竖帧；秒数按本集画面确定。
+node "$GLM_ENTRY" cover --candidates 6,6.5,8
+# 查看候选后分别选定横竖帧；默认标准位 6.5s，秒数按本集画面确定。
 node "$GLM_ENTRY" cover --at-v <竖版秒数> --at-h <横版秒数>
 node "$GLM_ENTRY" cover --check
 node "$GLM_ENTRY" feedback
@@ -118,7 +119,7 @@ run 自动执行机器可判的步骤，在尚未人工确认的 SCRIPT、VISUAL
 | 资产 | 门槛 | 缺了会怎样 |
 |---|---|---|
 | 画面素材 | 由 `visual.mode` 决定；模式、数量和候选隔离统一见 [风格与素材](style-pack.md) | status / run / assemble / check 共用 visualPlan；不足或选择不明确时停止 |
-| `assets/covers/*.jpg` 书封 | **≥2 张**,建议 9 张 | <2 张同样中止;1 张 = 快闪"切换"动作消失(变定格) |
+| `assets/covers/*.jpg` 书封 | **≥2 张**,对齐集建议 **12 张** | <2 张同样中止;1 张 = 快闪"切换"动作消失(变定格);不足 12 张 C1 会报缺段 |
 | 素材 md5 | **不许有重复** | 正文段数虚高、每段时长被摊薄 |
 
 **素材时长的硬门槛**(ep006 踩过,最容易复发)。**没有固定秒数,是算出来的:**
@@ -140,31 +141,24 @@ ep006 实例:正文 2 段(桶 3+2)→ 配额 8.9s / 13.3s;最终素材池 28.6 /
 
 字数预算由本集 duration_s ÷ 60 × wpm 计算；默认 65 秒约 269 字（±10% 约 242–296），偏差仅提醒，不阻塞。
 
-### 开场那一句的写法(决定整条片的节奏)
+### 开场那一句的写法（ep033/ep034 定版：报名仪式 → 钩子）
 
 ```
-你有没有过这样的饭局,一桌子人都在说话,你却一句都不想接。今天分享的是刘震云的[+1.3]《一句顶一万句》。
+今天分享的是。[+1.9]一句顶一万句。[+0.5]你有没有过这样的饭局，一桌子人都在说话，你却一句都不想接。
 ```
 
-`[+1.3]` 是配音脚本的语法,**同时干两件事**:
+节拍 1 = 报名段（栏目语 + 书名，**不念作者**）。`[+X]` 是配音脚本的语法，同时干两件事：
 
-1. **断句** —— 前后成两句(`今天分享的是刘震云的` / `《一句顶一万句》`)
-2. **后一句之前静音 1.3s** —— 这个静音窗就是快闪段,**覆盖** `--gap`,不是叠加
+1. **断句** —— 前后成两句（`今天分享的是。` / `一句顶一万句。`）
+2. **留白** —— 让书名念白压在识别段上；`[+1.9]` 覆盖快闪+黑场+栏目卡停留，是本集试合成实量
 
-**X 必须等于快闪实占秒数**,算法见 §9 联动表第 1 条。
+**X 必须本集实量，不能照抄上一集**。它不只跟 `flash_slot_s` 有关，还跟栏目语自身时长、TTS 分组和 `intro_card_linger_s` 有关。判据 = `glm check` 的「书名念白没压在识别段上」warning 与 C3/C4；出现就把 `[+X]` 重新量。ep033/ep034 都用 `[+1.9]`、书名起声 3.36/2.86s，落在识别段内。
 
-🔴 **X 要「本集实量」,不能照抄上一集** —— 它不只跟 `flash_slot_s` 有关,还跟**钩子段长度**有关:
-钩子段一变,栏目语那句的落点与自身时长都会动(时长随**分组**漂移),书名旁白相对快闪的落点就跟着变。
-**判据 = `glm check` 的「快闪段与旁白撞车」**(报「快闪段 A~B 与旁白撞车」时,X 就会重新量)。
-ep017 实案(2026-10-11):钩子段补一句后 `[+1.7]` 作废,书名 13.34s 落进快闪窗 12.47~13.77s,
-`[+2.2]` 后 13.92s ✓。机制与复现见 §9.1 第 37 条。
-
-> 语法只支持**句首**(标记写在句中也行,会被解析成切句点)。标记本身不进 TTS、不进 timing/srt。
-> ⚠️ 切句正则必须是 `(?=\x01)` 前瞻,写成 `(?<=\x02)` 后顾会把哨兵留在**前一句末尾**,
+> 语法只支持**句首**（标记写在句中也行，会被解析成切句点）。标记本身不进 TTS、不进 timing/srt。
+> ⚠️ 切句正则必须是 `(?=\x01)` 前瞻，写成 `(?<=\x02)` 后顾会把哨兵留在**前一句末尾**，
 > 被 TTS 读出来 —— ep006 实测句 2 凭空多 0.74s 杂音,**且不报错**。
 
-🔴 **注释只能写在第一个 `### 节拍` 之前**(2026-10-10 ep014 实测的单集事故)。
-
+🔴 **注释只能写在第一个 `### 节拍` 之前**（2026-10-10 ep014 实测的单集事故）。
 骨架自带的「预算」注释就在 `## 旁白` 之后、第一个 `### 节拍` 之前 —— **自己加的注释只能放这个位置**。
 把注释写进节拍段内,会被 `cli/lib/text.mjs::plainText()` 当成旁白:旧实现只剥 markdown 装饰
 (`#`/`**`/反引号/列表符),**不剥 `<!-- -->`**。那一轮 **356 字 → 444 字 / 26 句 → 32 句 / 79.6s → 117.8s**,
@@ -176,22 +170,23 @@ ep017 实案(2026-10-11):钩子段补一句后 `[+1.7]` 作废,书名 13.34s 落
 
 **开场实测与参考**
 
-钩子永远在最前（2026-10-24 开场定版）：第一句就是断言钩；口语报名（保留时）写在钩子句之后 0–4s，不抢钩子位。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
+报名段固定在旁白最前；正文钩子从报名段之后开始（2026-10-26 定版）。正文第一句就是断言钩；报名段（保留的栏目语+书名）在它之前 0–4.4s，不抢钩子位。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
 
 | 检查 | 作用 |
 |---|---|
-| 第 2 句起声与5s完播线（classic） | 观察重要信息是否过晚，仅作提醒；首句和转折由本集内容决定 |
+| C4 钩子起声 4.5–6.0s（对标账号A 4.9s） | 现行开场仪式的硬带；出带即 warning |
+| C3 书名卡进场 ≤4.5s | 报名段留白/快闪/识别段的总预算 |
+| 第 2 句起声与 5s 完播线（旧钩子先行） | 仅对无报名段的旧范式；现行不套 |
 | 最强句的位置 | 人工审阅，开场尽快给出牵引力，不强制固定句式 |
-| `hook_hold_s` 与钩子实测时长 | 取第一句断言钩的实测时长；变化后重新测量 |
 | 钩子占比 | 仅统计，不设置百分比及格区间 |
 
-首句必须试合成实测，不能由字数推算保证秒数。旧模式曾用1.788秒作参考，但当前间隔来自统一计划、pace与显式留白，不是所有分集共用0.212秒。
+正文首句必须试合成实测，不能由字数推算保证秒数。旧钩子先行模式曾用 1.788 秒作参考，但当前间隔来自统一计划、pace 与显式留白，不是所有分集共用 0.212 秒。
 
-改第一句断言钩后，重新测量钩子起声与白字时长；改首句、句序或标点后，重新测量钩子段、栏目语与书名留白 `[+X]`，检查快闪段与旁白是否撞车。改正文长度不需要为了钩子占比补句。画面、音色和时长仍沿用本集已确认的配置。
+改正文首句后，重新测量钩子起声与白字时长（旧范式）；改首句、句序或标点后，重新测量报名段、栏目语与书名留白 `[+X]`，检查书名念白是否仍在识别段内。改正文长度不需要为了钩子占比补句。画面、音色和时长仍沿用本集已确认的配置。
 
 **文案参考：开场具体锚。**
 
-`glm script --check` 对 `classic` 扫**栏目语之前**的所有句，一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning；`book-label` 只检查**第一句断言钩**长度（≤20 字），不要求数字或书名当锚（高情绪断言即可）。`glm check` 是成片门，不替代文稿自检。
+`glm script --check` 对 `classic` 扫**栏目语之前**的所有句，一个数字/时间(「十七年」「四十岁」)或书名都没有就报 warning；`book-label` 只检查**正文第一句断言钩**长度（≤20 字），不要求数字或书名当锚（高情绪断言即可）。`glm check` 是成片门，不替代文稿自检。
 
 依据是三条外部证据同指的一件事 —— **开场要"具体",不能抽象**:
 外部短视频方法不能直接作为本频道实测结论；场景、反常问题和原句都可试用，证据边界与实测方法见 `references/opening-hooks.md`。
@@ -506,7 +501,7 @@ Chrome 会话报 `SESSION`（Apple Events 不可用）时，不改用 GUI 自动
 glm subtitle
 ```
 
-出 `subtitles/*.ass`(中文自动重切)+ `*.en.json`(英文对照,缺了会出 `*.en.todo.md` 待译清单)。
+出 `subtitles/*.ass`(中文自动重切)。默认 `subtitle.bilingual: false`（ep033/ep034 中文单语）；需要双语时在 yaml 显式打开，并补 `*.en.json`（缺了会出 `*.en.todo.md` 待译清单）。
 
 ### 烧进画面前的标点剥离(`stripCuePunct`,唯一口径)
 
@@ -600,7 +595,7 @@ VoiceStudio 的 `audio/*.timing.json` 按处理后的实际 PCM 样本数记录�
 glm assemble
 ```
 
-### 快闪段的三条音轨(术语:叫"音轨/声部",**不叫"层"**)
+### 快闪音效（ep033+ 单轨；旧三声部仅历史）
 
 > 同一时刻**同时响**的独立声音叫音轨。"层"会被听成"两个版本叠在一起",
 > 而事实是多条轨 `amix` 合成**一条**,视频里始终只有一条声音。
@@ -611,16 +606,27 @@ glm assemble
 | `sfx.tick` | **点(hit)** | 每切一本的机械咔哒,9 本 9 枪 | `camera-click-1434`,vol 2.0 |
 | `sfx.card` | **落点(button)** | 识别段单声收尾"嗒" | `page-turn-single-1104` |
 
-**两条反直觉的硬约束:**
+> 🔴 **2026-10-25 起三声部范式退役(ep033+ 现行)**：高通+频谱实测对标账号A 14/14 条原片，其快闪窗音效是
+> **50–70ms/响的连续机械棘轮**(≈16–20 次/秒，非每刀一响)，无放映机底噪、无落地翻页声可辨。
+> 逐响拆解显示是同一段 ~1.6s「起转→减速→刹停」马达连拍；用户在真实上下文 AB 终选
+> **`candidates/mixkit-1434-ratchet90.wav`**（1434 最脆 25ms 切片 × 90ms 网格 ≈11 次/秒），
+> `cover_volume 0.6`（"床 RMS+15dB"对比度），`tick/card: null`，书名落点不再靠 BGM 顶起（2026-10-26 起 `ritual_swell_db` 默认 0）。
+> 这是**有意偏离**对标账号A的减速弧线（人耳判"每刀可辨、不吵"），证据与试听记录见
+> `benchmark/yixi/analysis/flash_audio_20261025/` 与 `assets/sfx/LICENSE.md`。上表三声部保留作 ep006–ep032 历史口径。
+> 打点间隔约束(第 2 条)对现行配法不再适用(连续棘轮不跟刀点)，逐刀打点若复用仍须遵守。
 
-1. **床的音量调高,你要的咔哒反而消失。** 底噪本身也是规律的"嗒嗒嗒"(16.7Hz),
-   实测 vol 1.8 时它的调制峰强度 1.00、咔哒只剩 0.26 基本听不见。降到 1.3 + 咔哒提到 2.0,
-   两层才都站得住(0.87 / 0.44)。**这一项别顺手调大。**
-2. **打点间隔 = `fSlot − xfF`,不是 `slot`。** 交叉溶解吃掉重叠,每本书视觉上只占 `slot − xfade`。
-   按 `slot` 递推 → 9 枪铺到 1.87s 而快闪只有 1.30s,**后 3 枪漏进识别段且每枪都错位,日志一声不响**。
-   验算:`k × (fSlot−xfF)/fps ≈ 快闪实占`。
+> **两条反直觉的硬约束（仅旧三声部）:**
+>
+> 1. **床的音量调高,你要的咔哒反而消失。** 底噪本身也是规律的"嗒嗒嗒"(16.7Hz),
+>    实测 vol 1.8 时它的调制峰强度 1.00、咔哒只剩 0.26 基本听不见。降到 1.3 + 咔哒提到 2.0,
+>    两层才都站得住(0.87 / 0.44)。**这一项别顺手调大。**
+> 2. **打点间隔 = `fSlot − xfF`,不是 `slot`。** 交叉溶解吃掉重叠,每本书视觉上只占 `slot − xfade`。
+>    按 `slot` 递推 → 9 枪铺到 1.87s 而快闪只有 1.30s,**后 3 枪漏进识别段且每枪都错位,日志一声不响**。
+>    验算:`k × (fSlot−xfF)/fps ≈ 快闪实占`。
 
 ### 要换快闪音效 → 先出试听包,别直接改 yaml(2026-10-09)
+
+> ⚠️ 现行 ep033+ 只有 `sfx.cover` 单轨（连续棘轮），下面三声部（床/点/落点）的电平对齐与试听包流程只适用于 ep006–ep032 旧范式。现行换音效直接做**只换音轨的 AB**（混音图独立重跑 + `-c:v copy` 封回），人耳在真实上下文终选。
 
 音效是**人耳判据**,但**听素材原声会骗人**:出厂电平参差极大(放映机 -28.4dB / 快门 -22.2dB,
 差 6dB),直接听会按"谁响"来选,而产线里每轨都有各自的 volume,响度本来就能配。
@@ -696,6 +702,12 @@ python3 scripts/sfx_audition.py <spec.json> <输出.mp3>
 
 ### BGM:单曲贯穿,不分段
 
+> **BGM 在 `glm init` 时自动随机选曲**（排除上一集同款与 gain>+15dB 垫不住的曲），并写入该曲的 `ritual_swell_db / ritual_flash_boost_db / peak_tamer_threshold_db`。要换曲再跑 `glm bgm use --random` 或 `glm bgm use <id>`；换曲会打掉旧预览。`--no-random-bgm` 保留固定默认曲（测试/指定曲目时用）。
+
+> 🔴 **2026-10-26 全库定标目标下调 1.5dB**：基准 `old-old-love` 也按新目标重新求解（名义目标 -14.1dB，基准实测约 -13.8dB）；`manifest.calibration.target_offset_db` 是单一事实源。**存量集 yaml 不自动跟随**：要统一降，逐集 `glm bgm use <id>` 再重混/重验；已验收的预览会失效。操作见 `assets/bgm/README.md` 的「全库统一调轻/调重」。
+
+> 🔴 **2026-10-26 用户裁决：BGM 全程平稳**：`ritual_swell_db` / `ritual_flash_boost_db` 默认改为 **0**；快闪/书名段不再抬 BGM。旧集 yaml 的非零值保留，重跑 `glm bgm use` 才会归零。
+
 对标《一生》**全片一首**(谱自相似 4s 窗/0.5s hop,相邻窗相似度均值 0.976、最低 0.941 ——
 真换曲会掉到 0.6 以下)。用 `piano-reflections-22.mp3` × **0.83** ≈ **-19dB** 垫底。
 分段换曲的代码能力保留着(`bgm.segments`),但**默认不用**。
@@ -703,7 +715,7 @@ python3 scripts/sfx_audition.py <spec.json> <输出.mp3>
 > ⭐ **2026-10-06 用户定稿:默认曲换为 `old-old-love-1038.mp3`(Old Old Love,乡村木吉他)**,
 > 已写入 `episode-template.yaml` 与 `LICENSE.md` 曲库表。原曲前 60s RMS -25.8 →
 > **文件已预增益 +1.8dB 到 -24.0**;**垫底音量同日经 ep007 两轮听感定为 `volume: 0.7` ≈ -27.1dB**
-> (ep006 的 1.0/-24dB 用户判"偏满",两轮降到 0.7 后固化进模板默认值)。
+> (ep006 的 1.0/-24dB 用户判"偏满",两轮降到 0.7)。⚠ 这是 2026-10-06 历史值；2026-10-26 全库重定标后基准曲 `old-old-love` 为 **0.84**，以 `manifest.json` 为准，模板已同步。
 > 重下原曲必须重做预增益。换曲折算仍按 `volume = 10^((-24 - 前60s RMS)/20)` 起步,再按听感调。
 
 > 🔴 **2026-10-06 修正**:垫底目标原写 -27dB,**错了 8dB**,且 RMS 基准取了全片(应取前 60s,再差 2.7dB)。
@@ -716,6 +728,8 @@ python3 scripts/sfx_audition.py <spec.json> <输出.mp3>
 > 从原 mp4 重提(`-vn -ac 2 -ar 48000`)后结论就翻了。
 
 ### 想换 BGM 怎么换(最小步骤)
+
+> ⚠ 下面第 2 条的 **-19dB 手工折算表是 2026-10-05 的旧参考**；2026-10-26 全库定标下调后，以 `manifest.json` 的 `volume/gain_db` 和 `glm bgm use <id>` 为准，别再用 -19dB 手算。
 
 1. 测**前 60s** RMS(**别测全片、别测旧副本** —— LICENSE.md 的原表就是这么错的,
    `silent-descent-614` 差 7dB;全片口径又会让 piano22 再差 2.7dB):
@@ -743,7 +757,7 @@ python3 scripts/sfx_audition.py <spec.json> <输出.mp3>
 ```yaml
 bgm:
   track: old-old-love-1038.mp3
-  volume: 1.0
+  volume: 0.84   # 2026-10-26 全库重定标后的基准曲值；ep009 当时是 1.0
   tail_devoice: [300, 3000]   # 旁白落完后切掉人声频段,保留低频厚度 + 高频空气
   tail_devoice_xf: 0.5        # 交叉溶解时长,避免频谱突变
   tail_fade_lead: 0.0         # 淡出起点 = 旁白落完(见下一节:提前退 = 退完仍剩静音)
@@ -806,7 +820,7 @@ audio:
 glm check
 ```
 
-断言:时长/分辨率/音轨/响度/真峰值/静止段/字幕越界/魔数。ep006 已加的兜底告警:
+断言:时长/分辨率/音轨/响度/真峰值/静止段/字幕越界/魔数。ep033+ 另含对标账号A对照 C1–C6：C1 开场四段缺段=error、C2 封面像素重抽 ≤8/255、C3 书名卡 ≤4.5s、C4 钩子起声 4.5–6.0s=warning、C5 与上一对齐集包装 43 键（生效值，缺键取默认）一致、C6a 绿系 ≥50% / C6b 人物 ≥3 张。ep006 起已有的兜底告警:
 
 - 快闪段与旁白撞车(改了快闪参数但没同步改 `[+X]` 会直接报)
 - 铺垫段过短(旁白第一句没说完画面就报书,像抢跑)
@@ -859,7 +873,7 @@ glm check
 
 写稿审阅统一见 [写手规则](../assets/writer-rules.md) 和 [写作与审稿](writing-and-review.md)。
 
-- 新集默认 `book-label`（语录稿）：断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾。书做封面/tag/原句钉，正文不叙事、不出现作者生平。
+- 新集默认 `book-label`（语录稿）：报名段（今天分享的是+书名）→ 断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾。书做封面/tag/原句钉，正文不叙事、不出现作者生平。
 - 语录稿不追原文占比；原句钉是必须项（1–2 句可核原句），旧模板 `mainline` 等只读兼容，不再作为新集选项。
 - 五功能保留；不要求固定拍数；时长 45–80 秒按内容定。
 - 语录稿结尾用许可/身份确认，不派行为指令；不得拼接或改写成伪引文。
@@ -870,7 +884,8 @@ glm check
 ## §8 渲染
 
 ```
-glm render        # 出母片 + 抽帧 + DELIVERY.md
+glm render        # 出母片 + 抽帧 + DELIVERY.md + 交付审核页 delivery.html
+glm deliver       # 随时重出交付审核页(成片/发布面/文稿机检/BGM/素材/封面/审核勾选)
 ```
 
 抽帧核验:
@@ -884,12 +899,12 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 
 | # | 改了什么 | 必须同步改 | 漏了会怎样 |
 |---|---|---|---|
-| 1 | `flash_slot_s` / `flash_xfade_s` | **SCRIPT.md 里的 `[+X]`**,X = `slot×9 − xf×8`(帧对齐后的实占秒) | 快闪和旁白撞车,书名在咔哒声中出口 |
-| 2 | 栏目语那句旁白 | `intro_slogan_s` 必须保持 **`auto`** | 填死秒数会和句子长度脱节,快闪起点错位 |
+| 1 | `flash_slot_s` / `flash_xfade_s` / `flash_covers` / `flash_black_s` | **SCRIPT.md 里的 `[+X]`**；现行快闪实占 = `slot×12 − xf×11 + black`（ep033/034：0.10×12 + 0.2 = 1.4s，另加栏目卡停留 0.45s） | 书名念白落在快闪/正文上;C3/C4 或书名压窗判据报警 |
+| 2 | **报名段（栏目语+书名）** 现行口径（2026-10-24 深夜 ASR 实测对标账号A后恢复） | 节拍 1 = 「今天分享的是。[+1.9]书名。[+0.5]」；栏目语/书名照念、不念作者、不给字幕；`intro_slogan_s` 保持 **`auto`** | 删掉报名段会丢“这是哪本书”的识别；填死秒数会和句子长度脱节,快闪起点错位 |
 | 3 | `body_groups` | 素材时长门槛(配额 = 段长÷份数) | 素材不够长 → 回绕重播 + 段尾黑屏 |
 | 4 | `visual.size` / `canvas` | `check` 的分辨率断言 | 成片尺寸对不上,机检报错 |
-| 5 | `hook_text`(钩子字) | = SCRIPT.md 第一句断言钩（显式配置优先，所有模板同一口径） | 画面说 A、旁白说 B |
-| 6 | 加了/换了 `sfx.tick` 素材 | 确认**衰减 <30ms**(包络峰值掉到 -20dB 的时间) | 相邻两枪重叠,又变成"咔咔咔" |
+| 5 | `hook_text`(钩子白字) | 仅旧钩子先行范式使用；现行报名先行范式不画白字，自动按旁白首句推导的兜底仍保留 | 旧集改稿后白字与旁白不同句 |
+| 6 | 加了/换了 `sfx.tick` 素材 | 确认**衰减 <30ms**(包络峰值掉到 -20dB 的时间) | 相邻两枪重叠,又变成"咔咔咔"（现行已 tick:null） |
 | 7 | ~~换书目 → 重做尾卡~~ **尾卡已整体取消(2026-10-08 用户裁决,永久)**:`audio.end_card` 不再配置,结尾 = 末帧冻帧 + BGM 淡出,不再出现「大家都在搜索」搜索卡。ep008 是最后一集有尾卡。历史:`assets/search-card.png` 曾按书目重做(ep007 串过集) | ~~成片尾卡给上一本书导流~~(已随尾卡一起消失) |
 | 8 | 换了书目 | **重抓读者声库**:`scripts/fetch_reader_comments.py <书名> --min-chars 70`,细筛后出 `epXXX/review/reader-voice/READER_VOICE.md` | 上一集的读者感悟措辞串进这一集(同 #7 尾卡串集教训) |
 | 9 | 读者素材进稿 | **不带归属语**。`glm script` 已自动拦「有人读完写道 / 还有人写 / 评论区有人…」并判 **error**;要当讲书人自己的感慨说 | ep009 v2 三处归属语连着出现 = 听感变成念评论区,被当场砍掉 |
@@ -938,16 +953,16 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 
 | 40 | 夸克 `SESSION` / Apple Events 不可用（2026-10-20 立） | ① `references/quark-material-spec.md` 的「会话阻塞：分享直连」节 ② 本文 §4 ③ `SKILL.md` 的「降级路径」 ④ `tests/test_doc_sync.py::TestMaterialProductionContract` ⑤ `tests/test_quark.py` 的 share 路径行为测试 | 下一集又把“会话不可用”当成素材源不可用，去点 GUI、读 cookie 或换图库，或者把可用的分享链接浪费掉。分享模式不适用个人网盘节点与目录别名；全量索引预算耗尽只表示未查完 |
 | 41 | 改**成片视觉包装规格**（字幕字号/描边、品牌水印、顶栏胶囊；2026-10-24 竞品复测立） | ① `cli/lib/media.mjs` 的 `TITLE_STYLE` / `WATERMARK_STYLE` / `buildAss` 的 Style 行（动态字幕 78 号 + Outline 4 无阴影、水印 64/36 号带描边——**唯一口径**，封面 `cover.mjs::buildCoverAss` 的字号/MarginV 从 TITLE_STYLE 取）② `scripts/render_bookplate.py`（胶囊几何 944/1080 × 386/1920 @y292、遮罩 `RGBA(18,22,28,124)`、1.5px 高光描边、书名 50/作者 35 @720 基准、长书名收缩保护；**黑胶转盘动效不动**）③ `commands.mjs::cmdAssemble` 的 bookplate overlay（**直接 alpha 叠，无模糊层**）+ 钩子/栏目语 drawtext `borderw=4` ④ `references/benchmark-notes.md` §三 ⑤ `review/bookplate-align-preview.png` 新旧对照 | 旧值（字幕 66 号细边、水印 34 号、胶囊 33% + gblur 毛玻璃）实为「示例账号」轻版口径；33% 深色在近白天空 ΔL<50、卡片"隐身"，毛玻璃模糊与对标账号A实片不符（实片是深色透底、无模糊）。改任何字号/透明度后必须：重跑 `assemble`（书名卡缓存按脚本内容哈希自动失效）+ **人眼看亮景与暗景各一段**（见 §10） |
+| 42 | 改**对标账号A对照六条机检 C1–C6**（2026-10-26 立，对照方案 §5-C：C1 开场四段段缺 / C2 封面重抽一致 ≤8/255 / C3 书名卡 ≤4.5s / C4 钩子起声 4.5–6.0s / C5 包装参数与前一条对齐集一致 / C6a 绿系 ≥50% + C6b 人物 ≥3 张） | ① `commands.mjs::cmdCheck`（C1/C3/C4 在 ⑥ 块、C2 在封面节、C6 在 ⑤b 色域后；生效条件：C1–C4 与 C2 ep≥33，C6 = 本集声明 `visual.color_window`）② `PACKAGING_KEYS`（`project.mjs`，C5 的包装键 allowlist——新增包装键必须进这张表）③ `greenShareVerdict`（assets.mjs）/ `peopleIndex`+`enforcePeopleQuota`（pool.mjs）④ `coverFramePixelDiff`（frame-cover.mjs）⑤ `assets/episode-template.yaml` 的 color_window/max_spread/min_people 注释 ⑥ `tests/test_alignment_checks.mjs` ⑦ 人物标注数据底座 `assets/pool/*/PEOPLE.json`（people.swift / macOS Vision 生成，人工补标写同一文件） | 六条判据与文档分叉 = `test_doc_sync` 铁律拦；新包装键不进 allowlist = C5 比对漏键；改色带不改 `GREEN_BAND` 与选料窗口两处 = 取料与机检口径漂移 |
 
 ---
 
 ## §10 机器拦不住的(必须人眼 / 人耳)
 
 1. **素材贴不贴题** —— 机器认不出"欧洲牧场放不进中国乡土"。见 §4。
-2. **咔哒听不听得见** —— 用**调制谱**验证,别用瞬态密度。混音里各层瞬态互相淹没
-   (我们的床本身 18.5/s),密度只在同床下可比,跨片对齐数字必然失真。
-   看调制频率峰:**4.3Hz = 每刀咔哒、16.7Hz = 放映机转动、1.5~2.3Hz = 人声辅音**。
-   ep006 修对后出现 **7.7 / 15.4 / 23.1Hz 的 1:2:3 谐波序列** —— 这是规律脉冲串的签名。
+2. **快闪棘轮听感** —— 现行是单轨连续棘轮「慢90」，用**真实上下文 AB**（只换音轨、`-c:v copy`）判，
+   不再用旧三声部的调制谱/密度判据。对标账号A原片是减速弧线、我方是匀速慢网格（人耳裁决的有意偏离），
+   不要拿密度数字互相换算。
 3. **书名角标有没有溢出** —— 虽然已统一走 ASS,长书名仍要抽帧看一眼。
 4. **整体节奏** —— "停顿"不是留白也不是静音,是**节奏落差**:前面狂切,到这里突然停住。
    对标全片 `silencedetect -38dB` **零静默段**(垫乐全程铺着),别去找"该在哪里留白"。
@@ -970,7 +985,7 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | 写文稿 | 人工 | 唯一必须人来的一步 |
 | 挑素材 | 人工 + 抽帧 | 机器认不出贴题与否 |
 | 抓书封 | `scripts/fetch_covers.py` | 豆瓣直链,必须带 Referer |
-| 英文字幕 | 出待译清单后人工填 `*.en.json` | — |
+| 英文字幕 | 默认关闭；需要时出待译清单后人工填 `*.en.json` | — |
 | 发布封面 | `glm cover` | 新集video-frame：从当前构建视频选横竖帧与裁切，不另调色压字；先候选，再选帧，最后检查。规格与旧模式见[发布封面](cover-design.md) |
 | 发布 | `douyin-autopublish` 半自动,见 §13 | 需用户单独点头 |
 | 分集产物清理 | `scripts/episode_cleanup.py`(默认只演练) | **发布后手工触发**,不挂定时/不自动删 —— 见 §15 |
@@ -983,7 +998,7 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 ```bash
 # 0. 从当前构建视频选封面；横竖可选不同帧，先看候选再生成正式图片。
 cd episodes/epNNN
-node ../../audio-story-video-wizard/cli/glm.mjs cover --candidates 0.5,2,5
+node ../../audio-story-video-wizard/cli/glm.mjs cover --candidates 6,6.5,8
 node ../../audio-story-video-wizard/cli/glm.mjs cover --at-v <竖版秒数> --at-h <横版秒数>
 node ../../audio-story-video-wizard/cli/glm.mjs cover --check
 # → renders/cover_vertical.jpg (1080×1440) + cover_horizontal.jpg (1440×1080)
@@ -995,7 +1010,7 @@ node serve.cjs                 # 起持久化 Chrome(CDP :9222,登录态留在 p
 node login.cjs 900             # 登录态过期时:二维码持续写入 out/qr.png,扫码即可
 node publish.cjs <video> "<描述>" \
   --tags "<用交付说明里的「标签:」行,别手拼>" \
-  --collection "示例账号·好书金句" \
+  --collection "示例账号·好书金句" \   # 对照实验期不挂合集；稳定后再决定
   --schedule "2026-10-08 18:00" \
   --cover   episodes/epNNN/renders/cover_vertical.jpg \
   --cover-h episodes/epNNN/renders/cover_horizontal.jpg
@@ -1004,23 +1019,25 @@ node do_publish.cjs            # 点「发布」并回报
 
 - 固定发布时间：视频号与抖音统一 `18:00`（`publish.channels_window` / `publish.window`，落在 17:00–20:00 时段内）；`glm init` 新集默认写入。
 
-🔴 **标签三槽框架**(2026-10-10 立,替代「每集手抄整串 tags」——那是 ep010「键只在自己 yaml」同款病灶):
-- 槽A `tags_classify` 归类大词(账号固定:好书分享/情感共鸣,不逐集动);
-- 槽B `tags_exp` 情绪/圈层实验槽(逐集可换可空,设 `[]` 即关;一次只动一个变量,判读 = 7 天藏/赞比;
-  现值 `治愈`,ep012 首试)。⚠️ 只放平台联想能命中的词(发布链路 = 两字前缀→联想点选,三档不中落纯文本 = 白挂);
-- 槽C 作者+书名**不落 yaml** —— `buildTags()`(project.mjs)从 `episode.book` 自动带出并去重;
-- 单一口径:`glm check` 判据(标签缺《书名》→ error,缺作者 → warning)、SCRIPT.md 模板、交付说明全走 `buildTags`;
-- 老格式兼容:yaml 手写整串 `publish.tags` 仍原样尊重(不重排),check 照常判书名 —— 但新集别再手写。
-- `glm run` 出的交付说明里「标签:」行 = 最终列表,publish.cjs 的 `--tags` 从那里抄。
+🔴 **标签槽位（2026-10-24 晚对齐对标账号A定版）**:
+- 槽 A `tags_classify` = **固定四词**：`读书分享 / 文字共鸣 / 文学 / 情感共鸣`，与 `autopublish/copy.cjs` 的 `DOUYIN_PINNED_TAGS` 同源；
+- 槽 B `tags_exp` = 情绪/圈层实验槽（逐集可换可空，`[]` 即关）；只放平台联想能命中的词；
+- 槽 C = **书名压轴**（`buildTags()` 从 `episode.book.name` 自动带出并去重）；**作者名不进话题**（对标 61 条 0 次）；
+- 退役词：`好书分享 / 情感疗愈 / 治愈系文字分享 / 治愈 / 文字的力量` —— 写稿期 warning，发布端剔除；
+- 单一口径：`glm check` 校验标签行 = `buildTags` 派生值且含书名；SCRIPT.md 模板、交付说明全走 `buildTags`；
+- 老格式：yaml 手写整串 `publish.tags` 仍原样尊重，但新集别手写。
 
-🔴 **标题必须含《书名》**(2026-10-10 立):publish.cjs 的第一个文本参数(30 字标题栏)
-必须把《书名》写进去 —— 书名是搜索入口,收藏用户回找本集靠搜书名;
-只进描述/标签 = 搜索流量断(ep010 教训:标题只有钩子「那句"我不想干了"…」)。
-写稿规则见 `assets/writer-rules.md` §五;`glm check` 会读 SCRIPT.md 的「标题:」行,
-缺《书名》**报错拦截**。
+> 🔴 **发布标题规则已翻转（两次，现行 = 标题《书名》，2026-10-26）**：
+> · 2026-10-10 立：标题必须含《书名》；
+> · 2026-10-24 废止 → 标题框默认留空（依据对标 61 条 `item_title` 全空，`benchmark/yixi/对标账号A标题与正文写法-2026-10-24.md`）；
+> · **2026-10-26 再翻回：标题 = 《书名》，两平台一致** —— 实现 `autopublish/copy.cjs::bookTitle` / `douyinTitle` / `channelsShortTitle`，
+>   `publish.cjs` 不再接受 spec `title` 覆盖；`publish_guard` 仍容忍 prepared 无 title（旧调用/实验臂）。
+> 现行口径：发布面单一「文案」工件（定稿从旁白摘 3–5 句、60–130 字，逐句来自旁白）；标题写《书名》；
+> 书名搜索入口由**标题 + 标签 + 封面**共同承担（标签缺书名 → error 保留）；
+> 写稿规则见 `assets/writer-rules.md` §五；ep010 教训中"书名只掉在 142 字描述里"的部分由压轴书名标签承接。
 
 🔴 **book-label = 新集默认，也是新集唯一模板**(2026-10-23 语录稿定稿):
-- 规则全文见 `assets/writer-rules.md` 与 `references/script-review-checklist.md`。默认 `script.template: book-label`（语录稿）：断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾；书做封面/tag/原句钉，正文不叙事。旧模板 `mainline`、`six-beat`、`testimony`、`object-chain` 只读兼容。
+- 规则全文见 `assets/writer-rules.md` 与 `references/script-review-checklist.md`。默认 `script.template: book-label`（语录稿）：报名段（今天分享的是+书名）→ 断言钩 → 误解三连（可选）→ 原句钉（1–2 句）→ 重新定义（2–3 次）→ 许可/身份收尾；书做封面/tag/原句钉，正文不叙事。旧模板 `mainline`、`six-beat`、`testimony`、`object-chain` 只读兼容。
 - 语录稿必须有 1–2 句可核原句钉，逐字核版本/篇目/页码；流传语不戴「」。旧模板的原文占比建议只适用于旧集回看。
 - `glm script --check` 不按拍数或人称密度拦截；机检不能证明原句真实。
 - 改稿前回退 SCRIPT 撤销下游旧确认，保留旧产物作对照；新稿人工定稿后再重建配音、字幕和预览。
@@ -1069,6 +1086,8 @@ node do_publish.cjs            # 点「发布」并回报
 
 ## §14 复盘口径(`glm feedback`,2026-10-08 按平台拆开)
 
+> 🔴 **ep007 时代诊断数据全部退役**（2 秒跳出 66.3%、完播率 1.04%、播放百分位 95.1%、新增粉丝百分位 94.4）：10-08 口径、描述 10-14 断裂前的账号。仅作历史参考，不再作为新集判据。
+
 判据不在 `commands.mjs` 里写死,统一在 **`cli/lib/metric-profiles.mjs`**,由 `episode.yaml` 的 `publish.platform` 选择。
 
 | 平台 | 核心指标 | 分母 | 达标线 | 权重排序 |
@@ -1088,7 +1107,7 @@ node do_publish.cjs            # 点「发布」并回报
 
 ```bash
 glm feedback --hours 2 --interventions 4 \
-  --metrics "play=1001,collect=8,digg=17,completion=1.04,bounce_2s=66.3"   # 也可 --metrics-file <json>
+  --metrics "play=1001,collect=8,digg=17"   # 也可 --metrics-file <json>
 glm feedback --platform xiaohongshu        # 临时覆盖 episode.yaml 的 publish.platform
 ```
 
@@ -1119,6 +1138,7 @@ python3 \
 
 # 确认清单后再执行(删除进废纸篓 ~/.Trash/glm-clean-<时间戳>/,相对路径保留,可整体捞回)
 ... episode_cleanup.py --apply                 # 清 T1 + T2
+... episode_cleanup.py --apply --candidates    # 连 T2.5(review/materials 候选/淘汰素材)一起
 ... episode_cleanup.py --apply --relink        # preview 改成指向母片的软链(省 192M,两条路径都还在)
 ... episode_cleanup.py --apply --clips         # 连 T3(进片素材等)一起 —— 等于确认这些集不再重剪
 ... episode_cleanup.py --only ep003,ep004      # 只处理点名的集(缺省=全部);配合 --clips 精确清某几集
@@ -1137,6 +1157,7 @@ python3 \
 |---|---|---|
 | T1 过程垃圾 | 候选池 `_*`、`clips_unused`/`_unused`、`renders/_diag`·`_sfx-compare`·`frames`、`filtergraph.txt`、`AB-*.mp4` | 删(无损) |
 | T2 重复副本 | `preview.mp4`(与母片 md5 相同) | 删(`--relink` 改软链) |
+| T2.5 淘汰候选 | `review/materials/{candidates,previous-candidates,rejected-by-visual-review}` | 加 `--candidates` 才动 |
 | T3 需点头 | 进片素材 `clips/`、老集 `ai/`·`images/`·`prompts.*`·`template.md`、`.cache/assemble` | 加 `--clips` 才动 |
 | T4 只报告 | `benchmarks`、`voice-auditions`、`douyin-autopublish/out/{deep,bench,bench2,backup}` | 从不删 |
 

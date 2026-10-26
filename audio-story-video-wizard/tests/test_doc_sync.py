@@ -303,28 +303,40 @@ class TestEpisodeParallelismDocumented(unittest.TestCase):
 
 
 
-class TestPublishTitleCarriesBookName(unittest.TestCase):
-    """2026-10-10 立:发布标题必须含《书名》—— 标题是搜索入口,收藏用户回找本集
-    靠的就是搜书名;ep010 标题只有钩子,书名掉进 142 字描述里,搜索流量断了。
-    (用户裁决:以前发出去的不用改,但从今往后每一集都必须带。)"""
+class TestPublishCaptionArtifact(unittest.TestCase):
+    """2026-10-24 翻转(用户裁决对齐):发布面单一「文案」工件。
 
-    def test_cmdcheck_has_the_title_judge(self):
+    规则两次翻转,现行口径(2026-10-26 用户裁决):
+    - 文案 = 旁白摘录(SCRIPT.md 发布信息「文案:」行),逐句来自旁白,不另写;
+    - 标题 = 《书名》(两平台一致;10-24 的「标题框默认留空」已废止,现由 autopublish/copy.cjs::bookTitle 派生);
+    - 书名搜索入口由标题、标签与封面共同承担(标签缺书名仍是 error)。
+    ep010 教训(书名只掉进描述里)由压轴书名标签承接。"""
+
+    def test_cmdcheck_has_the_caption_judge(self):
         cli_src = _read(CLI)
-        self.assertIn('发布标题', cli_src, 'cmdCheck 没有发布标题判据')
-        self.assertIn('《${bookName}》', cli_src,
-                      'cmdCheck 的标题判据没校验《书名》字面量(书名被改成别的方式拼?)')
-        self.assertIn('SCRIPT.md', cli_src, 'cmdCheck 的标题判据没读 SCRIPT.md 落档处')
+        self.assertIn('validateCaptionArtifact', cli_src,
+                      'cmdCheck 没走共享的文案工件判据(别在 cmdCheck 里另写一份)')
+        self.assertIn('strict: true', cli_src,
+                      'cmdCheck 的文案判据必须 strict:缺文案/占位是发布验收 error')
+        self.assertIn('SCRIPT.md', cli_src, 'cmdCheck 的文案判据没读 SCRIPT.md 落档处')
 
-    def test_writer_rules_require_book_name_in_title(self):
+    def test_caption_judge_is_shared_and_excerpts_only(self):
+        txt = _read(TEXT)
+        self.assertIn('validateCaptionArtifact', txt, '文案工件判据不在 text.mjs(与 validateScript 共用的单一事实源)')
+        self.assertIn('不是旁白摘录', txt, '「文案=旁白摘录」的防漂移断言没了')
+
+    def test_writer_rules_define_caption_artifact(self):
         rules = _read(RULES)
-        self.assertIn('标题必须含《书名》', rules,
-                      'writer-rules.md §五 没写「标题必须含《书名》」的规则')
-        self.assertIn('搜索入口', rules, 'writer-rules.md 没写规则依据(搜索入口)')
+        self.assertIn('每句逐字来自旁白', rules,
+                      'writer-rules.md §五 没写「文案每句逐字来自旁白」的规则')
+        self.assertIn('标题 = 《书名》', rules,
+                      'writer-rules.md §五 没写「标题 = 《书名》」(2026-10-26 裁决没落档)')
+        self.assertIn('搜索入口', rules, 'writer-rules.md 没写标签承担搜索入口的依据')
 
-    def test_runbook_publish_section_mentions_title_rule(self):
+    def test_runbook_publish_section_mentions_the_flip(self):
         runbook = _read(RUNBOOK)
-        self.assertIn('标题必须含《书名》', runbook,
-                      'runbook 发布段没提「标题必须含《书名》」')
+        self.assertIn('发布标题规则已翻转', runbook,
+                      'runbook 发布段没登记 2026-10-24 的标题规则翻转(原判据的废止必须留痕)')
 
 
 class TestOpeningHookEvidenceDocumented(unittest.TestCase):
@@ -682,9 +694,11 @@ class TestCoverCardSingleSource(unittest.TestCase):
                              f'{name}被抄到了 {offenders} —— 应引用 media.BOOK_CARD')
 
     def test_openings_and_cover_share_it(self):
-        """开场（快闪 + 识别段）与发布封面都要 import BOOK_CARD，一处改全动。"""
-        for f, label in ((CLI, 'commands.mjs（开场/识别段）'), (self.COVER, 'cover.mjs')):
-            self.assertIn('BOOK_CARD', _read(f), f'{label} 没引用 BOOK_CARD')
+        """旧 book 封面与 cover.mjs 共用 BOOK_CARD；开场已改全屏出血，不再用卡片。"""
+        self.assertIn('BOOK_CARD', _read(self.COVER), 'cover.mjs 没引用 BOOK_CARD（旧 book 版式会重写常量）')
+        cli = _read(CLI)
+        self.assertIn('全屏出血', cli, '开场快闪/识别段必须保持全屏出血口径')
+        self.assertNotIn('居中卡片+虚化底', cli, '开场又退回旧书封卡片形态')
 
     def test_default_style_is_frame_and_legacy_kept(self):
         text = _read(self.COVER)
@@ -796,7 +810,7 @@ class TestAccountColorBaseline(unittest.TestCase):
         """① 窗口/阈值只在 COLOR_BASELINE;判据模块必须 import 它,不许自己抄一份。"""
         p = _read(PROJECT)
         self.assertIn('export const COLOR_BASELINE', p, 'COLOR_BASELINE 不在了(色域口径唯一出处)')
-        for token in ('150, 190', 'min_value: 0.30', 'max_spread: 25', 'epoch_ep: 11'):
+        for token in ('70, 240', 'min_value: 0.28', 'max_spread: 170', 'epoch_ep: 11'):
             self.assertIn(token, p, f'COLOR_BASELINE 缺关键值 {token}')
         a = _read(ASSETS)
         self.assertIn("COLOR_BASELINE", a, 'assets.mjs 没 import COLOR_BASELINE(自己抄了一份?)')
@@ -810,11 +824,12 @@ class TestAccountColorBaseline(unittest.TestCase):
         # 反向:皮肤预设里的 grade 必须指向 gradeChain 的名字
         self.assertIn("grade: 'film-faded-teal'", p, '皮肤预设没指向青绿 grade')
 
-    def test_account_default_is_teal(self):
-        """新集默认皮肤/grade = 账号基线。老集都在自己 yaml 里显式写了 grade,不受影响。"""
+    def test_account_default_is_warm(self):
+        """新集默认皮肤/grade = ep033/ep034 暖调基线。老集都在自己 yaml 里显式写了 grade,不受影响。"""
         p = _read(PROJECT)
-        self.assertIn("skin: 'faded-film-teal'", p, 'EPISODE_DEFAULTS 默认皮肤没切到账号基线')
-        self.assertIn("grade: 'film-faded-teal'", p, 'EPISODE_DEFAULTS 默认 grade 没切到账号基线')
+        self.assertIn("skin: 'faded-film-warm'", p, 'EPISODE_DEFAULTS 默认皮肤没切到暖调基线')
+        self.assertIn("grade: 'film-faded-warm'", p, 'EPISODE_DEFAULTS 默认 grade 没切到暖调基线')
+        self.assertIn("color_window: [70, 240]", p, '账号素材窗没跟 ep033/ep034')
         self.assertNotIn("skin: 'faded-film', ...EPISODE_DEFAULTS", p,
                          'defaultEpisode 还在硬编码旧皮肤(会压过 EPISODE_DEFAULTS 的新默认)')
 
@@ -1016,6 +1031,29 @@ class TestEpisodeCleanupDocumented(unittest.TestCase):
         self.assertEqual(want.group(1), got.group(1),
                          f'台账年代常量漂了:assets.mjs={want.group(1)} '
                          f'清理脚本={got.group(1)} —— 老集裁剪口径会分叉')
+
+    def test_link_feature_keeps_content_safe(self):
+        """`--link` 链接化的三条安全护栏 —— 2026-10-26 存储治理立。
+
+        链接化把「工程自持副本」换成「池引用」,一旦判据/写法出错就是静默改内容,
+        所以这三条必须在脚本里成立:
+          ① 判据用 sha256(与 cache.mjs/materials.json 同口径),不用 md5;
+          ② 池索引用多重映射 —— 跨 pack 同名文件不能被 setdefault 丢掉,
+             否则会误报「没有可链接项」;
+          ③ 建链后复验内容,不符则回滚,不能留一个内容已变的链接。
+        """
+        src = _read(self.CLEANUP)
+        self.assertIn('def sha256_file', src, '缺少 sha256 判据(不应退回 md5)')
+        self.assertIn('sha256_file(src) == dst_sig', src, '候选比对没用 sha256')
+        self.assertIn('dict[str, list[Path]]', src,
+                      '池索引退化成单值映射 —— 跨 pack 同名文件会被静默丢弃')
+        self.assertNotIn('idx.setdefault(f.name, f)', src,
+                         '池索引用 setdefault 单值,同名跨 pack 会漏判')
+        # 建链后必须复验并回滚
+        self.assertIn('链接后内容不符，已回滚', src, '缺少替换后复验回滚')
+        # 原子替换 + 中断残留可清理
+        self.assertIn('os.replace(tmp, f)', src, '没有原子替换(可能丢文件)')
+        self.assertIn('.linktmp', src, '没有中断残留的清理路径')
 
     def test_runbook_and_skill_point_at_the_script(self):
         """④ 跑一集只读 runbook —— 不写进去,Agent 下一集不会想起来清。"""

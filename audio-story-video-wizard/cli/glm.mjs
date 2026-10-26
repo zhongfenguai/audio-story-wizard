@@ -15,10 +15,10 @@ import {
 } from './lib/project.mjs';
 import { Cache, hashInputs, sha256 } from './lib/cache.mjs';
 import {
-  cmdScript, cmdVoice, cmdVoiceAccept, cmdVisual, cmdSubtitle, cmdAssemble, cmdCheck, cmdRender, cmdFeedback, cmdCover,
+  cmdScript, cmdVoice, cmdVoiceAccept, cmdVisual, cmdSubtitle, cmdAssemble, cmdCheck, cmdRender, cmdFeedback, cmdDeliver, cmdCover,
   cmdPool, nearestPrevEpisodeDir, voiceAcceptedUnits, cmdQuark,
 } from './lib/commands.mjs';
-import { cmdBgm } from './lib/bgm.mjs';
+import { cmdBgm, pickRandomBgm, bgmConfigForTrack } from './lib/bgm.mjs';
 import { cmdRun } from './lib/pipeline.mjs';
 import { visualPlan, measureColor, colorVerdict } from './lib/assets.mjs';
 import { ffmpegBin } from './lib/media.mjs';
@@ -69,8 +69,7 @@ function cmdInit(args) {
   const dir = args.positional[0];
   if (!dir) fail('用法: glm init <项目文件夹> --title "<标题>" [--duration 65] [--host dsh]');
   const title = args.flags.title;
-  if (!title) fail('--title 必填(会写进 PROJECT_STATE.json 与 episode.yaml)');
-  const host = args.flags.host || 'dsh';
+  if (!title) fail('--title 必填(会写进 PROJECT_STATE.json 与 episode.yaml)');  const host = args.flags.host || 'dsh';
   const duration = Number(args.flags.duration ?? EPISODE_DEFAULTS.duration_s);
   if (!Number.isFinite(duration) || duration <= 0) fail('--duration 必须是大于 0 的有限数字');
   const target = path.resolve(dir);
@@ -83,10 +82,26 @@ function cmdInit(args) {
   }
 
   const episodeFile = path.join(target, 'episode.yaml');
+  let bgmChosen = null;
   if (!fs.existsSync(episodeFile)) {
     const episode = defaultEpisode(path.basename(target), String(title));
     episode.duration_s = duration;
     episode.tools.bench_root = detectBenchRoot(args.flags['bench-root']);
+    // 2026-10-25 随机 BGM 默认化：init 即选曲，并写入该曲的 ritual/peak 定标。
+    // --no-random-bgm 保留可复现的框架默认曲（测试或指定曲目时用）。
+    if (!args.flags['no-random-bgm']) {
+      try {
+        const drawn = pickRandomBgm(null);
+        if (drawn) {
+          const { patch, peak } = bgmConfigForTrack(drawn.track, episode.audio.bgm);
+          episode.audio.bgm = { ...episode.audio.bgm, ...patch };
+          episode.audio.peak_tamer_threshold_db = peak;
+          bgmChosen = drawn.track.id;
+        }
+      } catch (error) {
+        console.log(C.yellow(`  随机 BGM 跳过：${error.message}`));
+      }
+    }
     saveEpisode(target, episode);
   }
 
@@ -96,6 +111,7 @@ function cmdInit(args) {
   console.log(`  状态机     ${display(path.join(target, STATE_FILE))}`);
   console.log(`  生产参数   ${display(episodeFile)}`);
   console.log(`  预算        ${budget.duration_s}s / ${budget.char_budget} 字 ±10% / 段数参考 ${budget.beats} / 图片预算 ${budget.images} 张`);
+  if (bgmChosen) console.log(`  BGM         ${bgmChosen}（随机抽取；要换曲跑 glm bgm use --random）`);
   if (saved.tools.bench_root) {
     console.log(`  对标工具   ${saved.tools.bench_root}`);
   } else {
@@ -631,7 +647,7 @@ function printHelp() {
 
 用法: glm <命令> [参数]
 
-  init <目录> --title "<标题>" [--duration 65] [--host dsh]
+  init <目录> --title "<标题>" [--duration 65] [--host dsh] [--no-random-bgm]
                             建项目:状态机 + episode.yaml + 目录
   status                    当前阶段、硬门控、本集预算、缓存台账
   config [--json]           打印 episode.yaml 与推导预算
@@ -659,6 +675,7 @@ function printHelp() {
                                    再补到 N 条。可选缓存位于 assets/pool/<分类>/；新集默认运行 visual。
                                    本地缓存独立于夸克按需取料；取用后记录来源
                                    --exclude <文件名,...> 排除本集抽帧审查不合适的候选
+                                   --include <文件名,...> 只在名单内取料(人审联络表终审后用;色窗与人物配额仍照跑)
   quark [list|index|search|preview|fetch]
                                    夸克目录浏览、分页索引、远程预览和精确下载。
                                    --folder <FID或名称> 指定范围；--config <本机JSON> 指定节点配置。
@@ -672,8 +689,10 @@ function printHelp() {
   color  <素材.mp4|缩略图.jpg|目录>... [--json] [--strict]
                                    选材端色域实测:逐条报 色相/明度/饱和 并对着账号基线判定。
                                    图片也能测 → 下载前先拿缩略图筛掉偏色素材,别把带宽烧在废片上
-  render                           出母片 + 抽帧 + 交付说明
-  cover [--candidates 0.5,2,5]      从当前预览生成横竖候选与缩略图，仅写review
+  render                           出母片 + 抽帧 + 交付说明 + 交付审核页(delivery.html)
+  deliver                          交付审核页:成片/发布面/文稿机检/BGM/素材/封面,供人工审核
+                                   (assemble 出预览时已自动生成;此处为手动重出)
+  cover [--candidates 6,6.5,8]      从当前预览生成横竖候选与缩略图，仅写review
         [--at-v 2] [--at-h 5]      横竖独立选帧；--at可同时指定，不默认选第3秒
         [--crop-v x,y,w,h] [--crop-h x,y,w,h]  源视频归一化裁切，保持目标比例
         [--src <当前母片>]         与当前预览内容一致时才可用；不额外调色或压字
@@ -684,15 +703,18 @@ function printHelp() {
                                    [--metrics-file <json>] [--platform douyin|xiaohongshu]
                                    判据口径按 episode.yaml 的 publish.platform 切
 
-  bgm list [--safe] [--json]        垫底乐曲库:时长/重心/BPM/调性/定标 volume/授权状态
+  bgm list [--json]                垫底乐曲库:时长/重心/BPM/调性/定标 volume
   bgm show <id>                     单曲详情(含绝对路径与定标依据)
-  bgm use  <id> [--dry-run]         换曲:同时写 track 与**该曲定标过的 volume**(只换 track 会让
+  bgm use  <id> | --random [--dry-run]
+                                  换曲:同时写 track 与**该曲定标过的 volume**(只换 track 会让
                                     垫底乐比例跑偏,而 loudnorm 会把响度拉回 -14 LUFS 掩盖它)。
                                     纯音乐自动清掉 tail_devoice,免得削掉结尾中频
   bgm check                         清单自洽:文件缺失/未登记/缺定标/本集引用解析不到
-                                    ⚠ publish_safe=false 的曲目是网友上传版,只能试听
+                                    选曲机制(2026-10-24):glm bgm use --random 随机抽,排除 gain>+15dB 垫不住的曲与上一集同款
 
 常见开关:--force 强制重跑(默认命中缓存就跳过)
+环境变量:GLM_FFMPEG_THREADS=N 限制 ffmpeg 线程数(默认 = 核数-2,渲染不再占满机器;
+         =0 不设限。出母片赶时间时可临时调高)
 
 设计纪律:幂等、可重跑、带缓存;参数集中在 episode.yaml;状态只由 project_state.py 写。`);
   return 0;
@@ -754,6 +776,7 @@ const COMMANDS = {
   render: production(cmdRender),
   cover: production(cmdCover),
   feedback: production(cmdFeedback),
+  deliver: production(cmdDeliver),
 };
 
 async function main() {

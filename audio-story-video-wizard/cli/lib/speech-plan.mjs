@@ -136,8 +136,9 @@ export function buildSpeechPlan(narration, voice = {}) {
   return { ...plan, hash: createHash('sha256').update(JSON.stringify(plan)).digest('hex') };
 }
 
-/** 字幕和机检只接受与当前计划相符的样本级时间轴。 */
-export function speechTimingErrors(plan, cues) {
+/** 字幕和机检只接受与当前计划相符的样本级时间轴。
+ *  shiftS:开场仪式把时间轴整体平移(headS),首句间隔锚点随之从 0 挪到 shiftS;单元差值判据平移不变。 */
+export function speechTimingErrors(plan, cues, { shiftS = 0 } = {}) {
   if (!plan || plan.version !== 1 || plan.strategy !== 'semantic-units' || !Array.isArray(plan.units)) {
     return ['缺少有效朗读计划，请重跑 glm voice'];
   }
@@ -156,7 +157,7 @@ export function speechTimingErrors(plan, cues) {
       continue;
     }
     const start = Number(cue.start), end = Number(cue.end);
-    const previousEnd = index ? Number(cues[index - 1].end) : 0;
+    const previousEnd = index ? Number(cues[index - 1].end) : shiftS;
     const expectedGap = unit.pause_before_s / plan.pace;
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < previousEnd || end <= start
         || Math.abs(start - previousEnd - expectedGap) > 0.025) {

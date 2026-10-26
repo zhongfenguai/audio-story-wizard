@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { formErrors } = require('../../channels-autopublish/lib/form.cjs');
 
-const spec = { desc: '完整描述《示例》 #话题', shortTitle: '示例标题', schedule: '2026-10-18 21:30' };
+const spec = { desc: '完整描述 #话题', shortTitle: '示例标题', schedule: '2026-10-18 21:30' };
 const form = {
   desc: spec.desc, shortTitle: spec.shortTitle, schedule: spec.schedule, scheduleMode: '1',
   markTag: '不显示', location: '不显示位置', videoReady: true,
@@ -31,7 +31,7 @@ test('上传未就绪、按钮禁用、标题警告和可见定位不能通过�
     ['titleWarning', '标题超过16字限制', 'SHORT_TITLE_INVALID'],
     ['location', '示例城市', 'LOCATION_VISIBLE'],
     ['coverWidth', 720, 'COVER_RATIO'],
-    ['desc', '没有书名 #话题', 'BOOK_TITLE_MISSING'],
+    ['desc', '正文带书名《示例》 #话题', 'DESC_HAS_BOOK_MARK'],
     ['shortTitle', '', 'SHORT_TITLE_MISSING'],
   ]) assert.ok(formErrors({ ...form, [field]: value }, spec, { requireNoLocation: true }).includes(error));
   assert.ok(formErrors(form, { ...spec, schedule: null }).includes('IMMEDIATE_MODE_MISMATCH'));

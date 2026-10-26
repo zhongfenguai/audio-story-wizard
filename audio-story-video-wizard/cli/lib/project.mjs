@@ -51,12 +51,14 @@ export const STATE_FILE = 'PROJECT_STATE.json';
 
 /** 调色板共用的统计与存量兼容阈值；具体色域由本集配置解析。 */
 export const COLOR_BASELINE = {
-  hue: [150, 190],        // 色相窗口(HSV，°)
-  min_value: 0.30,        // 明度下限(0~1) —— 低于此整体发黑
-  sat: [0.10, 0.60],      // 饱和区间 —— 下限排除近灰，上限排除荧光
+  // 2026-10-26 账号基线切换:ep033/ep034 实测素材 = 绿 73% + 蓝,窗口 [70,240]。
+  // 旧青绿 [150,190] 只保留在 faded-film-teal 皮肤预设里,供存量集回看。
+  hue: [70, 240],         // 色相窗口(HSV，°)：绿 70–160 + 蓝 160–240
+  min_value: 0.28,        // 明度下限(0~1) —— 低于此整体发黑
+  sat: [0.10, 0.70],      // 饱和区间 —— 下限排除近灰，上限排除荧光
   value_floor: 0.08,      // 参与统计的像素明度下限(暗帧剔除)
   min_sat_for_hue: 0.10,  // 参与色相统计的像素饱和下限(近灰像素色相无意义)
-  max_spread: 25,         // 本集各素材色相最大允许跨度(°) —— 超 = 一集里混了两个场
+  max_spread: 170,        // 绿+蓝双色窗的最大跨度(°) —— ep033/034 与 C5 同口径
   epoch_ep: 11,           // 基线生效集数：ep ≥ 11 阻塞，ep < 11 是存量(已出片不回改)只提醒
 };
 
@@ -90,6 +92,62 @@ export function resolveColorBaseline(episode = null) {
     min_value: customMinValue,
     palette: paletteKey,
   };
+}
+
+/**
+ * C5 包装参数 allowlist（2026-10-26 对标账号A对照收尾,对照方案 §5-C）。
+ *
+ * 对标账号A的护城河是 **100% 恒定包装**：同账号连续两条的画布/快闪/水印/字幕/响度参数必须完全一致，
+ * 任何分叉都是「观众看得出换了制作方」的破绽。这里枚举的是**包装键**；
+ * 故意排除的是内容与制作键（bgm/sfx 曲目、voice 声口、素材量与色板、书目）——
+ * 它们逐集变化是设计使然，不是分叉。
+ */
+export const PACKAGING_KEYS = {
+  visual: [
+    'skin', 'size', 'canvas', 'content_ratio', 'motion', 'zoom', 'zoom_supersample',
+    'dissolve_s', 'intro_dissolve_s', 'montage_s', 'intro_lead_s', 'intro_slogan', 'intro_slogan_s',
+    'intro_word_s', 'intro_card_linger_s', 'intro_card_fade_s', 'flash_slot_s', 'flash_covers', 'flash_xfade_s',
+    'flash_black_s', 'flash_hold_s', 'grade', 'particles', 'particles_opacity',
+    'bookplate', 'bookplate_mode', 'grain', 'vignette', 'intro_cover', 'intro_flash',
+    'watermark', 'watermark_name', 'watermark_en', 'watermark_zh',
+  ],
+  subtitle: ['bilingual', 'max_chars', 'max_lines', 'progressive_char_s', 'progressive_fade_ms'],
+  audio: ['target_lufs', 'tail_silence_s', 'tail_s'],
+  publish: ['tags_classify'],
+};
+
+/**
+ * 按 allowlist 抽出本集的**生效包装参数**：显式配置优先，缺键取 EPISODE_DEFAULTS。
+ *
+ * 缺键不是"没有这个参数"，而是"用默认值" —— 只比显式键会让「ep033 没写 "
+ * intro_card_fade_s"、新集写了默认 1.05」这类同值配置误判成分叉(C5 假红)。
+ */
+export function packagingParams(episode = null) {
+  const out = {};
+  for (const [section, keys] of Object.entries(PACKAGING_KEYS)) {
+    const src = episode?.[section] || {};
+    const fallback = EPISODE_DEFAULTS[section] || {};
+    for (const key of keys) {
+      const value = src[key] !== undefined ? src[key] : fallback[key];
+      if (value !== undefined) out[`${section}.${key}`] = value;
+    }
+  }
+  return out;
+}
+
+/** 纯函数：两张包装参数表的差异清单（"key: a → b"），同参返回空数组。 */
+export function packagingDiff(prev = {}, curr = {}) {
+  const keys = [...new Set([...Object.keys(prev), ...Object.keys(curr)])].sort();
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return keys.filter((key) => !same(prev[key], curr[key]))
+    .map((key) => `${key}: ${JSON.stringify(prev[key] ?? null)} → ${JSON.stringify(curr[key] ?? null)}`);
+}
+
+/** 对标账号A对照 C6b:人物素材配额。声明 color_window 的集默认 3(对照方案阈值);未声明的存量集 = 0(关)。 */
+export function resolveMinPeople(episode = null) {
+  const declared = episode?.visual?.min_people;
+  if (declared !== undefined && declared !== null) return Math.max(0, Number(declared) || 0);
+  return episode?.visual?.color_window ? 3 : 0;
 }
 
 /** 本地缓存分类仅用于检索，不决定书目、色域或整集画面范围。 */
@@ -138,12 +196,21 @@ export const EPISODE_DEFAULTS = {
   // 模式与图片预算独立于文稿段数，候选不能触发自动切换。
   visual: {
     mode: 'hybrid',
-    images: 8,
-    min_image_count: 8,
-    skin: 'faded-film-teal',
-    color_palette: 'teal',
+    // ep033/ep034 定版:10 张正文摄影图 → 单镜停留 ≈5.8s,进对标账号A 4–8s 带。
+    images: 10,
+    min_image_count: 10,
+    skin: 'faded-film-warm',
+    color_palette: 'warm',
+    // 对标账号A对齐(ep033/ep034):选料窗口 = 绿 70–160 + 蓝 160–240;C6 绿系闸独立按 [70,160] 判。
+    color_window: [70, 240],
+    max_spread: 170,
+    min_people: 3,
+    // 识别段"水墨浮现"淡入(2026-10-26 对标账号A逐帧对齐:其黑场后书封 ~1.1s 缓升,字先亮画面后清)
+    intro_card_fade_s: 1.05,
     material_source: 'pool',
-    motif_pack: 'sunset',
+    motif_pack: 'river',
+    // 图片包与视频包分工(2026-10-25 显式化):glm visual 视频取 motif_pack、图片取 image_pack。
+    image_pack: 'example_pack',
     material_max_pages: 60,
     material_max_candidates: 400,
     material_max_seconds: 180,
@@ -159,17 +226,22 @@ export const EPISODE_DEFAULTS = {
     intro_dissolve_s: 1.0,
     montage_s: 'auto',
     intro_hook_s: 1.0,
-    intro_lead_s: 0,
+    // legacy(旁白含报名段)不用;ritual(旁白无报名段)时=无声栏目卡时长。
+    intro_lead_s: 1.4,
     intro_slogan: '今天分享的是',
     intro_slogan_s: 'auto',
+    // 2026-10-25 对齐对标账号A节奏:栏目语说完后栏目卡多停的呼吸时长(对标账号A人声止于 1.1s、卡到 1.5s 才切)。
+    intro_card_linger_s: 0.45,
     intro_word_s: 0,
     hook_text: [],
     hook_hold_s: null,
-    flash_slot_s: 0.22,
-    flash_xfade_s: 0.11,
-    flash_black_s: 0,
-    flash_hold_s: 1.3,
-    grade: 'film-faded-teal',
+    // 2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切 + 0.2s 黑场 + 1.8s 识别段(水墨淡入 1.05s)。
+    flash_slot_s: 0.10,
+    flash_covers: 12,
+    flash_xfade_s: 0,
+    flash_black_s: 0.2,
+    flash_hold_s: 1.8,
+    grade: 'film-faded-warm',
     particles: true,
     particles_opacity: 0.38,
     bookplate: true,
@@ -177,7 +249,7 @@ export const EPISODE_DEFAULTS = {
     grain: 3,
     vignette: 'PI/9',
     intro_cover: true,
-    intro_flash: null,
+    intro_flash: 'after_hook',
     watermark: true,
     watermark_name: '示例账号',
     watermark_en: '— SAMPLE READS BOOKS —',
@@ -185,26 +257,36 @@ export const EPISODE_DEFAULTS = {
   },
   // BGM淡出铺满留白，不额外生成纯静音尾窗。
   audio: {
-    target_lufs: -14,
+    // ep033/034 实测 -14.88 / -15.21 LUFS:目标从旧 -14 收到 -15。
+    target_lufs: -15,
+    // 末级峰值压限阈值(dBFS):BGM 增益大的集可下调(ep034 +11dB → -6.5);默认 -4。
+    peak_tamer_threshold_db: -4,
     tail_silence_s: 0,
     tail_s: 3.2,
     sfx: {
       // 片头音效默认关：riser 轰鸣会压在治愈系钢琴前奏和人声起音上(2026-10-23 ep033
       // 实案，0–2s 发闷发脏的根因)。要片头音效的集在 episode.yaml 显式配。
       intro: null,
-      cover: 'movie-projector-1441.mp3',
-      cover_volume: 1.3,
-      tick: 'camera-click-1434.mp3',
+      // ep033/034 终选:连续棘轮「慢90」铺满快闪窗(90ms 网格 ≈11 次/秒);
+      // 逐刀 tick / 落地 card 随旧三声部范式退役；书名落点不再靠 BGM 顶起（2026-10-26 起默认 0）。
+      cover: 'candidates/mixkit-1434-ratchet90.wav',
+      cover_volume: 0.6,
+      tick: null,
       tick_volume: 2.0,
-      card: 'page-turn-single-1104.mp3',
+      card: null,
       volume: 0.7,
     },
     bgm: {
       track: 'old-old-love-1038.mp3',
-      volume: 1.0,
+      // 默认曲 old-old-love 的当前定标值（manifest 0.84）；--no-random-bgm 也走这里。
+      volume: 0.84,
       // 素材级预增益(dB)：曲库里电平差最大 18dB，volume 夹在 [0.01,1] 补不回来。
       // 不要手填 —— `glm bgm use <id>` 会从 assets/bgm/manifest.json 带入定标值。
       gain_db: 0,
+      // 2026-10-26 用户裁决：BGM 全程平稳，快闪/书名段不再抬升。
+      // 旧集 ep033/034 的 8/3、5/2 保留在原 yaml；新集与 bgm use 默认 0/0，逐集可覆盖。
+      ritual_swell_db: 0,
+      ritual_flash_boost_db: 0,
       tail_devoice: [300, 3000],
       tail_devoice_xf: 0.5,
       tail_fade_lead: 0.0,
@@ -212,7 +294,8 @@ export const EPISODE_DEFAULTS = {
     },
   },
   subtitle: {
-    bilingual: true,
+    // ep033/034 成片为中文单语(EN 轨只有 Style,无 Dialogue);双语需本集显式打开。
+    bilingual: false,
     max_chars: 12,
     max_lines: 2,
     progressive_char_s: 0.09,
@@ -220,19 +303,24 @@ export const EPISODE_DEFAULTS = {
   },
   publish: {
     platform: 'douyin',
-    tags_classify: ['好书分享', '情感共鸣'],
-    tags_exp: ['治愈'],
+    // 与 autopublish/copy.cjs 的 DOUYIN_PINNED_TAGS 同源(2026-10-24 晚二次对齐):固定四词=对标账号A
+    // 61 条高频槽(读书分享 96%/文字共鸣 86%/文学 81%/情感共鸣 63%);作者名撤出话题(对标 0/61)。
+    tags_classify: ['读书分享', '文字共鸣', '文学', '情感共鸣'],
+    tags_exp: [],
     // 固定发布时段：两边统一 18:00（17:00–20:00 时段内）
     channels_window: '18:00',
     window: '18:00',
     cover_style: 'video-frame',
     cover_source: '',
-    cover_frames: { vertical:{at:null,crop:null}, horizontal:{at:null,crop:null} },
+    // ep033/034 定版:标准品牌常驻帧 = 6.5s(书名卡+水印在场、书封段已结束)。
+    // 开场参数变动后以 `cover --candidates` 打印的 bookCoverEnd 为准;落进书封段会被硬拦。
+    cover_frames: { vertical:{at:6.5,crop:null}, horizontal:{at:6.5,crop:null} },
   },
   tools: { bench_root: '' },
 };
 /**
- * 标签三槽 → 最终发布标签(2026-10-10 框架,槽位说明见 EPISODE_DEFAULTS.publish)。
+ * 标签三槽 → 最终发布标签(2026-10-10 框架,槽位说明见 EPISODE_DEFAULTS.publish;
+ * 2026-10-24 对齐对标账号A:固定四词 + 书名压轴,作者名撤出话题)。
  * 单一口径:`glm check` 判据、SCRIPT.md 模板、交付说明、发布命令示例全部经此函数,
  * 不许任何一处再手拼标签串。
  * 兼容:yaml 里手写整串 `publish.tags`(老格式/想完全自控)→ 原样返回不重排。
@@ -244,7 +332,7 @@ export function buildTags(episode) {
   const exp = p.tags_exp ?? EPISODE_DEFAULTS.publish.tags_exp;
   const book = episode?.book || {};
   return [...new Set(
-    [...(classify || []), ...(exp || []), book.author, book.name].filter(Boolean),
+    [...(classify || []), ...(exp || []), book.name].filter(Boolean),
   )];
 }
 
@@ -335,7 +423,7 @@ export function defaultEpisode(name, title) {
     book: { name: '', author: '' },
     script: { ...EPISODE_DEFAULTS.script },
     voice: { ...EPISODE_DEFAULTS.voice, sentence_overrides: [], pronunciation_overrides: [], unit_overrides: [] },
-    visual: { skin: EPISODE_DEFAULTS.visual.skin, ...EPISODE_DEFAULTS.visual, zoom: [...EPISODE_DEFAULTS.visual.zoom] },
+    visual: structuredClone(EPISODE_DEFAULTS.visual),
     // 🔴 `audio` 块此前**整个不在 defaultEpisode 里** —— `glm init` 出来的 yaml 没有 audio:,
     //    ⇒ 垫底乐(audio.bgm)/ 开场音效(audio.sfx)/ 片尾留白(audio.tail_s)全部静默失效
     //    (代码 `episode.audio?.bgm || {}` → 空 → 本片没有垫底乐,且不报错),

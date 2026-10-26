@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { defaultEpisode, saveEpisode, stateCommand, statePath } from '../cli/lib/project.mjs';
 import { previewInputs, recordPreviewBuild, previewBuildVersion, checkedPreviewVersion,
-  previouslyApprovedPreviewVersion, previewRecordPath, writeArtifactRecord } from '../cli/lib/artifact-contract.mjs';
+  previouslyApprovedPreviewVersion, previewRecordPath, writeArtifactRecord,
+  isLinkedFile, isSameFile } from '../cli/lib/artifact-contract.mjs';
+import { hashFile } from '../cli/lib/cache.mjs';
 import { cmdRender } from '../cli/lib/commands.mjs';
 
 function fixture() {
@@ -153,5 +155,86 @@ test('过期放行只认曾经机检并人工确认过的那版预览', () => {
     // 预览文件本身被替换：不再是验收过的那一版。
     fs.writeFileSync(path.join(root, 'renders', 'preview.mp4'), 'preview B');
     assert.throws(() => previouslyApprovedPreviewVersion(root, readState()), /构建输入已变化/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---------- 2026-10-26 存储治理：链接态安全 ----------
+
+test('软链与硬链都能被识别为链接态，普通文件不算', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'glm-link-'));
+  try {
+    const base = path.join(root, 'base.mp4');
+    const soft = path.join(root, 'soft.mp4');
+    const hard = path.join(root, 'hard.mp4');
+    const plain = path.join(root, 'plain.mp4');
+    fs.writeFileSync(base, 'MASTER');
+    fs.symlinkSync(base, soft);
+    fs.linkSync(base, hard);
+    fs.writeFileSync(plain, 'OTHER');
+    assert.equal(isLinkedFile(soft), true, '软链必须识别');
+    assert.equal(isLinkedFile(hard), true, '硬链必须识别');
+    assert.equal(isLinkedFile(plain), false, '普通文件不应误判');
+    // 同一 inode 判定覆盖软链与硬链
+    assert.equal(isSameFile(base, soft), true);
+    assert.equal(isSameFile(base, hard), true);
+    assert.equal(isSameFile(base, plain), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('链接态预览的 sha256 与母带一致，构建指纹不因链接化而变化', () => {
+  const root = fixture();
+  try {
+    const master = path.join(root, 'renders', 'sample.mp4');
+    const preview = path.join(root, 'renders', 'preview.mp4');
+    fs.copyFileSync(preview, master);
+    const fingerprintBefore = JSON.stringify(previewInputs(root));
+    const version = recordPreviewBuild(root, previewInputs(root));
+    // 预览改符号链接指向母带：这是清理工具的 --relink 行为
+    fs.rmSync(preview);
+    fs.symlinkSync('sample.mp4', preview);
+    assert.equal(hashFile(preview), hashFile(master), '软链后内容必须一致');
+    assert.equal(JSON.stringify(previewInputs(root)), fingerprintBefore, '输入指纹不应变化');
+    assert.equal(previewBuildVersion(root), version, '构建版本不应变化');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('硬链预览在重新合成前被解除，不会就地改写母带', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'glm-noclobber-'));
+  try {
+    const master = path.join(root, 'master.mp4');
+    const preview = path.join(root, 'preview.mp4');
+    fs.writeFileSync(master, 'MASTER-CONTENT');
+    fs.linkSync(master, preview);
+    // 模拟 assemble 的防护：是链接就先解除
+    if (isLinkedFile(preview)) fs.unlinkSync(preview);
+    // 解除后写预览，母带不受影响
+    fs.writeFileSync(preview, 'NEW-PREVIEW');
+    assert.equal(fs.readFileSync(master, 'utf8'), 'MASTER-CONTENT', '母带必须保持原样');
+    assert.equal(fs.readFileSync(preview, 'utf8'), 'NEW-PREVIEW');
+    // 反证：若不解除，就地写会污染母带
+    fs.unlinkSync(preview);
+    fs.linkSync(master, preview);
+    fs.writeFileSync(preview, 'CLOBBERED');
+    assert.equal(fs.readFileSync(master, 'utf8'), 'CLOBBERED', '这证明解除防护是必需的');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('素材断链不使指纹计算崩溃，按成员缺失判定为已变化', () => {
+  const root = fixture();
+  try {
+    const imagesDir = path.join(root, 'visual', 'images');
+    fs.mkdirSync(imagesDir, { recursive: true });
+    const poolFile = path.join(root, 'pool-source.jpg');
+    fs.writeFileSync(poolFile, 'IMGDATA');
+    const link = path.join(imagesDir, 'linked.jpg');
+    fs.symlinkSync(poolFile, link);
+    const before = previewInputs(root);
+    // 池被移走 → 断链
+    fs.rmSync(poolFile);
+    // 不应抛 ENOENT，而应把这一项记为缺失
+    const after = previewInputs(root);
+    const diff = Object.keys(after).filter((k) => before[k] !== after[k]);
+    assert.ok(diff.length > 0, '断链必须体现为指纹变化，才能让下游判过期');
+    assert.ok(diff.some((k) => k.endsWith('linked.jpg')), '变化的应是断链那一项');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

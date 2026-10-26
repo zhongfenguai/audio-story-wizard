@@ -72,10 +72,11 @@ WHITELIST_PREFIXES = [
 # 每集内部「留下」的顶层项：作品组成部分，任何档位都不动。
 KEEP_TOP = {"audio", "subtitles", "review", "writing-pack"}
 
-TIER_ORDER = ["T1", "T2", "T3", "T4"]
+TIER_ORDER = ["T1", "T2", "T2.5", "T3", "T4"]
 TIER_LABEL = {
     "T1": "过程垃圾",
     "T2": "重复副本",
+    "T2.5": "淘汰候选",
     "T3": "需点头",
     "T4": "只报告",
 }
@@ -139,6 +140,21 @@ def md5(path: Path, chunk: int = 1 << 20) -> str | None:
         return None
 
 
+def sha256_file(path: Path, chunk: int = 1 << 20) -> str | None:
+    """与 cache.mjs::hashFile、materials.json 同口径，链接化判据用它而非 md5。"""
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as fp:
+            while True:
+                b = fp.read(chunk)
+                if not b:
+                    break
+                h.update(b)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
 def whitelisted(p: Path) -> bool:
     rp = p.resolve()
     for w in WHITELIST_PREFIXES:
@@ -161,6 +177,32 @@ class Item:
         self.reason = reason
         self.action = action        # del | link
         self.pending = pending      # True = 属于「还没定版」的集，只预估不动手
+
+
+def _selected_image_files(ep_dir: Path):
+    """materials.json 里 status=selected 且落在 visual/images 下的文件。
+
+    返回 None = 没有 materials.json（老集，沿用旧 T3）；返回空 set = 有台账但当前未选图。
+    """
+    mf = ep_dir / "visual" / "materials.json"
+    if not mf.exists():
+        return None
+    try:
+        data = json.loads(mf.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    root = (ep_dir / "visual" / "images").resolve()
+    out = set()
+    for entry in data.get("assets", []):
+        if entry.get("status") != "selected" or not entry.get("file"):
+            continue
+        try:
+            path = (ep_dir / entry["file"]).resolve()
+            path.relative_to(root)
+        except (ValueError, OSError):
+            continue
+        out.add(path)
+    return out
 
 
 def scan_episode(ep_dir: Path, eps_root: Path) -> tuple[list[Item], dict, list[tuple[str, str]]]:
@@ -221,6 +263,11 @@ def scan_episode(ep_dir: Path, eps_root: Path) -> tuple[list[Item], dict, list[t
         for p in renders.glob("AB-*.mp4"):
             add("T1", p, "AB 对照片（结论已写进 episode.yaml）")
 
+    # ---------- T2.5 淘汰候选（L1；review 内部只清这几个子目录）----------
+    for rel_dir in ('review/materials/candidates', 'review/materials/previous-candidates',
+                    'review/materials/rejected-by-visual-review'):
+        add("T2.5", ep_dir / rel_dir, "候选/淘汰素材（L1，已定版后可清；需 --candidates）")
+
     # ---------- T2 重复副本 ----------
     if done and preview.exists() and not preview.is_symlink():
         if md5(preview) and md5(preview) == md5(master):
@@ -229,8 +276,24 @@ def scan_episode(ep_dir: Path, eps_root: Path) -> tuple[list[Item], dict, list[t
 
     # ---------- T3 需点头 ----------
     add("T3", ep_dir / "visual" / "clips", "进片素材（重剪才用得到；重抓 1~3 分钟/条）")
-    for p in (ep_dir / "visual" / "ai", ep_dir / "visual" / "images"):
-        add("T3", p, "老流程的 AI 生图/配图（画面一律实拍的铁律之前）")
+    add("T3", ep_dir / "visual" / "ai", "老流程的 AI 生图（画面一律实拍的铁律之前）")
+    # 🔴 visual/images 不再整目录归 T3：ep026+ 的 materials.json selected.file 直接指向这里，
+    # 整目录删掉等于删当前进片图，无法重剪（2026-10-24 存储治理方案已记该缺陷）。
+    # 有 selected 记录 → T4 只报告、永不删；没有台账的老集才沿用旧 T3。
+    images_dir = ep_dir / "visual" / "images"
+    if images_dir.exists():
+        mf = ep_dir / "visual" / "materials.json"
+        selected = _selected_image_files(ep_dir)
+        if selected:
+            skipped.append((str(rel(images_dir)),
+                            f"当前进片图 {len(selected)} 张（materials.json selected），不清理"))
+        elif ep_num >= 26 or mf.exists():
+            # ep026+ 起 visual/images 就是当前进片图（materials.json 可能缺失，见存储治理方案）；
+            # 一律保守保留，只有建账前的老集才允许 T3 清理。
+            skipped.append((str(rel(images_dir)),
+                            "新流程进片图目录（ep≥26），按保守策略不清理"))
+        else:
+            add("T3", images_dir, "老流程的 AI 生图/配图（无当前选用记录）")
     for p in (ep_dir / "visual" / "prompts.json", ep_dir / "visual" / "prompts.md",
               ep_dir / "visual" / "template.md"):
         add("T3", p, "老流程的提示词/模板（已不再使用）")
@@ -269,13 +332,138 @@ def trash(path: Path, stamp: str) -> Path:
     return dest
 
 
+# ---------------- 池内重复链接化（2026-10-26 存储治理） ----------------
+
+def pool_index() -> dict[str, list[Path]]:
+    """素材池文件名 → 候选路径列表。取自 assets/pool/*/，只索引文件。
+
+    ⚠️ 必须是多重映射：不同 pack 之间会出现同名文件（当前池内已有
+    COLOR.json / POOL.md / PEOPLE.json / CANDIDATES.txt 重名）。
+    旧实现用 setdefault 取字母序第一个，其余同名文件被静默丢弃 ——
+    当工程副本恰与「第二个」pack 的同名文件相同时，会误报「没有可链接项」。
+    """
+    idx: dict[str, list[Path]] = {}
+    pool = SKILL_ROOT / "assets" / "pool"
+    if not pool.is_dir():
+        return idx
+    for pack in sorted(pool.iterdir()):
+        if not pack.is_dir():
+            continue
+        for f in sorted(pack.iterdir()):
+            if f.is_file():
+                idx.setdefault(f.name, []).append(f)
+    return idx
+
+
+def link_candidates(eps_root: Path, only: set[str]) -> list[tuple[Path, Path, str]]:
+    """找出「与池内原件逐字节相同」的进片素材，返回 (工程内副本, 池内原件, sha256)。
+
+    只处理 visual/images 与 visual/clips。内容一致才链接，池内没有或内容不同一律跳过。
+    用 sha256 而非 md5，与 cache.mjs / materials.json 的口径一致。
+    链接化不改变 previewInputs 指纹：treeFiles/statSync 跟随链接，读到的仍同一份内容。
+    """
+    idx = pool_index()
+    if not idx:
+        return []
+    out: list[tuple[Path, Path, str]] = []
+    for ep_dir in sorted(p for p in eps_root.iterdir() if p.is_dir() and EP_RE.match(p.name)):
+        if only and ep_dir.name not in only:
+            continue
+        # 只处理已出片的集：未定版的集还会重跑 assemble，把它从「工程自持快照」
+        # 变成「池引用」会让池的改动直接波及正在迭代的集。已出片的集不再 assemble，
+        # 池依赖只影响低频率的重发路径。
+        if not (ep_dir / "renders" / f"{ep_dir.name}.mp4").exists():
+            continue
+        for sub in ("images", "clips"):
+            d = ep_dir / "visual" / sub
+            if not d.is_dir():
+                continue
+            for f in sorted(d.iterdir()):
+                if not f.is_file() or f.is_symlink():
+                    continue
+                dst_sig = sha256_file(f)
+                if not dst_sig:
+                    continue
+                # 同名候选逐个比对，取第一个内容相同者（B1：不能只看字母序第一个）
+                for src in idx.get(f.name, []):
+                    if sha256_file(src) == dst_sig:
+                        out.append((f, src, dst_sig))
+                        break
+    return out
+
+
+def run_link(eps_root: Path, only: set[str], apply: bool) -> int:
+    """把池内重复的进片素材替换成指向池原件的软链。默认 dry-run。"""
+    pairs = link_candidates(eps_root, only)
+    total = sum(du(f) for f, _, _ in pairs)
+    print("=" * 74)
+    print(f"  池内重复链接化  （{'执行' if apply else '演练 / 未改动任何文件'}）")
+    print("=" * 74)
+    if not pairs:
+        print("\n没有与素材池逐字节相同的进片素材，无需链接化。")
+        return 0
+    by_ep: dict[str, list[tuple[Path, Path, str]]] = {}
+    for f, src, sig in pairs:
+        by_ep.setdefault(f.parent.parent.parent.name, []).append((f, src, sig))
+    for ep, items in sorted(by_ep.items()):
+        size = sum(du(f) for f, _, _ in items)
+        print(f"\n  {ep}  {len(items)} 项  {human(size)}")
+        for f, src, _ in items:
+            print(f"    · {rel(f)}  →  pool/{src.parent.name}/{src.name}")
+    if not apply:
+        print(f"\n共 {len(pairs)} 项，可省 {human(total)}。加 --apply --link 执行。")
+        print("提示：链接化后这些集对池内对应文件的删除/改名变得敏感 ——")
+        print("      池内原件一旦被动，这些集的指纹会变化并需要重新 assemble 才能重发。")
+        return 0
+    failed = 0
+    for f, src, want_sig in pairs:
+        tmp = f.with_name(f.name + ".linktmp")
+        bak = f.with_name(f.name + ".linkbak")
+        try:
+            # 先建临时软链，再原子替换：直接 unlink 后 symlink，
+            # 中途失败（磁盘满/权限/相对路径异常）会把这个素材彻底丢掉。
+            tmp.unlink(missing_ok=True)
+            os.symlink(os.path.relpath(src, f.parent), tmp)
+            # B2：比对与建链之间池内原件可能被换掉，替换前再核一次内容。
+            if sha256_file(src) != want_sig:
+                tmp.unlink(missing_ok=True)
+                failed += 1
+                print(f"  ✗ {rel(f)} —— 池内原件已被改动，跳过（不链接）", file=sys.stderr)
+                continue
+            # 原副本先改名暂存而非直接覆盖，替换后复验失败可回滚。
+            bak.unlink(missing_ok=True)
+            os.rename(f, bak)
+            os.replace(tmp, f)
+            if sha256_file(f) != want_sig:
+                # 复验不符：回滚到原副本，绝不留一个内容已变的链接
+                f.unlink(missing_ok=True)
+                os.rename(bak, f)
+                failed += 1
+                print(f"  ✗ {rel(f)} —— 链接后内容不符，已回滚", file=sys.stderr)
+                continue
+            bak.unlink(missing_ok=True)
+        except Exception as e:            # noqa: BLE001 —— 单条失败不中断
+            failed += 1
+            tmp.unlink(missing_ok=True)
+            if bak.exists() and not f.exists():
+                os.rename(bak, f)
+            print(f"  ✗ {rel(f)} —— {e}", file=sys.stderr)
+    print(f"\n完成：链接化 {len(pairs) - failed} 项，释放 {human(total)}，失败 {failed} 项。")
+    print("回退：删掉这些软链，再从池内复制同名文件回来即可。")
+    print("      若目录里残留 *.linktmp / *.linkbak（中断造成），可直接删除。")
+    return 0 if failed == 0 else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="已出片集的过程垃圾清理（默认 dry-run）")
     ap.add_argument("--episodes", default=str(EPISODES_DEFAULT), help="分集根目录")
     ap.add_argument("--only", default="", help="只处理点名的集（逗号分隔，如 ep003,ep004）；缺省=全部")
     ap.add_argument("--apply", action="store_true", help="真的删（走废纸篓）")
     ap.add_argument("--clips", action="store_true", help="连 T3（进片素材等）一起")
+    ap.add_argument("--candidates", action="store_true", help="连 T2.5（review/materials 候选与淘汰素材）一起")
     ap.add_argument("--relink", action="store_true", help="删 preview 后建软链指向母片")
+    ap.add_argument("--link", action="store_true",
+                    help="只做池内重复链接化：visual/images 与 visual/clips 中与素材池逐字节相同的文件改成软链")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     args = ap.parse_args()
 
@@ -294,7 +482,11 @@ def main() -> int:
                   f"（可选：{'、'.join(sorted(present))}）", file=sys.stderr)
             return 2
 
-    tiers_on = {"T1", "T2"} | ({"T3"} if args.clips else set())
+    # --link 是独立动作（只做链接化，不参与删除分档），先分流。
+    if args.link:
+        return run_link(eps_root, only, args.apply)
+
+    tiers_on = {"T1", "T2"} | ({"T2.5"} if args.candidates else set()) | ({"T3"} if args.clips else set())
 
     all_items: list[Item] = []
     stats_rows = []

@@ -1,60 +1,21 @@
 {
  "version": 1,
- "updated": "2026-10-23",
+ "updated": "2026-10-26",
  "note": "唯一事实源。改曲目改这里的 META 再重跑 bgm_build_manifest.py；不要手改本文件（会被下一次生成覆盖）。",
  "calibration": {
   "chain": "tone → amix(normalize=0) → loudnorm(I=-14,TP=-2,LRA=11)",
   "metric": "停顿处 RMS p10 − 人声 RMS p95（16kHz 单声道）",
-  "reference": "old-old-love-1038 @ gain_db=0 / volume=1.0",
-  "target_ratio_db": -12.6,
+  "reference": "old-old-love-1038 @ gain_db=+0.0 / volume=0.84（全库目标偏移 -1.5dB）",
+  "target_ratio_db": -13.8,
+  "target_offset_db": -1.5,
   "tolerance_db": 0.3,
   "g_max_db": 29.5
  },
  "dirs": {
-  "licensed": "../sfx/",
-  "candidate": "candidates/"
+  "sfx 现役": "../sfx/",
+  "candidates": "candidates/"
  },
  "tracks": [
-  {
-   "id": "old-old-love-1038",
-   "file": "../sfx/old-old-love-1038.mp3",
-   "track_ref": "old-old-love-1038.mp3",
-   "bytes": 3425636,
-   "title": "Old Old Love",
-   "artist": "Mixkit",
-   "role": "licensed",
-   "license": "Mixkit Free License（免费商用）",
-   "publish_safe": true,
-   "dur_s": 107.0,
-   "kbps": 256,
-   "gain_db": 0.0,
-   "volume": 1.0,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.6dB（0 轮）",
-   "metrics": {
-    "centroid": 355,
-    "low_pct": 27.9,
-    "mid_pct": 71.3,
-    "high_pct": 0.8,
-    "bpm": 93.8,
-    "key": "E",
-    "mode": "major",
-    "key_conf": 0.88,
-    "onsets": 2.55,
-    "dyn_sigma": 12.3,
-    "rms120": -20.6
-   },
-   "tags": [
-    "现役",
-    "低频厚",
-    "基准"
-   ],
-   "note": "27/30 集在用的现役曲，也是全部定标的基准（gain 0 / volume 1.0 → 比例 −12.6dB）。⚠ 结尾带人声哼唱，必须配 tail_devoice: [300, 3000]。 定标备注：基准（assets/sfx 内现役曲）",
-   "tail_devoice": [
-    300,
-    3000
-   ]
-  },
   {
    "id": "01-track-in-time-piano",
    "file": "candidates/01-track-in-time-piano.mp3",
@@ -62,15 +23,11 @@
    "bytes": 4002162,
    "title": "Track in Time (钢琴版)",
    "artist": "楠楠钢琴演奏",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 250.1,
    "kbps": 128,
-   "gain_db": 11.0,
+   "gain_db": 9.2,
    "volume": 1.0,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.8dB（3 轮）",
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.2dB（3 轮）",
    "metrics": {
     "centroid": 539,
     "low_pct": 10.3,
@@ -89,7 +46,43 @@
     "极亮",
     "回忆感"
    ],
-   "note": "楠楠钢琴演奏。重心 539Hz 是库里最亮的一首，中频占 90%，垫在低沉男声下会显得\"薄\"。电平极轻（rms −25.9），要 +11dB 才垫得住 —— 靠 volume 补不回来，必须带 gain_db。",
+   "note": "楠楠钢琴演奏。重心 539Hz 是库里最亮的一首，中频占 90%，垫在低沉男声下会显得\"薄\"。电平极轻，靠 volume 补不回来，必须带 gain_db 才垫得住。",
+   "ritual_swell_db": 0,
+   "ritual_flash_boost_db": 0,
+   "peak_tamer_threshold_db": -6.5,
+   "tail_devoice": null
+  },
+  {
+   "id": "02-weiyi-piano",
+   "file": "candidates/02-weiyi-piano.mp3",
+   "track_ref": "candidates/02-weiyi-piano.mp3",
+   "bytes": 3136034,
+   "title": "唯一 (变钢琴版纯音)",
+   "artist": "纯音乐",
+   "dur_s": 196.0,
+   "kbps": 128,
+   "gain_db": 19.5,
+   "volume": 1.0,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -17.6dB（3 轮）",
+   "metrics": {
+    "centroid": 508,
+    "low_pct": 28.7,
+    "mid_pct": 70.9,
+    "high_pct": 0.4,
+    "bpm": 69.4,
+    "key": "C#",
+    "mode": "major",
+    "key_conf": 0.77,
+    "onsets": 1.73,
+    "dyn_sigma": 27.1,
+    "rms120": -28.9
+   },
+   "tags": [
+    "抒情",
+    "暖",
+    "电平不合格"
+   ],
+   "note": "rms −28.9 全库最轻，加增益后 TP 触顶、loudnorm 转压限，比例到不了当前全库目标。硬用会让垫底乐明显偏轻 —— 除非重做母带，否则别选。 定标备注：峰值因子撑不到目标比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -17.6dB（差 +3.6dB）",
    "tail_devoice": null
   },
   {
@@ -99,15 +92,11 @@
    "bytes": 1737981,
    "title": "赵逸轩《经济舱 (钢琴版)》",
    "artist": "是婉慧吖",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 108.6,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.47,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.4dB（5 轮）",
+   "volume": 0.36,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（5 轮）",
    "metrics": {
     "centroid": 458,
     "low_pct": 14.3,
@@ -136,15 +125,11 @@
    "bytes": 3760592,
    "title": "Felicity (纯音乐)",
    "artist": "666KK",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 235.0,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.46,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.5dB（4 轮）",
+   "volume": 0.38,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（4 轮）",
    "metrics": {
     "centroid": 460,
     "low_pct": 31.0,
@@ -163,7 +148,7 @@
     "抒情",
     "中速"
    ],
-   "note": "F minor，情绪偏沉，和\"示例账号\"的独白气质最接近的一首之一。volume 0.46 即可达标。",
+   "note": "F minor，情绪偏沉，和\"示例账号\"的独白气质最接近的一首之一；按当前全库目标定标。",
    "tail_devoice": null
   },
   {
@@ -173,15 +158,11 @@
    "bytes": 5155697,
    "title": "Sacred Play Secret Place",
    "artist": "Lancelot",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 322.2,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.86,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.5dB（3 轮）",
+   "volume": 0.69,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（3 轮）",
    "metrics": {
     "centroid": 339,
     "low_pct": 42.8,
@@ -200,7 +181,7 @@
     "低频厚",
     "最贴赛道"
    ],
-   "note": "重心 339Hz / 低频 43%，是全库最接近赛道实测（299Hz / 低频 59%）的一首。要\"像同赛道\"就选它 —— volume 0.86 几乎不用让。",
+   "note": "重心 339Hz / 低频 43%，是全库最接近赛道实测（299Hz / 低频 59%）的一首。要\"像同赛道\"就选它；按当前全库目标定标。",
    "tail_devoice": null
   },
   {
@@ -210,15 +191,11 @@
    "bytes": 3244011,
    "title": "Kiss At Dusk",
    "artist": "顾奈Ya",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 202.7,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.47,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.3dB（5 轮）",
+   "volume": 0.37,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（5 轮）",
    "metrics": {
     "centroid": 511,
     "low_pct": 31.2,
@@ -247,15 +224,11 @@
    "bytes": 3336804,
    "title": "起风了 (钢琴版)",
    "artist": "纯音乐",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 208.5,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.68,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.4dB（3 轮）",
+   "volume": 0.55,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（3 轮）",
    "metrics": {
     "centroid": 397,
     "low_pct": 49.7,
@@ -275,6 +248,41 @@
     "偏快"
    ],
    "note": "低频 50% / 中频 50%，是候选里频谱最平衡的一首；85 BPM 比赛道均值（52~67）快，适合情绪推进段，不适合沉静叙述。",
+   "ritual_swell_db": 0,
+   "ritual_flash_boost_db": 0,
+   "tail_devoice": null
+  },
+  {
+   "id": "08-tuikaishijie-piano",
+   "file": "candidates/08-tuikaishijie-piano.mp3",
+   "track_ref": "candidates/08-tuikaishijie-piano.mp3",
+   "bytes": 1139555,
+   "title": "推开世界的门 (钢琴版)",
+   "artist": "楠楠钢琴演奏",
+   "dur_s": 71.2,
+   "kbps": 128,
+   "gain_db": 23.9,
+   "volume": 1.0,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -19.5dB（4 轮）",
+   "metrics": {
+    "centroid": 402,
+    "low_pct": 16.8,
+    "mid_pct": 83.1,
+    "high_pct": 0.0,
+    "bpm": 58.6,
+    "key": "G#",
+    "mode": "major",
+    "key_conf": 0.77,
+    "onsets": 2.08,
+    "dyn_sigma": 8.2,
+    "rms120": -27.1
+   },
+   "tags": [
+    "纯钢琴",
+    "71s",
+    "电平不合格"
+   ],
+   "note": "只有 71.2s（65s 片刚好够，不留余量），且 rms −27.1 需极大增益仍到不了当前全库目标。唯一可用场景是短片；正式使用建议换同曲的正常电平版本。 定标备注：峰值因子撑不到目标比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -19.5dB（差 +5.5dB）",
    "tail_devoice": null
   },
   {
@@ -284,15 +292,11 @@
    "bytes": 3660530,
    "title": "追光者 (钢琴版)",
    "artist": "纯音乐",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
    "dur_s": 228.8,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 1.0,
-   "feasible": true,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -12.4dB（1 轮）",
+   "volume": 0.8,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（3 轮）",
    "metrics": {
     "centroid": 450,
     "low_pct": 17.7,
@@ -315,78 +319,40 @@
    "tail_devoice": null
   },
   {
-   "id": "02-weiyi-piano",
-   "file": "candidates/02-weiyi-piano.mp3",
-   "track_ref": "candidates/02-weiyi-piano.mp3",
-   "bytes": 3136034,
-   "title": "唯一 (变钢琴版纯音)",
-   "artist": "纯音乐",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
-   "dur_s": 196.0,
-   "kbps": 128,
-   "gain_db": 22.4,
-   "volume": 1.0,
-   "feasible": false,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -17.5dB（3 轮）",
+   "id": "old-old-love-1038",
+   "file": "../sfx/old-old-love-1038.mp3",
+   "track_ref": "old-old-love-1038.mp3",
+   "bytes": 3425636,
+   "title": "Old Old Love",
+   "artist": "Mixkit",
+   "dur_s": 107.0,
+   "kbps": 256,
+   "gain_db": 0.0,
+   "volume": 0.84,
+   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.8dB（2 轮）",
    "metrics": {
-    "centroid": 508,
-    "low_pct": 28.7,
-    "mid_pct": 70.9,
-    "high_pct": 0.4,
-    "bpm": 69.4,
-    "key": "C#",
+    "centroid": 355,
+    "low_pct": 27.9,
+    "mid_pct": 71.3,
+    "high_pct": 0.8,
+    "bpm": 93.8,
+    "key": "E",
     "mode": "major",
-    "key_conf": 0.77,
-    "onsets": 1.73,
-    "dyn_sigma": 27.1,
-    "rms120": -28.9
+    "key_conf": 0.88,
+    "onsets": 2.55,
+    "dyn_sigma": 12.3,
+    "rms120": -20.6
    },
    "tags": [
-    "抒情",
-    "暖",
-    "电平不合格"
+    "现役",
+    "低频厚",
+    "基准"
    ],
-   "note": "rms −28.9 全库最轻，加增益后 TP 触顶、loudnorm 转压限，比例卡在 −17.5dB（目标 −12.6）。硬用会让垫底乐明显偏轻 —— 除非重做母带，否则别选。 定标备注：峰值因子撑不到基准比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -17.5dB（差 +4.9dB）",
-   "tail_devoice": null
-  },
-  {
-   "id": "08-tuikaishijie-piano",
-   "file": "candidates/08-tuikaishijie-piano.mp3",
-   "track_ref": "candidates/08-tuikaishijie-piano.mp3",
-   "bytes": 1139555,
-   "title": "推开世界的门 (钢琴版)",
-   "artist": "楠楠钢琴演奏",
-   "role": "candidate",
-   "license": "无授权（酷狗网友上传版）",
-   "publish_safe": false,
-   "dur_s": 71.2,
-   "kbps": 128,
-   "gain_db": 29.5,
-   "volume": 1.0,
-   "feasible": false,
-   "volume_note": "完整链定标：目标比例 -12.6dB，达成 -22.1dB（5 轮）",
-   "metrics": {
-    "centroid": 402,
-    "low_pct": 16.8,
-    "mid_pct": 83.1,
-    "high_pct": 0.0,
-    "bpm": 58.6,
-    "key": "G#",
-    "mode": "major",
-    "key_conf": 0.77,
-    "onsets": 2.08,
-    "dyn_sigma": 8.2,
-    "rms120": -27.1
-   },
-   "tags": [
-    "纯钢琴",
-    "71s",
-    "电平不合格"
-   ],
-   "note": "只有 71.2s（65s 片刚好够，不留余量），且 rms −27.1 需 +29.5dB 仍到不了目标比例。唯一可用场景是短片；正式使用建议换同曲的正常电平版本。 定标备注：峰值因子撑不到基准比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -22.1dB（差 +9.6dB）",
-   "tail_devoice": null
+   "note": "27/30 集在用的现役曲，也是全部定标的基准。2026-10-26 全库目标下调 1.5dB；具体 volume/比例见 volume_note。⚠ 结尾带人声哼唱，必须配 tail_devoice: [300, 3000]。 定标备注：基准（全库目标偏移 -1.5dB）",
+   "tail_devoice": [
+    300,
+    3000
+   ]
   }
  ]
 }

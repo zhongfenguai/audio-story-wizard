@@ -12,8 +12,16 @@ export function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+// 同一进程内按 (路径,大小,mtime) 记账:一次 assemble 对同一批素材要去重、建缓存键、
+// 写缓存各哈希一遍,全是同一份字节 —— 没必要读三遍盘(hashFile 在 512 个文件后清空防膨胀)。
+const fileHashMemo = new Map();
+
 export function hashFile(file) {
   if (!fs.existsSync(file)) return `missing:${file}`;
+  const stat = fs.statSync(file);
+  const memoKey = `${path.resolve(file)}:${stat.size}:${Math.round(stat.mtimeMs)}`;
+  const memoized = fileHashMemo.get(memoKey);
+  if (memoized) return memoized;
   const hash = crypto.createHash('sha256');
   const fd = fs.openSync(file, 'r');
   const buffer = Buffer.allocUnsafe(1 << 20);
@@ -22,7 +30,10 @@ export function hashFile(file) {
     while ((size = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
       hash.update(buffer.subarray(0, size));
     }
-    return hash.digest('hex');
+    const digest = hash.digest('hex');
+    if (fileHashMemo.size >= 512) fileHashMemo.clear();
+    fileHashMemo.set(memoKey, digest);
+    return digest;
   } finally {
     fs.closeSync(fd);
   }

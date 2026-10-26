@@ -73,6 +73,8 @@ episodes/**/review/cover-test-*/
 # ---- 曲库音频本体（见上方说明，清单入库）----
 audio-story-video-wizard/assets/bgm/candidates/*.mp3
 audio-story-video-wizard/assets/bgm/*.mp3
+# 定标中间 WAV（bgm_calibrate.py 的 ab_bgm/）不入库
+audio-story-video-wizard/scripts/bgm/ab_bgm/
 
 # ---- 书版字体 ----
 # 24MB 单文件超出可稳定推送的体积，且是可公开再获取的 OFL 资源。
@@ -101,3 +103,6 @@ samples/**/assets/*.jpg
 # 本地会话目录与对标原片（2026-10-24）：不随仓库同步
 .zcode/
 benchmark/**/*.mp4
+
+# 本地归档（2026-10-26 清理）：不进仓库，误删从这里捞
+.archive/

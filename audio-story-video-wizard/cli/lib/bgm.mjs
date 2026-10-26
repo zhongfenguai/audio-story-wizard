@@ -4,14 +4,14 @@
  * 为什么需要这个命令：
  *   改 BGM 原先只能手改 episode.yaml 的 `audio.bgm.track` 字符串，然后**凭记忆**猜 volume。
  *   两个坑都是静默的 —— 文件名写错要到 assemble 才报错，volume 猜错则成片里垫底乐要么听不见、
- *   要么压过旁白，而 loudnorm 会把整体响度拉回 -14 LUFS，耳朵听不出"是 BGM 比例错了"。
+ *   要么压过旁白，而 loudnorm 会把整体响度拉回本集 target_lufs（默认 -15），耳朵听不出"是 BGM 比例错了"。
  *
  * 纪律：
  *   1. 曲目清单一律来自 `assets/bgm/manifest.json`（唯一事实源），不在代码里另存表。
  *   2. volume 是**每首单独定标**的（完整链 tone → amix → loudnorm 之后测「停顿处 − 人声 p95」），
  *      换曲必须连 volume 一起换 —— `use` 就是干这个的，不许只换 track。
- *   3. 授权状态是硬字段：`publish_safe: false` 的曲目（网友上传版）只能内部试听，
- *      不能进成片发布 —— 平台声纹比对命中会静音整条音轨。
+ *   3. 曲库只管"是不是本地可用资源"（文件在、定标在），不设授权/发布状态标签
+ *      （2026-10-24 用户裁决：全部按本地 BGM 资源对待，不区分来源）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,8 @@ export const BGM_SEARCH_DIRS = ['', 'candidates'];
 /**
  * 只写了 track、没写 volume 时的兜底比例。
  * 必须与 commands.mjs 的混音链共用同一个值 —— 否则 check 认为"比例对"、成片却是另一个数。
- * （2026-10 前的历史值，不是 EPISODE_DEFAULTS 的 1.0：后者只用于 init 生成新集。）
+ * 这是老集「只写 track、没写 volume」的兼容兜底；新集/glm bgm use 总会写 manifest 定标值。
+ * 不要为了新标准改这个数，否则老集重混会变。
  */
 export const BGM_VOL_FALLBACK = 0.23;
 
@@ -135,11 +136,50 @@ function pick(idOrFile) {
   return hit || null;
 }
 
+/** 随机选曲的技术门槛：定标增益超过这个值的曲子母带太轻，垫不出基准电平（定标算出的物理事实，不是标签）。 */
+export const BGM_RANDOM_MAX_GAIN_DB = 15;
+
+/**
+ * 随机选曲（2026-10-24 用户裁决：选曲机制随机化）。
+ * 池 = 全库 − gain>+15dB 垫不住的曲 − prevTrackRef（上一集同款，防连集重复）。
+ * 导出是给 tests/test_bgm_lib.mjs 断言用；返回 { track, excluded } 或 null（池空）。
+ */
+export function pickRandomBgm(prevTrackRef) {
+  const { tracks } = readBgmManifest();
+  const eligible = tracks.filter((t) => Number(t.gain_db ?? 0) <= BGM_RANDOM_MAX_GAIN_DB);
+  const pool = eligible.filter((t) => trackRef(t) !== prevTrackRef);
+  if (!pool.length) return null;
+  return {
+    track: pool[Math.floor(Math.random() * pool.length)],
+    excluded: {
+      tooQuiet: tracks.filter((t) => Number(t.gain_db ?? 0) > BGM_RANDOM_MAX_GAIN_DB).map((t) => t.id),
+      prevEpisode: prevTrackRef || null,
+      poolSize: pool.length,
+    },
+  };
+}
+
+/** 上一集（ep<N-1>）的当前 BGM 引用，用于随机池去重；读不到返回 null。 */
+export function prevEpisodeTrackRef(root) {
+  const m = path.basename(path.resolve(root)).match(/^ep(\d+)$/);
+  if (!m) return null;
+  // 保留零填充：ep034 的上一集是 ep033，不是 ep33
+  const prevName = `ep${String(Number(m[1]) - 1).padStart(m[1].length, '0')}`;
+  const prevDir = path.join(path.dirname(path.resolve(root)), prevName);
+  if (Number(m[1]) <= 1 || !fs.existsSync(path.join(prevDir, 'episode.yaml'))) return null;
+  try {
+    const prev = loadEpisode(prevDir);
+    return prev?.audio?.bgm?.track || null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- list
 
 function cmdList(args, log) {
   const doc = readBgmManifest();
-  const only = args.flags.safe ? doc.tracks.filter((t) => t.publish_safe) : doc.tracks;
+  const only = doc.tracks;
   if (args.flags.json) {
     console.log(JSON.stringify(only, null, 1));
     return 0;
@@ -160,29 +200,24 @@ function cmdList(args, log) {
     return out;
   };
   console.log(C.bold(`BGM 曲库 ${BGM_ROOT}`));
-  const head = args.flags.safe
-    ? `仅显示可发布的 ${only.length} 首（全库 ${doc.tracks.length} 首）`
-    : `${doc.tracks.length} 首 · 已授权 ${doc.tracks.filter((t) => t.publish_safe).length} 首`
-      + ` · 待授权 ${doc.tracks.filter((t) => !t.publish_safe).length} 首`;
-  console.log(C.dim(`  ${head}${doc.updated ? ` · 更新于 ${doc.updated}` : ''}`));
+  console.log(C.dim(`  ${doc.tracks.length} 首${doc.updated ? ` · 更新于 ${doc.updated}` : ''}`));
   console.log('');
-  console.log(C.dim(`  ${w('id', 28)}${w('曲目', 24)}${w('时长', 7)}${w('重心', 6)}${w('BPM', 6)}${w('调', 7)}${w('vol', 6)}${w('gain', 7)}状态`));
+  console.log(C.dim(`  ${w('id', 28)}${w('曲目', 24)}${w('时长', 7)}${w('重心', 6)}${w('BPM', 6)}${w('调', 7)}${w('vol', 6)}${w('gain', 7)}`));
   for (const t of only) {
     const m = t.metrics || {};
-    const flag = t.publish_safe ? C.green('✓ 可发布')
-      : (t.feasible === false ? C.red('✗ 不可用') : C.yellow('⚠ 仅试听'));
     const g = Number(t.gain_db ?? 0);
     console.log(`  ${w(t.id, 28)}${w(clip(t.title || '', 24), 24)}`
       + `${w(fmtDur(t.dur_s), 7)}${w(m.centroid ?? '—', 6)}${w(m.bpm ?? '—', 6)}`
       + `${w(m.key ? `${m.key}${m.mode === 'minor' ? 'm' : ''}` : '—', 7)}`
       + `${w(t.volume == null ? '—' : Number(t.volume).toFixed(2), 6)}`
-      + `${w(g === 0 ? '0' : `${g > 0 ? '+' : ''}${g.toFixed(1)}`, 7)}${flag}`);
+      + `${w(g === 0 ? '0' : `${g > 0 ? '+' : ''}${g.toFixed(1)}`, 7)}`);
   }
   console.log('');
   console.log(C.dim('  vol  = BGM/人声比例（定标值）；gain(dB) = 素材电平修正。两者相乘才是最终电平，换曲必须一起换。'));
   console.log(C.dim('  用法：glm bgm show <id> ｜ glm bgm use <id> ｜ glm bgm check'));
-  console.log(C.dim('  ⚠ 「仅试听」= 网友上传版（无授权），成片发布会因声纹比对被静音。'));
-  console.log(C.dim('  ✗ 「不可用」= 峰值因子撑不到基准比例（见 glm bgm show 的备注），选了也垫不住。'));
+  if (args.flags.safe) {
+    console.log(C.dim('  （--safe 已废弃：曲库不区分授权状态，全部按本地资源列出）'));
+  }
   return 0;
 }
 
@@ -210,8 +245,6 @@ function cmdShow(args, log) {
     + ` · 起音密度 ${m.onsets ?? '—'}/s`);
   console.log(`  定标      volume ${C.bold(t.volume ?? '—')}（完整链测的「停顿 − 人声」比例，不是响度旋钮）`);
   console.log(`            ${t.volume_note || '—'}`);
-  console.log(`  素材      ${t.role === 'licensed' ? '授权可用' : '榜单候选'} · ${t.license || '—'}`);
-  console.log(`  发布      ${t.publish_safe ? C.green('✓ 可进成片') : C.yellow('⚠ 仅试听：无授权，平台声纹命中会静音')}`);
   if (t.tags?.length) console.log(`  适用      ${t.tags.join('、')}`);
   if (t.note) console.log(`  备注      ${t.note}`);
   return 0;
@@ -280,12 +313,66 @@ export function patchBgmBlock(root, patch) {
   return true;
 }
 
+/** 只改 audio 顶层的一个键（peak_tamer_threshold_db），其余字节原样保留。 */
+export function patchAudioKey(root, key, value) {
+  const file = path.join(root, 'episode.yaml');
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  const audioAt = lines.findIndex((l) => /^audio:\s*(#.*)?$/.test(l));
+  if (audioAt < 0) return false;
+  let audioEnd = lines.length;
+  for (let i = audioAt + 1; i < lines.length; i += 1) {
+    if (/^\S/.test(lines[i]) && lines[i].trim()) { audioEnd = i; break; }
+  }
+  const line = stringifyYaml({ [key]: value }, 2);
+  const keyAt = lines.findIndex((l, i) => i > audioAt && i < audioEnd
+    && new RegExp(`^\\s{2}${key}:`).test(l));
+  if (keyAt >= 0) {
+    lines[keyAt] = line;
+  } else {
+    let pos = audioAt + 1;
+    for (let i = audioAt + 1; i < audioEnd; i += 1) {
+      if (/^\s{2}[A-Za-z_][\w-]*:/.test(lines[i])) { pos = i; break; }
+    }
+    lines.splice(pos, 0, line);
+  }
+  fs.writeFileSync(file, lines.join('\n'), 'utf8');
+  return true;
+}
+
+/** 由曲目生成 audio.bgm 补丁 + 顶层峰值压限；init 与 use 共用，避免两套定标口径。 */
+export function bgmConfigForTrack(track, before = {}) {
+  const gainDb = Number(track.gain_db ?? 0);
+  const patch = { track: trackRef(track), volume: track.volume };
+  if (gainDb !== 0 || before.gain_db != null) patch.gain_db = gainDb;
+  const tailWant = track.tail_devoice === undefined ? before.tail_devoice : track.tail_devoice;
+  if (JSON.stringify(before.tail_devoice) !== JSON.stringify(tailWant)) {
+    patch.tail_devoice = Array.isArray(tailWant) ? [...tailWant] : tailWant;
+  }
+  // 每曲的仪式动态；2026-10-26 用户裁决：缺省 0/0（BGM 全程平稳）。peak 热曲默认收 -6.5，其余 -4。
+  patch.ritual_swell_db = Number(track.ritual_swell_db ?? 0);
+  patch.ritual_flash_boost_db = Number(track.ritual_flash_boost_db ?? 0);
+  const peak = Number(track.peak_tamer_threshold_db ?? (gainDb >= 8 ? -6.5 : -4));
+  return { patch, peak };
+}
+
 function cmdUse(root, args, log) {
   const id = args.positional[1];
-  if (!id) throw new BgmError('用法：glm bgm use <id> [--dry-run]');
+  if (!id && !args.flags.random) throw new BgmError('用法：glm bgm use <id> [--dry-run] 或 glm bgm use --random');
   if (!root) throw new BgmError('glm bgm use 必须在项目目录内执行（要写 episode.yaml）');
-  const t = pick(id);
-  if (!t) throw new BgmError(`清单里没有「${id}」—— 先跑 glm bgm list`);
+  let t;
+  if (args.flags.random) {
+    const prevRef = prevEpisodeTrackRef(root);
+    const drawn = pickRandomBgm(prevRef);
+    if (!drawn) throw new BgmError('随机池为空：全库都超过 gain 门槛或与上一集重复 —— 检查 manifest');
+    t = drawn.track;
+    log.info(`随机选曲：${drawn.excluded.poolSize} 首可选中`
+      + (drawn.excluded.tooQuiet.length ? `（排除垫不住的 ${drawn.excluded.tooQuiet.length} 首：${drawn.excluded.tooQuiet.join('、')}）` : '')
+      + (drawn.excluded.prevEpisode ? `（排除上一集同款 ${drawn.excluded.prevEpisode}）` : '')
+      + ` → ${t.id}`);
+  } else {
+    t = pick(id);
+    if (!t) throw new BgmError(`清单里没有「${id}」—— 先跑 glm bgm list`);
+  }
   const episode = loadEpisode(root);
   if (!episode) throw new BgmError(`找不到 episode.yaml（在 ${root}）`);
 
@@ -299,18 +386,19 @@ function cmdUse(root, args, log) {
   }
 
   const ref = trackRef(t);
+  const { patch, peak } = bgmConfigForTrack(t, before);
   const gainDb = Number(t.gain_db ?? 0);
-  // 只写必要的键：缺省值不落盘，避免每集攒一堆 0 和 null
-  const patch = { track: ref, volume: t.volume };
-  if (gainDb !== 0 || before.gain_db != null) patch.gain_db = gainDb;
-  // 纯音乐没有人声哼唱可切 —— 留着 tail_devoice 反而会削掉结尾的中频（钢琴的主频段）
-  const tailWant = t.tail_devoice === undefined ? before.tail_devoice : t.tail_devoice;
-  if (JSON.stringify(before.tail_devoice) !== JSON.stringify(tailWant)) {
-    patch.tail_devoice = Array.isArray(tailWant) ? [...tailWant] : tailWant;
-  }
+  const ritualBefore = {
+    swell: Number(before.ritual_swell_db ?? 0),
+    boost: Number(before.ritual_flash_boost_db ?? 0),
+  };
+  const peakBefore = Number(episode.audio?.peak_tamer_threshold_db ?? -4);
 
   const changed = before.track !== ref || Number(before.volume) !== Number(t.volume)
     || Number(before.gain_db ?? 0) !== gainDb
+    || ritualBefore.swell !== patch.ritual_swell_db
+    || ritualBefore.boost !== patch.ritual_flash_boost_db
+    || peakBefore !== peak
     || ('tail_devoice' in patch
       && JSON.stringify(before.tail_devoice) !== JSON.stringify(patch.tail_devoice));
 
@@ -319,16 +407,15 @@ function cmdUse(root, args, log) {
     + '（该值由完整链定标得出，换曲不换音量 = 垫底乐比例跑偏）');
   log.info(`素材增益  ${Number(before.gain_db ?? 0).toFixed(1)} → ${gainDb.toFixed(1)} dB`
     + (gainDb === 0 ? '（电平已达标，无需修正）' : '（曲子本身偏轻，靠 volume 补不回来）'));
+  if (ritualBefore.swell !== patch.ritual_swell_db || ritualBefore.boost !== patch.ritual_flash_boost_db) {
+    log.info(`仪式 BGM  ${ritualBefore.swell}/${ritualBefore.boost} → ${patch.ritual_swell_db}/${patch.ritual_flash_boost_db} dB`);
+  }
+  if (peakBefore !== peak) {
+    log.info(`峰值压限  ${peakBefore} → ${peak} dBFS`);
+  }
   if ('tail_devoice' in patch
     && JSON.stringify(before.tail_devoice) !== JSON.stringify(patch.tail_devoice)) {
     log.info(`去人声  ${JSON.stringify(before.tail_devoice ?? null)} → ${JSON.stringify(patch.tail_devoice)}`);
-  }
-  if (t.feasible === false) {
-    log.warn(`「${t.title}」的峰值因子撑不到基准比例（清单标 feasible:false）：`
-      + '加了增益也会被 loudnorm 压回来，成片里垫不住。建议换一首。');
-  }
-  if (!t.publish_safe) {
-    log.warn(`「${t.title}」是网友上传版（无授权）：可以内部试听，成片发布会因声纹比对被静音。`);
   }
 
   if (args.flags['dry-run']) {
@@ -339,15 +426,25 @@ function cmdUse(root, args, log) {
     log.ok('episode.yaml 已是这个配置，未改动');
     return 0;
   }
-  if (!patchBgmBlock(root, patch)) {
+  const bgmPatched = patchBgmBlock(root, patch);
+  if (!bgmPatched) {
     episode.audio = {
       ...episode.audio,
       bgm: { ...before, ...patch },
+      peak_tamer_threshold_db: peak,
     };
     saveEpisode(root, episode);
     log.warn('episode.yaml 的 bgm 不是标准缩进块，已整份重写 —— 块内注释可能丢失，请复核。');
+  } else if (!patchAudioKey(root, 'peak_tamer_threshold_db', peak)) {
+    episode.audio = {
+      ...episode.audio,
+      bgm: { ...before, ...patch },
+      peak_tamer_threshold_db: peak,
+    };
+    saveEpisode(root, episode);
+    log.warn('audio 顶层不是标准缩进块，已整份重写以写入 peak_tamer_threshold_db —— 请复核。');
   }
-  log.ok(`已写入 episode.yaml：audio.bgm.track = ${ref}`);
+  log.ok(`已写入 episode.yaml：audio.bgm.track = ${ref} · peak ${peak}dBFS`);
   // 预览指纹含 BGM 文件哈希 + 整份 render-config，换曲后旧 PREVIEW 一定失效
   log.warn('BGM 变了 → 旧 PREVIEW 指纹失效。重跑 glm assemble 会重混音（画面走缓存），'
     + '之后要重新确认 PREVIEW 才能 render。');
@@ -378,7 +475,6 @@ function cmdCheck(root, args, log) {
         + '（被替换或截断 → 指标与定标已失效，重跑 bgm_measure.py 和 bgm_calibrate.py）');
     }
     if (t.volume == null) problems.push(`缺 volume 定标：${t.id}（换曲时会把比例带偏）`);
-    if (t.publish_safe == null) problems.push(`缺 publish_safe：${t.id}（授权状态是硬字段）`);
     if (!t.track_ref) {
       problems.push(`缺 track_ref：${t.id}（glm bgm use 会把 ../sfx/ 形态写进 episode.yaml）`);
     } else {
@@ -421,7 +517,7 @@ function cmdCheck(root, args, log) {
       const volNow = Number(seg.volume ?? bgm.volume ?? BGM_VOL_FALLBACK);
       if (Math.abs(volNow - Number(hit.volume)) > 0.02) {
         log.warn(`本集 volume ${volNow} ≠ 清单定标 ${hit.volume}（${hit.id}）——`
-          + ' 若是有意手调，请把值同步进清单，否则下次换曲会被定标值覆盖');
+          + ' 跑 `glm bgm use <id>` 按清单重写；要改定标请改 _calibration/META 后重生成 manifest，别手改 manifest。');
       }
       const gainNow = Number(seg.gain_db ?? bgm.gain_db ?? 0);
       const gainWant = Number(hit.gain_db ?? 0);

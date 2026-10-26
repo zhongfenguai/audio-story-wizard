@@ -45,7 +45,8 @@ function formErrors(form, spec, { requireNoLocation = false } = {}) {
   const errors = [];
   if (!form.desc) errors.push('DESC_EMPTY');
   if (spec && form.desc !== (spec.desc || '').replace(/\u200b/g, '').trim()) errors.push('DESC_MISMATCH');
-  if (!/《[^》]+》/.test(form.desc || '')) errors.push('BOOK_TITLE_MISSING');
+  // 2026-10-26 结构口径（对齐对标账号A）：正文不带书名号，书名只活在标题与话题里。
+  if (/《[^》]+》/.test(form.desc || '')) errors.push('DESC_HAS_BOOK_MARK');
   if (!form.shortTitle || (spec && !spec.shortTitle)) errors.push('SHORT_TITLE_MISSING');
   if (spec?.shortTitle && form.shortTitle !== spec.shortTitle) errors.push('SHORT_TITLE_MISMATCH');
   if (form.titleWarning || (form.shortTitle && ([...form.shortTitle].length > 16 || /[，,]/.test(form.shortTitle)))) errors.push('SHORT_TITLE_INVALID');

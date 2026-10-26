@@ -437,6 +437,30 @@ export function auditColorPalette({ measurements, baseline = COLOR_BASELINE }) {
   return { errors, warnings, summary, hue, value, sat, spread, offClips };
 }
 
+/**
+ * C6a 绿系占比判据（2026-10-26 对标账号A对照收尾,对照方案 §5-C）。
+ *
+ * 对标账号A素材色谱实测：绿 63.2% / 蓝 24.6% / 金 12.3%（18 素材逐帧测色）。
+ * 我们改版前 0% 绿（全部落在暖金 28–57°）。对齐后门槛 = **绿系素材 ≥50%**，
+ * 色相带 [70,160]°（黄绿→深绿,HSV）与选料窗口 color_window: [70,160] 同一口径。
+ * 素材级判定（每条素材的 measureColor 均值色相）,与 ⑤b 色域审计同数据源。
+ */
+export const GREEN_BAND = [70, 160];
+
+/**
+ * @param {Array<{name, hue}>|null} rows —— measureColor 结果带文件名
+ * @param {{minShare?: number, band?: [number, number]}} o
+ * @returns {{share: number, ok: boolean, band: [number, number], green: string[], total: number}}
+ */
+export function greenShareVerdict(rows, { minShare = 0.5, band = GREEN_BAND } = {}) {
+  const list = (rows || []).filter(Boolean);
+  const [lo, hi] = band;
+  const green = list.filter((m) => Number.isFinite(m.hue) && m.hue >= lo && m.hue <= hi)
+    .map((m) => `${m.name} ${Math.round(m.hue)}°`);
+  const share = list.length ? green.length / list.length : 0;
+  return { share, ok: list.length > 0 && share >= minShare, band, green, total: list.length };
+}
+
 // ================================================================ 母题包（style-pack 第 2 层）
 
 /** 可选本地缓存分类只校验拼写，不按分类推断画面或色域。 */

@@ -121,12 +121,12 @@ test('开场统一钩子先行:book-label 与 classic 同布局,快闪自动跟�
     }
     assert.equal(b.leadS, 0);
     assert.equal(b.sloganS, 1.2);
-    assert.ok(Math.abs(b.flashAt - 1.2) < 0.01, '快闪自动落在报名+书名之后');
-    assert.equal(b.headS, 1.2 + b.flashS);
+    assert.ok(Math.abs(b.flashAt - 1.65) < 0.01, '快闪自动落在报名段+栏目卡停留之后');
+    assert.equal(b.headS, 1.2 + 0.45 + b.flashS);
     const opening = introPresentation(dir, bl, 'sample', 65, { cues: CUES });
     assert.equal(opening.hasFlash, true);
-    assert.ok(Math.abs(opening.flashStart - 1.2) < 0.01);
-    assert.ok(Math.abs(opening.bookplateStart - (1.2 + b.flashRaw)) < 0.01,
+    assert.ok(Math.abs(opening.flashStart - 1.65) < 0.01);
+    assert.ok(Math.abs(opening.bookplateStart - (1.65 + b.flashRaw)) < 0.01,
       '书名卡从识别段(快闪末)进场,不再 0s 挂顶栏');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -140,10 +140,10 @@ test('intro_flash: false 显式关闭快闪:开场只剩报名段,不要求书�
     ep.visual.intro_flash = false;
     const layout = introLayout(dir, ep, 'sample', { cues: CUES });
     assert.equal(layout.flashS, 0);
-    assert.equal(layout.headS, 1.2);
+    assert.equal(layout.headS, 1.65);
     const opening = introPresentation(dir, ep, 'sample', 65, { cues: CUES });
     assert.equal(opening.hasFlash, false);
-    assert.equal(opening.montageS, 1.2);
+    assert.equal(opening.montageS, 1.65);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

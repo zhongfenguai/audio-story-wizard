@@ -1,8 +1,13 @@
 /**
  * 两边发布文案的唯一派生处。
  * 有 hook / book / body / tags 时，抖音标题、视频号短标题和描述都从这里来，不许各写各的。
- * desc / shortTitle 格式保留原文，并校验书名、话题和短标题。
+ *
+ * 2026-10-26 结构口径（对齐对标账号A 57 条实测）：
+ *   标题 = 《书名》（两平台一致）
+ *   正文 = 对标账号A结构（不含书名号、不含作者锚；书名只活在话题标签里），结构校验见 desc.cjs
  */
+
+const { descErrors, DESC_RULES } = require('./desc.cjs');
 
 const DOUYIN_TITLE_MAX = 30;
 const CHANNELS_TITLE_MAX = 16;
@@ -11,36 +16,47 @@ const CHANNELS_TITLE_MAX = 16;
  * 抖音固定话题 —— 每条抖音作品必挂，**只作用于抖音**，视频号仍旧只走 spec.tags。
  * 换固定词只改这一行：materialize 是所有抖音发布入口的唯一派生处，改完全量生效。
  */
-const DOUYIN_PINNED_TAGS = ['好书分享', '情感疗愈', '治愈系文字分享'];
-/** 退役词：历史上曾当固定词写进 spec.tags，合并时剔除，否则每集话题会堆到 7~8 个。 */
-const DOUYIN_RETIRED_TAGS = new Set(['情感共鸣', '治愈', '文字的力量']);
+const DOUYIN_PINNED_TAGS = ['读书分享', '文字共鸣', '文学', '情感共鸣'];
+/** 退役词：历史上曾当固定词写进 spec.tags，合并时剔除，否则每集话题会堆到 7~8 个。
+ *  2026-10-24 晚对齐对标账号A：固定三词退役、对标账号A四词上固定位（情感共鸣 回归固定，从本集合移出）。 */
+const DOUYIN_RETIRED_TAGS = new Set(['好书分享', '情感疗愈', '治愈系文字分享', '治愈', '文字的力量']);
 
 function chars(text) {
   return [...String(text || '')];
 }
 
-/** 视频号短标题：去掉逗号，超长从末尾截到 16 字。 */
-function channelsShortTitle(hook) {
-  const clean = String(hook || '').replace(/[，,]/g, ' ').replace(/\s+/g, ' ').trim();
-  const list = chars(clean);
-  if (list.length <= CHANNELS_TITLE_MAX) return clean;
-  return list.slice(0, CHANNELS_TITLE_MAX).join('').trim();
+/**
+ * 标题口径（2026-10-26 用户裁决）：抖音「作品标题」与视频号「短标题」**一律只填《书名》**。
+ *
+ * 依据：
+ *   - 两个平台表单都没有强必填项（抖音实测发布按钮空表单可用、无 * 标记；
+ *     视频号短标题占位文案是「填写短标题有机会获得更多流量」= 流量增益项，非准入门槛）。
+ *   - 用户要的是简单一致：标题 = 书名，不再按平台各写一套 hook 派生。
+ */
+function bookTitle(book) {
+  const name = String(book || '').trim();
+  return name ? `《${name}》` : '';
 }
 
-/** 抖音标题保留书名，已有书名时不重复追加，超长时优先保留书名。 */
-function douyinTitle(hook, book) {
-  const mark = `《${book}》`;
-  if (String(hook).includes(mark) && chars(hook).length <= DOUYIN_TITLE_MAX) return String(hook);
-  const suffix = `｜${mark}`;
-  const room = Math.max(0, DOUYIN_TITLE_MAX - chars(suffix).length);
-  return chars(String(hook).replaceAll(mark, '')).slice(0, room).join('') + suffix;
+/** 视频号短标题：就是《书名》（16 字上限对现存书名全部够用，超长才截）。 */
+function channelsShortTitle(book) {
+  const t = bookTitle(book);
+  const list = chars(t);
+  return list.length <= CHANNELS_TITLE_MAX ? t : list.slice(0, CHANNELS_TITLE_MAX).join('');
+}
+
+/** 抖音标题：就是《书名》（30 字上限）。 */
+function douyinTitle(book) {
+  const t = bookTitle(book);
+  const list = chars(t);
+  return list.length <= DOUYIN_TITLE_MAX ? t : list.slice(0, DOUYIN_TITLE_MAX).join('');
 }
 
 /** 视频号描述：正文 + 作者书名 + 同一组话题。正文里已经有的不再重复。 */
-function channelsDesc({ body, book, author, tags }) {
+function channelsDesc({ body, tags }) {
+  // 2026-10-26 用户裁决：正文按对标账号A结构（不含书名号、不含作者锚），书名只活在话题里。
+  // 视频号正文 = 正文原文 + 本集话题（抖音话题走独立字段，故不在这里拼）。
   let text = String(body || '').trim();
-  const mark = `《${book}》`;
-  if (book && !text.includes(mark)) text = `${text}${author || ''}${mark}`;
   const existing = new Set([...text.matchAll(/#([^\s#]+)/g)].map((match) => match[1]));
   const missing = (tags || []).map((tag) => String(tag).replace(/^#/, '').trim()).filter(Boolean)
     .filter((tag) => !existing.has(tag));
@@ -64,14 +80,16 @@ function materialize(spec) {
     book: spec.book,
     tags,
     douyin: {
-      title: douyinTitle(spec.hook, spec.book),
+      // 标题 = 《书名》（2026-10-26 用户裁决，两平台统一）；spec 给了 title 也不再覆盖。
+      title: douyinTitle(spec.book),
       desc: String(spec.body).trim(),
       tags: douyinTags,
     },
     channels: {
-      shortTitle: channelsShortTitle(spec.hook),
+      shortTitle: channelsShortTitle(spec.book),
       desc: channelsDesc({ body: spec.body, book: spec.book, author: spec.author, tags }),
-      // markTag（视频标注=含AI生成内容）已随 2026-10-24 全局规则移除：发布不再选 AI 标注。
+      // markTag（视频标注=含AI生成内容）已移除：视频号发布不选 AI 标注（2026-10-24 分平台规则，维持不变）。
+      // 抖音侧的 AI 声明走 douyin-autopublish/lib/declare.cjs（默认必勾），不经 spec。
       // 存量 spec 里的 markTag 只是历史记录，发布流程不再消费。
     },
   };
@@ -83,22 +101,25 @@ function alignmentErrors(spec) {
   if (!built) {
     if (['hook', 'book', 'body', 'tags'].some((key) => Object.hasOwn(spec || {}, key))) errors.push('COPY_SOURCE_INCOMPLETE');
     if (!spec?.shortTitle) errors.push('SHORT_TITLE_MISSING');
-    else {
-      if (chars(spec.shortTitle).length > CHANNELS_TITLE_MAX) errors.push('SHORT_TITLE_TOO_LONG');
-      if (/[，,]/.test(spec.shortTitle)) errors.push('SHORT_TITLE_PUNCT');
-    }
+    else if (chars(spec.shortTitle).length > CHANNELS_TITLE_MAX) errors.push('SHORT_TITLE_TOO_LONG');
     if (!spec?.desc) errors.push('DESC_MISSING');
-    if (!/《[^》]+》/.test(spec?.desc || '')) errors.push('BOOK_TITLE_MISSING');
     if (!/#[^\s#]+/.test(spec?.desc || '')) errors.push('TAGS_MISSING');
     return errors;
   }
   if (spec.shortTitle && spec.shortTitle !== built.channels.shortTitle) errors.push('SHORT_TITLE_DRIFT');
   if (spec.desc && spec.desc !== built.channels.desc) errors.push('DESC_DRIFT');
-  if (!built.channels.shortTitle || chars(built.channels.shortTitle).length > CHANNELS_TITLE_MAX || /[，,]/.test(built.channels.shortTitle)) {
+  // 标题口径 = 《书名》：两边都必须是书名号包裹的书名，且不超各自上限。
+  if (built.channels.shortTitle !== bookTitle(spec.book)
+      || chars(built.channels.shortTitle).length > CHANNELS_TITLE_MAX) {
     errors.push('SHORT_TITLE_INVALID');
   }
-  if (!built.channels.desc.includes(`《${spec.book}》`)) errors.push('BOOK_TITLE_MISSING');
-  if (chars(built.douyin.title).length > DOUYIN_TITLE_MAX || !built.douyin.title.includes(`《${spec.book}》`)) {
+  // 正文结构校验（对齐对标账号A口径）。注意：对标账号A正文不带书名号，书名只在标题与话题里，
+  // 所以旧的 BOOK_TITLE_MISSING 已停用 —— 改为守住「正文不得出现书名号」。
+  for (const code of descErrors(built.douyin.desc)) if (!errors.includes(code)) errors.push(code);
+  // 书名连《》都放不进 30 字标题 → 无法满足「标题=书名」，填表前拒绝。
+  if (chars(String(spec.book || '')).length + 2 > DOUYIN_TITLE_MAX) errors.push('BOOK_NAME_TOO_LONG');
+  if (built.douyin.title !== bookTitle(spec.book)
+      || chars(built.douyin.title).length > DOUYIN_TITLE_MAX) {
     errors.push('DOUYIN_TITLE_INVALID');
   }
   if (!built.tags.length || built.tags.some((tag) => /[\s#]/.test(tag))) errors.push('TAGS_INVALID');
@@ -122,6 +143,7 @@ module.exports = {
   DOUYIN_PINNED_TAGS,
   channelsShortTitle,
   douyinTitle,
+  bookTitle,
   channelsDesc,
   materialize,
   alignmentErrors,

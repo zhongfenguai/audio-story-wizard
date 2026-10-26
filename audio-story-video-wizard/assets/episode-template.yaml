@@ -4,11 +4,11 @@
 episode: example
 title: "示例书名或主题"
 format: tuodu
-duration_s: 65   # 语录稿 45–80s 按内容定；对标中位 50s、最大爆款 78/87s
+duration_s: 65   # 语录稿 45–80s 按内容定；对标 61 条中位 50s、最大爆款 78/87s
 wpm: 248
-beats: 5
+beats: 5         # 兼容字段：段数仅预算参考，语录稿不规定固定拍数（功能不缺即可）
 script:
-  framework: 2
+  framework: 2   # 兼容字段：resolveScriptTemplate 仅在 framework=1 时回退 six-beat；新集恒为 book-label
   template: book-label   # 语录稿：书做封面/tag/原句钉；旧模板只读兼容
   enforce_budget: true
 voice:
@@ -33,31 +33,45 @@ voice:
   max_per_group: 3
 visual:
   mode: hybrid                 # hybrid: 1动+摄影图；video: 全视频；static: 显式静图。
-  min_image_count: 8            # 摄影图最少数量，可按本集方案明确覆盖。
-  min_clip_duration_s: 0
-  intro_slogan_s: auto
-  size: 1080x1920
-  canvas: 1080x1920
-  content_ratio: 3:4
-  images: 8
-  motion: kenburns
-  zoom: [1.00, 1.04]
-  zoom_supersample: 3
-  dissolve_s: 1.2              # 框架默认；正文交叉溶解。
-  montage_s: auto
-  intro_slogan: 今天分享的是
-  hook_text: []
-  hook_hold_s: null            # 自动取第一句实际时长；数字才显式覆盖。
-  intro_word_s: 0
-  grade: film-faded-teal
-  skin: faded-film-warm
-  color_palette: warm         # 账号默认；不从书目或检索分类推导。
-  material_source: pool        # 优先从本地素材池（pool）取料；按需补充使用 quark（material_source: quark）。
-  motif_pack: sunset           # 本地素材母题包（sunset / sea / river / example_pack / solitude 等）
+  images: 10                   # ep033/ep034 定版：10 张正文图 → 单镜停留 ≈5.8s（对标账号A 4–8s 带）。
+  min_image_count: 10
+  skin: faded-film-warm        # ep033/ep034 账号基线；存量青绿集用 faded-film-teal。
+  color_palette: warm
+  color_window: [70, 240]      # 绿 70–160 + 蓝 160–240（对标账号A实测绿 63%/蓝 25%）；同时激活 C6 素材闸。
+  max_spread: 170              # 绿蓝双色窗的集内最大色相跨度（旧青绿 [150,190] 用 25）。
+  min_people: 3                # C6b 人物配额；判据读池级 PEOPLE.json，姿态/正脸仍是人工关。
+  intro_card_fade_s: 1.05      # 识别段"水墨浮现"淡入（对标账号A逐帧实测 ~1.1s 从黑缓升;0 = 瞬时停住）。
+  material_source: pool        # 优先从本地素材池（pool）取料；缺口按需补齐时用 material_source: quark。
+  motif_pack: river            # 视频包（glm visual 取视频用；不决定色域）。
+  image_pack: example_pack            # 图片包（glm visual 取摄影图用；缺省 example_pack）。
   material_max_pages: 60
   material_max_candidates: 400
   material_max_seconds: 180
   material_max_bytes: 335544320
+  min_clip_duration_s: 0
+  size: 1080x1920
+  canvas: 1080x1920
+  content_ratio: 3:4
+  motion: kenburns
+  zoom: [1.00, 1.04]
+  zoom_supersample: 3
+  dissolve_s: 1.2              # 框架默认；正文交叉溶解。
+  intro_dissolve_s: 1.0        # 框架默认；开场识别段→正文的溶解。
+  montage_s: auto
+  intro_hook_s: 1.0            # 兼容字段；仪式开场不用。
+  intro_lead_s: 1.4            # legacy(旁白有报名段)不用；ritual(旁白无报名段)=无声栏目卡时长。
+  intro_slogan: 今天分享的是
+  intro_slogan_s: auto
+  intro_card_linger_s: 0.45    # 栏目语念完，卡片多停 0.45s 再切快闪（对标账号A 1.1s 人声 → 1.5s 切）。
+  intro_word_s: 0              # 旧书名开窗；ep033/ep034 用识别段书名卡，保持 0。
+  hook_text: []                # 旧钩子白字；报名先行范式不画，留空即可。
+  hook_hold_s: null            # 自动取第一句实测时长；旧钩子白字才用。
+  flash_slot_s: 0.10           # 12 本快闪，每刀 0.10s（30fps = 3 帧整，无取整损耗）。
+  flash_covers: 12             # 快闪书封本数（上限 16；末张必须是本集书）。
+  flash_xfade_s: 0             # 快闪硬切，不做交叉溶解。
+  flash_black_s: 0.2           # 快闪末 → 识别段之间的黑场。
+  flash_hold_s: 1.8            # 识别段：本集书封停住（含 1.05s 水墨淡入）→ 钩子 ≈4.7s。
+  grade: film-faded-warm
   particles: true
   particles_opacity: 0.38
   bookplate: true
@@ -65,36 +79,40 @@ visual:
   grain: 3
   vignette: "PI/9"
   intro_cover: true
-  intro_flash: null           # 快闪时机: after_hook(默认,报名+书名后) | start(0s起) | mention(提到书名) | 指定秒数(如 6.7) | false(关闭)
+  intro_flash: after_hook      # 报名段结束后进快闪；false 显式关闭。
   watermark: true
   watermark_name: 示例账号
-  watermark_en: "— EXAMPLE BOOKS —"
+  watermark_en: "— SAMPLE READS BOOKS —"
   watermark_zh: "内容书评感悟 ｜ 示例账号"
-  intro_dissolve_s: 1.0        # 框架默认；开场至正文的过渡。
 audio:
-  target_lufs: -14
+  target_lufs: -15             # ep033/034 实测 -14.88 / -15.21；旧集 -14 仍按本集 yaml。
+  peak_tamer_threshold_db: -4  # 末级峰值压限；BGM 增益大的集可下调（ep034 +11dB → -6.5）。
   tail_s: 3.2
   tail_silence_s: 0            # 框架默认；不保留尾部纯静音窗。
+  sfx:
+    intro: null                # 片头音效默认关（riser 撞治愈系钢琴前奏）；需要时显式配。
+    cover: candidates/mixkit-1434-ratchet90.wav   # ep033/034 终选：连续棘轮「慢90」铺满快闪窗。
+    cover_volume: 0.6
+    tick: null                 # 逐刀 tick 随旧三声部退役。
+    tick_volume: 2.0
+    card: null                 # 落地音退役；书名落点不再靠 BGM 顶起（2026-10-26 起默认 0）。
+    volume: 0.7                # 仅片头音效 intro 使用。
   bgm:
     # 选曲别手改字符串：`glm bgm list` 看库、`glm bgm use <id>` 换曲。
-    # 它会把这首曲子定标过的 volume / gain_db 一起写进来（assets/bgm/manifest.json 是唯一事实源）。
+    # 它会把这首曲子定标过的 volume / gain_db / tail_devoice 一起写进来（manifest.json 是唯一事实源）。
+    # glm init 会按曲库自动随机选曲并覆盖本节；这里的 old-old-love 只是
+    # --no-random-bgm / 清单缺失时的 fallback。
     track: old-old-love-1038.mp3
-    volume: 1.0          # BGM/人声比例（loudnorm 之后测的），不是响度旋钮
+    volume: 0.84         # 默认曲 old-old-love 的当前定标值；--no-random-bgm 也用它
     gain_db: 0.0         # 素材级预增益，由定标带入；曲子本身太轻就靠它，不靠 volume
+    ritual_swell_db: 0   # 2026-10-26 用户裁决：BGM 全程平稳，书名段不抬升
+    ritual_flash_boost_db: 0  # 0 = 快闪窗不抬；旧集 ep033 8/3、ep034 5/2 保留在原 yaml
     tail_devoice: [300, 3000]   # 结尾切人声；纯音乐设 null，否则削掉钢琴中频
     tail_devoice_xf: 0.5
     tail_fade_lead: 0.0
     tail_fade_dur: 3.0
-  sfx:
-    intro: null                  # 片头音效默认关（ep033 实案：riser 撞治愈系钢琴前奏）；需要时显式配
-    cover: movie-projector-1441.mp3
-    cover_volume: 1.3
-    tick: camera-click-1434.mp3
-    tick_volume: 2.0
-    card: page-turn-single-1104.mp3
-    volume: 0.7
 subtitle:
-  bilingual: true
+  bilingual: false             # ep033/034 为中文单语；双语需本集显式打开并补齐 en.json。
   max_chars: 12
   max_lines: 2
   progressive_char_s: 0.09
@@ -103,11 +121,15 @@ publish:
   cover_style: video-frame
   cover_source: ""
   cover_frames:
-    vertical: { at: null, crop: null }
-    horizontal: { at: null, crop: null }
+    # 6.5s = 书封段结束后的品牌常驻帧（书名卡+水印在场）；开场参数变动后以 glm cover 的
+    # bookCoverEnd 为准，落进书封段会被硬拦。
+    vertical: { at: 6.5, crop: null }
+    horizontal: { at: 6.5, crop: null }
   platform: douyin
-  tags_classify: [好书分享, 情感共鸣]
-  tags_exp: [治愈]
+  # 与 EPISODE_DEFAULTS / copy.cjs DOUYIN_PINNED_TAGS 同源(2026-10-24 对齐);
+  # 固定四词 + 书名压轴;作者名/旧三词已退役,别写。
+  tags_classify: [读书分享, 文字共鸣, 文学, 情感共鸣]
+  tags_exp: []   # 情绪/圈层实验槽:逐集可换,[] 即关;别用退役词
   # 老格式 publish.tags 仍兼容；新集用 tags_classify / tags_exp。
   # 固定发布时段：两边统一 18:00（17:00–20:00 时段内）
   channels_window: "18:00"

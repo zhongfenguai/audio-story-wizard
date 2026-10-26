@@ -124,7 +124,7 @@ class TestFrameCover(unittest.TestCase):
                             '-frames:v','1',str(image)],check=True,capture_output=True)
             config=p/'episode.yaml'
             text=config.read_text()
-            config.write_text(text.replace('color_palette: teal','color_palette: warm'))
+            config.write_text(text.replace('color_window: [70, 240]','color_window: [0, 60]'))
             gate = ROOT / 'scripts'
             precheck_script = "import json,sys;sys.path.insert(0,sys.argv[1]);from color_gate import precheck;print(json.dumps(precheck(sys.argv[2],'warm-fixture')))"
             def precheck():

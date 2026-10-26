@@ -82,6 +82,8 @@ async function serveBrowser(config) {
       '--no-first-run', '--no-default-browser-check', '--disable-blink-features=AutomationControlled',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--window-size=1440,960', '--lang=zh-CN',
+      // 常驻实例访问视频站，HTTP 缓存不限会涨到数 GB；256MB 由 Chrome 自动淘汰，登录态不受影响。
+      '--disk-cache-size=268435456', '--media-cache-size=268435456',
     ],
     defaultViewport: headless ? { width: 1440, height: 900 } : null,
     protocolTimeout: 300000,

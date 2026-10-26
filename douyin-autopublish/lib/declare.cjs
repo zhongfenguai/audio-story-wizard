@@ -1,18 +1,20 @@
 /**
- * 抖音发布页「自主声明」（AI 内容标识）—— 回读 + 反向拦截（2026-10-24 起不再勾选）
+ * 抖音发布页「自主声明」（AI 内容标识）—— 勾选 + 回读（2026-10-24 同日二次变更后恢复必勾）
  *
- * 🔴 规则变更（2026-10-24，用户全局决定）：作品发布**不带**「内容由AI生成」自主声明。
- *   发布链路（publish.cjs / publish_guard.cjs）只用本模块的 readFieldValue / aiLike：
- *   字段读回是 AI 生成类取值 → 报 AI_DECLARE_SET 拦下，人工清掉再发。
- *   setAiDeclaration（勾选）与 probeDeclaration（探查）保留为**手动运维工具**，
- *   不再被发布流程调用 —— 需要给个别存量作品手动补勾时才用。
+ * 🔴 规则时间线：
+ *   - 2026-10-08 立：默认必勾（依据见下）。
+ *   - 2026-10-24 上午（用户全局决定）：两个平台都改为**不勾**，守卫反向拦截（AI_DECLARE_SET）。
+ *   - 🔴 2026-10-24 同日二次变更（用户决定，**分平台**）：
+ *     抖音恢复**默认必勾** —— publish.cjs 5.5 步重新调 setAiDeclaration，
+ *     publish_guard.cjs 核对回读值与勾选值一致（AI_DECLARE_CHANGED_OR_MISSING）。
+ *     视频号（channels-autopublish，「视频标注=含AI生成内容」是另一套控件）**维持不标**。
  *
- * 旧规则（2026-10-08 立，2026-10-24 废止）曾默认必勾，当时的依据存档：
+ * 必勾依据存档：
  *  - 《人工智能生成合成内容标识办法》（2025-09-01 施行）
  *  - 《抖音用户服务协议》4.5：「发布或传播利用…生成式人工智能等新技术新应用制作的
  *    非真实音视频信息…应当以**显著方式**予以标识」
  *  - 抖音《关于升级 AI 内容标识功能的公告》
- * 背景调研见 ../抖音起量调研.md（已带废止标注）。
+ * 背景调研见 ../抖音起量调研.md（规则又改回去了，历史标注按日期读）。
  *
  * ── 实测结构（2026-10-08，creator.douyin.com 视频编辑页）────────────────────
  *   <section class="wrapper-XXX">              ← 「自主声明」字段，默认就可见（在「作品描述」下方）
@@ -53,9 +55,10 @@
  *     → 一律走 `FIND_DECLARE_MODAL`（按「请选择声明类型」文案 / ≥2 个 radio 认），**不取第一个**。
  *
  * 用法:
- *   const { readFieldValue, aiLike } = require('./declare.cjs'); // 发布链路：只读 + 反向拦截
- *   const r = await setAiDeclaration(page);                     // 手动运维：给存量作品补勾
- *   const r = await setAiDeclaration(page, { enable: false });   // 显式跳过
+ *   const { setAiDeclaration } = require('./declare.cjs');   // 发布链路：勾选 + 回读
+ *   const r = await setAiDeclaration(page);                     // 默认勾「内容由AI生成」
+ *   const r = await setAiDeclaration(page, { enable: false });   // 显式跳过（--no-ai-declare）
+ *   const { readFieldValue, aiLike } = require('./declare.cjs'); // 只要读回/判定时
  *   r = { ok, picked, options, reason }
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

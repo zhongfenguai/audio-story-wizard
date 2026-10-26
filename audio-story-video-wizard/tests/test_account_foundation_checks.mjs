@@ -17,9 +17,9 @@ test('visualPlan: 模式显式选择、数量门槛和遗留候选保持一致',
     config('hybrid');
     put('assets/covers', '01.jpg'); put('assets/covers', '02.jpg');
     put('visual/clips', '01.mp4');
-    for (let i = 0; i < 7; i++) put('visual/images', `${i}.jpg`);
+    for (let i = 0; i < 9; i++) put('visual/images', `${i}.jpg`);
     assert.equal(visualPlan(tmp).ok, false);
-    put('visual/images', '7.jpg');
+    put('visual/images', '9.jpg');
     assert.equal(visualPlan(tmp).ok, true);
     put('visual/clips', '02.mp4');
     assert.equal(visualPlan(tmp).ok, false, '混合模式不能静默忽略第二条视频');
@@ -38,7 +38,7 @@ test('visualPlan: 模式显式选择、数量门槛和遗留候选保持一致',
   } finally { fs.rmSync(tmp, { recursive:true, force:true }); }
 });
 
-test('cmdCheck: 对 ep >= 28 检查账号底座基线(1080x1920, 呼吸推拉, 1动+8静素材构成)', async () => {
+test('cmdCheck: 对 ep >= 28 检查账号底座基线(1080x1920, 呼吸推拉, 1动+10静素材构成)', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-guard-test-'));
   try {
     const rendersDir = path.join(tmp, 'renders');

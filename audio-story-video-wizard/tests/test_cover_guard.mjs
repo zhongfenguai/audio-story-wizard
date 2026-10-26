@@ -48,14 +48,14 @@ test('introPresentation: 仅当书封数 > 1 时计算快闪窗口，精准对�
     fs.writeFileSync(path.join(tmp, 'visual', 'clips', 'intro.mp4'), 'fixture');
     const win = introPresentation(tmp, ep, ep.episode);
     assert.ok(win);
-    // flashStart = lead(1.0) + slogan(1.5) + word(0.5) = 3.0s
-    assert.equal(win.flashStart, 3.0);
-    // count = 3, flashRaw = 0.22 * 3 - 0.06 * 2 = 0.66 - 0.12 = 0.54
-    // flashEnd = 3.0 + 0.54 = 3.54
-    assert.equal(Math.round(win.flashEnd * 100) / 100, 3.57);
+    // flashStart = lead(1.0) + slogan(1.5) + cardLinger(0.45) + word(0.5) = 3.45s
+    assert.equal(win.flashStart, 3.45);
+    // count = 3, slot 0.22 在 30fps 取整为 7 帧, flashRaw = 0.7667 + black 0.2 = 0.9667
+    // flashEnd = 3.45 + 0.9667 = 4.2167
+    assert.equal(Math.round(win.flashEnd * 100) / 100, 4.22);
     assert.equal(win.bookplateStart, win.flashEnd);
-    // 书封段 = 快闪结束 + 识别段书封停留(flash_hold_s 1.3) + 开场溶解(intro_dissolve_s 1.0)
-    assert.equal(Math.round(win.bookCoverEnd * 100) / 100, Math.round((win.flashEnd + 1.3 + 1.0) * 100) / 100);
+    // 书封段 = 快闪结束 + 识别段书封停留(flash_hold_s 1.8) + 开场溶解(intro_dissolve_s 1.0)
+    assert.equal(Math.round(win.bookCoverEnd * 100) / 100, Math.round((win.flashEnd + 1.8 + 1.0) * 100) / 100);
     assert.ok(coverSelectionErrors(tmp, ep, {vertical:{at:win.bookplateReady - 0.001}}).length);
     assert.ok(coverSelectionErrors(tmp, ep, {vertical:{at:win.bookplateReady}}).some((e)=>e.includes('书封展示段')),
       '书名卡淡入时画面仍是书封，不能当封面');
@@ -172,8 +172,8 @@ publish:
       renderFrameCovers({
         root: tmp,
         selections: {
-          vertical: { at: 0.5 },
-          horizontal: { at: 2.1 }, // 落在 2.0 ~ 2.38 之间
+          vertical: { at: 6.0 },
+          horizontal: { at: 2.6 }, // 落在 2.45 ~ 3.03 的快闪窗内
         },
         outDir: rendersDir,
       });
@@ -182,15 +182,15 @@ publish:
     // 2. renderFrameCandidates 生成候选帧 -> 自动过滤快闪与书封段，并记录原因
     const candResult = renderFrameCandidates({
       root: tmp,
-      times: [0.5, 2.1, 3.0, 5.0],
+      times: [0.5, 2.6, 4.0, 6.0],
     });
     assert.equal(candResult.rejected.length, 3);
-    assert.equal(candResult.rejected[1].at, 2.1);
+    assert.equal(candResult.rejected[1].at, 2.6);
     assert.ok(candResult.rejected[1].reason.includes('落在开场书封快闪区间'));
-    assert.equal(candResult.rejected[2].at, 3.0);
+    assert.equal(candResult.rejected[2].at, 4.0);
     assert.ok(candResult.rejected[2].reason.includes('落在片头书封展示段'));
     assert.equal(candResult.groups.length, 1);
-    assert.equal(candResult.groups[0].at, 5.0);
+    assert.equal(candResult.groups[0].at, 6.0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -212,7 +212,7 @@ test('cmdCheck: 封面快闪碰撞阻塞与单行行长/顶栏书名卡告警', 
       { zh: '今天分享的是', start: 1.0, end: 2.0 },
     ]));
 
-    // 1. 碰撞测试：横版落在 2.1s (快闪 2.0~2.38s 内)，钩子超长 (22 字未换行)，竖版选 0.5s (早于 2.38s)
+    // 1. 碰撞测试：横版落在 2.6s (快闪 2.45~3.03s 内)，钩子超长 (22 字未换行)，竖版选 0.5s (早于书名卡淡入)
     fs.writeFileSync(path.join(tmp, 'episode.yaml'), `
 episode: ep099
 title: 活着
@@ -233,7 +233,7 @@ publish:
     vertical:
       at: 0.5
     horizontal:
-      at: 2.1
+      at: 2.6
 `);
 
     const preview = path.join(rendersDir, 'preview.mp4');

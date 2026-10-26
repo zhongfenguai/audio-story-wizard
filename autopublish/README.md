@@ -28,9 +28,9 @@ flowchart LR
 
 1. `lib/accounts.cjs` 按显式 `--account` 解析账号，`lib/config.cjs` 提供端口、profile、OUT。
 2. `publish.cjs` 通过 `lib/cdp.cjs` 连接实例，检查登录 cookie 和页面账号 uid，再进入上传页。
-3. 从共享 spec 派生独立标题、正文与话题，上传视频，通过 `lib/tags.cjs` 注入话题，通过 `lib/publish_extras.cjs` 设置合集、排期与封面，通过 `lib/declare.cjs` 填 AI 声明。
+3. 从共享 spec 派生独立标题、正文与话题，上传视频，通过 `lib/tags.cjs` 注入话题，通过 `lib/publish_extras.cjs` 设置合集、排期与封面，通过 `lib/declare.cjs` 默认勾 AI 声明（2026-10-24 分平台：抖音必勾，`--no-ai-declare` 才跳过；视频号不标，见下）。
 4. 回读并校验表单，写 `form_check.json` 和 `ready_to_publish.png`，停在预览；`verify_form.cjs` 的后续检查只写 `verify_form.json`，保留准备目标。
-5. 填表、回读、提交共用 `lib/publish_guard.cjs`：核对账号、正文来源、标题含《书名》、所有目标话题已挂成链接、横竖封面比例与目标排期。`do_publish.cjs` 校验后点发布。缺任一项不点发布，回读失败也不会覆盖准备目标。
+5. 填表、回读、提交共用 `lib/publish_guard.cjs`：核对账号、正文来源、标题（默认留空；实验臂显式给 `title` 时须仍在表单且含《书名》）、AI 声明回读一致（抖音必勾）、所有目标话题已挂成链接、横竖封面比例与目标排期。`do_publish.cjs` 校验后点发布。缺任一项不点发布，回读失败也不会覆盖准备目标。
 6. 等发布结果，写 `publish_result.json` 与 `after_publish.png`。只有 `SUCCESS` 返回退出码 0；验证码、失败和结果未知均失败退出。
 
 ```bash
@@ -70,7 +70,7 @@ node do_publish.cjs --spec spec/epXXX.json --account "<账号名>"
 
 `spec` 字段：`video`、`hook`、`book`、`body`、`tags`，可选 `author`、`schedule`、`douyinSchedule`、`cover` 和抖音 `coverH`（旧 spec 里的 `markTag` 已随 2026-10-24 规则废弃，发布不再选 AI 标注）。排期格式为 `YYYY-MM-DD HH:mm`，使用平台本地时间；视频号用 `schedule`，抖音依次取 `--schedule`、`douyinSchedule`、`schedule`；均未提供时表示立即发表。未写 `cover` 时，两边使用视频所在集的 `renders/cover_vertical.jpg`；抖音横封面默认用同目录的 `cover_horizontal.jpg`。路径按命令当前工作目录解析。
 
-两边的文案统一由 [copy.cjs](copy.cjs) 派生：抖音标题为「金句｜《书名》」且保留书名，视频号短标题去逗号并限 16 字；正文使用同一段 `body`，视频号追加缺少的作者书名及话题，抖音话题挂成链接。现有 spec 已迁到这个格式。视频号各入口也兼容只有 `desc` / `shortTitle` 的格式，但该格式不能供抖音派生文案；混入手写字段且与派生结果不一致时停止。
+两边的文案统一由 [copy.cjs](copy.cjs) 派生：抖音标题 = 《书名》（2026-10-26 裁决，两平台一致；10-24「留空」口径已废止，spec 里的 `title` 不再覆盖），视频号短标题同为《书名》并限 16 字；正文使用同一段 `body`，视频号追加缺少的作者书名及话题，抖音话题挂成链接。现有 spec 已迁到这个格式。视频号各入口也兼容只有 `desc` / `shortTitle` 的格式，但该格式不能供抖音派生文案；混入手写字段且与派生结果不一致时停止。
 
 金句已经包含《书名》且没有超长时，抖音标题直接保留，避免重复追加。新分集封面从当前视频选帧：先 `glm cover --candidates ...`，再分别选横竖时间点，运行 `glm cover --check`。旧书封排版只作显式兼容。填表前验证当前PREVIEW验收及源视频/封面组指纹，不能只检查文件存在。
 

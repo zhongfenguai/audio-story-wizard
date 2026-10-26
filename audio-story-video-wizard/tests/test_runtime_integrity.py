@@ -84,7 +84,11 @@ class TestRuntimeIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
             config = project / 'episode.yaml'
-            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
+            config.write_text(
+                config.read_text(encoding='utf-8')
+                .replace('engine: voicestudio', 'engine: edge')
+                .replace('bilingual: false', 'bilingual: true'),
+                encoding='utf-8')
             for stage in ['BRIEF', 'SCRIPT', 'VISUAL']:
                 self.confirm(project, stage)
             images = project / 'visual' / 'images'

@@ -19,7 +19,9 @@ export function buildCatalog(workspace) {
     const isMaster = fs.existsSync(master) && fs.statSync(master).isFile() && fs.statSync(master).size > 0;
     const themeKey = Object.keys(meta).find((key) => key.startsWith('主题句'));
     data[dir.name] = {
-      title: meta['标题'] || episode.title || '',
+      // 发布面单一「文案」工件(2026-10-24):title 字段为展示用兜底;新集发布以「文案」行(旁白摘录)为准。
+      title: meta['文案'] || meta['标题'] || episode.title || '',
+      desc: meta['文案'] || '',
       tags: meta['标签'] ? meta['标签'].split(/[,，\s#]+/u).filter(Boolean) : buildTags(episode),
       theme: themeKey ? meta[themeKey] : '',
       book: episode.book?.name || '',

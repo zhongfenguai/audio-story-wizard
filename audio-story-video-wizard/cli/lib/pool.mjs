@@ -81,7 +81,7 @@ export function listPool(pack, { kind = 'video' } = {}) {
  * @param {(e: object) => number} [o.hueOf] 素材色相；配合 maxSpread 控制整集跨度
  * @param {number} [o.maxSpread] 整集色相跨度上限
  */
-export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind = 'video', exclude = new Set(), colorOk, durationOk, hueOf, maxSpread, fixedHues = [] }) {
+export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind = 'video', exclude = new Set(), include = null, colorOk, durationOk, hueOf, maxSpread, fixedHues = [], peopleOf, minPeople = 0 }) {
   const { entries, missingLedger, files } = listPool(pack, { kind });
   // 源 id → 用过它的集（排除 `pool` 这个「还在池子里」的伪集）
   const usedBy = new Map();
@@ -93,7 +93,8 @@ export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind
     if (!usedBy.has(id)) usedBy.set(id, new Set());
     usedBy.get(id).add(ep);
   }
-  const avail = entries.filter((e) => !exclude.has(e.file));
+  const avail = entries.filter((e) => !exclude.has(e.file))
+    .filter((e) => !include || include.has(e.file));   // --include 人审名单:只在名单内选(禁忌/配比由名单上游把关)
   const inWindow = colorOk ? avail.filter((e) => colorOk(e)) : avail;
   const dropped = avail.length - inWindow.length;
   // 片长是准入条件，先过滤再区分新料与复用料，不能用短新料挤掉合格长料。
@@ -105,7 +106,10 @@ export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind
     if (others.length) reused.push({ ...e, reusedIn: others });
     else fresh.push({ ...e, reusedIn: null });
   }
-  const picked = chooseFromPool({ fresh, reused, need, hueOf, maxSpread, fixedHues });
+  const picked = enforcePeopleQuota({
+    picked: chooseFromPool({ fresh, reused, need, hueOf, maxSpread, fixedHues }),
+    eligible, peopleOf, minPeople,
+  });
   return {
     picked,
     poolSize: entries.length,
@@ -221,6 +225,59 @@ export function poolClipNames() {
     for (const f of files) if (f.endsWith('.mp4')) names.add(f);
   }
   return { names, packs };
+}
+
+/**
+ * 池级人物标注索引（C6b,2026-10-26 对标账号A对照收尾）。
+ *
+ * 数据底座 = `assets/pool/<pack>/PEOPLE.json`（scripts 侧 people.swift / macOS Vision
+ * VNDetectHumanRectanglesRequest 生成,人工补标写同一文件）。格式：`{ "<文件名>": people数量 }`。
+ * 对标账号A 62s 新片实测过半帧位有人物（85%+ 背影侧影）,报告 C6b 门槛 = 每集人物素材 ≥3 张。
+ * 按**文件名**建索引（跨全部母题包）—— 取料是保名复制,与 poolClipNames 同一套口径。
+ *
+ * @param {string} [root] 池根目录（默认 POOL_ROOT;测试注入用）
+ * @returns {Map<string, number>} 文件名 → 人物数（无标注的文件不在表里）
+ */
+export function peopleIndex(root = POOL_ROOT) {
+  const index = new Map();
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch { return index; }
+  for (const p of dirs) {
+    let data = null;
+    try { data = JSON.parse(fs.readFileSync(path.join(root, p, 'PEOPLE.json'), 'utf8')); } catch { continue; }
+    if (!data || typeof data !== 'object') continue;
+    for (const [name, count] of Object.entries(data)) {
+      const n = Number(count);
+      if (Number.isFinite(n) && n >= 0) index.set(name, Math.floor(n));
+    }
+  }
+  return index;
+}
+
+/**
+ * 人物配额执行（纯函数）—— 从已选集合出发,用同窗口合格池里的人物素材**原位替换**尾部非人物项,
+ * 直到配额满足或无人选。替换保持 picked 顺序（picked 顺序即成片出场顺序）。
+ *
+ * @param {{picked: Array, eligible: Array, peopleOf?: (entry) => number, minPeople?: number}} o
+ */
+export function enforcePeopleQuota({ picked = [], eligible = [], peopleOf, minPeople = 0 }) {
+  if (typeof peopleOf !== 'function' || !(minPeople > 0)) return picked;
+  const hasPeople = (e) => (Number(peopleOf(e)) || 0) >= 1;
+  const result = [...picked];
+  const chosen = new Set(result);
+  let have = result.filter(hasPeople).length;
+  if (have >= minPeople) return result;
+  const candidates = eligible.filter((e) => hasPeople(e) && !chosen.has(e));
+  // 从尾往前换：chooseFromPool 的头部是色域滑窗的最优解,牺牲尾部最少伤整集观感。
+  for (let i = result.length - 1; i >= 0 && have < minPeople && candidates.length; i -= 1) {
+    if (hasPeople(result[i])) continue;
+    result[i] = candidates.shift();
+    have += 1;
+  }
+  return result;
 }
 
 /**

@@ -144,7 +144,7 @@ class TestReferencesAndAssets(unittest.TestCase):
         """EPISODE_DEFAULTS 里引用的音效文件必须真实存在 —— 默认值悬空会让新项目首跑就静默掉音效。"""
         import re
         proj = (ROOT / "cli" / "lib" / "project.mjs").read_text(encoding="utf-8")
-        referenced = re.findall(r"(?:intro|cover):\s*'([^']+\.mp3)'", proj)
+        referenced = re.findall(r"(?:intro|cover):\s*'([^']+\.(?:mp3|wav))'", proj)
         self.assertTrue(referenced, "project.mjs 里找不到默认音效引用")
         for name in referenced:
             self.assertTrue((ROOT / "assets" / "sfx" / name).exists(),
@@ -381,7 +381,7 @@ class TestVisualSelectionBoundary(unittest.TestCase):
 
     def test_style_pack_is_single_source(self):
         t = self._text("references/style-pack.md")
-        for phrase in ("选材不判语义匹配", "不得以“匹配度低”", "7. **不判语义匹配**"):
+        for phrase in ("选材不判语义匹配", "不得以“匹配度低”", "8. **不判语义匹配**"):
             self.assertIn(phrase, t, "style-pack.md 缺选材边界：%s" % phrase)
 
     def test_entry_docs_repeat_the_boundary(self):
@@ -424,7 +424,7 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
     这组护栏锁四件事：
       ① selection.md 是唯一入口，写清书型分层、语录稿、原句钉与候选数；
       ② SKILL / BRIEF / workflow 真的路由到它，不是只多一份文档；
-      ③ 立项卡字段在场（书型、伤口题、原句钉、书名文案测试、备选、失败条件）；
+      ③ 立项卡字段在场（书型、伤口题、原句钉、书名标签测试、备选、失败条件）；
       ④ 不新增阶段，旧模板只读、不再作为新集选项。
     """
 
@@ -444,7 +444,7 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
     def test_brief_has_the_selection_card(self):
         t = self._text("assets/brief-template.md")
         for phrase in ("选题卡", "书型分层", "语录稿", "伤口题", "原句钉",
-                       "备选书目", "失败条件", "书名文案测试"):
+                       "备选书目", "失败条件", "书名标签测试"):
             self.assertIn(phrase, t, f"brief-template.md 缺立项卡字段：{phrase}")
 
     def test_writing_entrypoints_link_selection(self):

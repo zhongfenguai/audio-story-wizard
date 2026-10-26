@@ -117,6 +117,30 @@ class TestCliInitAndConfig(unittest.TestCase):
             self.assertEqual(payload["derived"]["char_budget"], round(65 / 60 * payload["episode"]["wpm"]))
             self.assertEqual(payload["derived"]["beats"], 5)
 
+    def test_init_randomizes_bgm_and_writes_calibration(self):
+        manifest = json.loads((ROOT / "assets" / "bgm" / "manifest.json").read_text(encoding="utf-8"))
+        refs = {t.get("track_ref") for t in manifest["tracks"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "ep"
+            result = run_glm(["init", str(project), "--title", "T"], tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ep = json.loads(run_glm(["config", "--json"], project).stdout)["episode"]
+            bgm = ep["audio"]["bgm"]
+            self.assertIn(bgm["track"], refs, "init 应写入随机曲目")
+            self.assertIn("ritual_swell_db", bgm)
+            self.assertIn("ritual_flash_boost_db", bgm)
+            self.assertIn(ep["audio"]["peak_tamer_threshold_db"], (-4, -6.5))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "ep"
+            result = run_glm(["init", str(project), "--title", "T", "--no-random-bgm"], tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ep = json.loads(run_glm(["config", "--json"], project).stdout)["episode"]
+            self.assertEqual(ep["audio"]["bgm"]["track"], "old-old-love-1038.mp3")
+            self.assertEqual(ep["audio"]["bgm"]["ritual_swell_db"], 0)
+            self.assertEqual(ep["audio"]["bgm"]["ritual_flash_boost_db"], 0)
+            self.assertEqual(ep["audio"]["peak_tamer_threshold_db"], -4)
+
     def test_out_of_band_duration_warns(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "ep"
@@ -197,7 +221,7 @@ console.log(JSON.stringify(first));
 
 @unittest.skipUnless(NODE, "需要 node 才能跑 YAML 往返")
 class TestBuildTags(unittest.TestCase):
-    """标签三槽框架(2026-10-10):classify/exp 固定槽 + book 自动带出;老格式整串 tags 原样尊重。"""
+    """标签框架(2026-10-10 立;2026-10-24 晚对齐对标账号A:固定四词+书名,作者名撤出;老格式整串 tags 原样尊重)。"""
 
     def _run(self, episode_obj):
         script = f"""
@@ -216,7 +240,8 @@ console.log(JSON.stringify(buildTags({json.dumps(episode_obj, ensure_ascii=False
             "publish": {"tags_classify": ["好书分享"], "tags_exp": ["治愈"]},
             "book": {"name": "小王子", "author": "圣埃克苏佩里"},
         })
-        self.assertEqual(tags, ["好书分享", "治愈", "圣埃克苏佩里", "小王子"])
+        self.assertEqual(tags, ["好书分享", "治愈", "小王子"],
+                         "2026-10-24 对齐:作者名撤出话题,不再由 book.author 带出")
 
     def test_dedup_when_exp_equals_book(self):
         tags = self._run({
@@ -235,7 +260,8 @@ console.log(JSON.stringify(buildTags({json.dumps(episode_obj, ensure_ascii=False
 
     def test_empty_book_no_empty_entries(self):
         tags = self._run({"publish": {}, "book": {"name": "", "author": ""}})
-        self.assertEqual(tags, ["好书分享", "情感共鸣", "治愈"], "无书时退到框架默认槽位,无空串")
+        self.assertEqual(tags, ["读书分享", "文字共鸣", "文学", "情感共鸣"],
+                         "无书时退到框架默认固定四词(与 copy.cjs 固定词同源),无空串")
 
 
 @unittest.skipUnless(NODE, "需要 node 才能测 L1 CLI")

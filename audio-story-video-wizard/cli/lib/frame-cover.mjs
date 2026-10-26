@@ -1,11 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashFile } from './cache.mjs';
 import { loadEpisode } from './project.mjs';
 import { previewBuildVersion, writeArtifactRecord, fingerprint } from './artifact-contract.mjs';
 import { ffmpeg, probe, introPresentation } from './media.mjs';
-import { COVER_SPECS, commitCoverPair } from './cover-output.mjs';
+import { COVER_SPECS, commitCoverPair, coverManifestPath } from './cover-output.mjs';
 import { buildCoverAss, escFilterPath } from './cover.mjs';
 
 function frameRendererHash() {
@@ -89,6 +90,63 @@ function renderFrame(source, spec, selection, file, assFile = null) {
   if (assFile) vf.push(`ass=${escFilterPath(assFile)}`);
   ffmpeg(['-ss',String(selection.at),'-i',source,'-frames:v','1',
     '-vf', vf.join(','), '-q:v','2',file]);
+}
+
+/** 逐字节均值差（C2 纯函数端）：两段等长 RGB24 缓冲的 |a-b| 均值,0~255。 */
+export function meanAbsDiff(a, b) {
+  if (!Buffer.isBuffer(a) || !Buffer.isBuffer(b) || !a.length || a.length !== b.length) return null;
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function rawRgb24(file) {
+  const raw = `${file}.raw`;
+  try {
+    ffmpeg(['-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+    return fs.readFileSync(raw);
+  } finally { fs.rmSync(raw, { force: true }); }
+}
+
+/**
+ * C2 封面取帧像素比对（2026-10-26 对标账号A对照收尾,对照方案 §5-C,阈值 ≤8/255）。
+ *
+ * 证据链（frameCoverEvidenceErrors）能证明「manifest 指向当前母带」,但拦不住
+ * 「jpg 被手工替换成别的图」。这里按 manifest 的 at/crop **重抽**一帧,与交付的封面 jpg
+ * 逐像素求均值差:同一构建的同参数 ffmpeg 输出是确定性的,正常应 ≈0;jpg 有损压制的
+ * 重抽路径与封面一致,容差 8/255 只兜编解码抖动。
+ *
+ * @returns {{errors: string[], diffs: Array<{name: string, diff: number}>, maxDiff: number}}
+ */
+export function coverFramePixelDiff(record, { tolerance = 8 } = {}) {
+  const errors = [];
+  const diffs = [];
+  let maxDiff = 0;
+  if (!record?.source || !record?.frames || typeof record.frames !== 'object') {
+    return { errors: ['封面记录缺 source/frames,无法做像素比对'], diffs, maxDiff };
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-diff-'));
+  try {
+    for (const spec of COVER_SPECS) {
+      const frame = record.frames[spec.name];
+      const coverFile = record.project_root
+        ? path.join(record.project_root, 'renders', `cover_${spec.name}.jpg`)
+        : path.join(path.dirname(record.source), `cover_${spec.name}.jpg`);
+      if (!frame?.crop || !fs.existsSync(coverFile)) continue;
+      const re = path.join(tmpDir, `${spec.name}.jpg`);
+      try {
+        renderFrame(record.source, spec, { at: frame.at, crop: frame.crop }, re);
+        const diff = meanAbsDiff(rawRgb24(coverFile), rawRgb24(re));
+        if (diff == null) { errors.push(`${spec.name} 封面重抽像素读不出(尺寸或编码异常)`); continue; }
+        diffs.push({ name: spec.name, diff });
+        maxDiff = Math.max(maxDiff, diff);
+        if (diff > tolerance) errors.push(`${spec.name} 封面与母带 @${frame.at}s 重抽帧均值差 ${diff.toFixed(1)}/255(> ${tolerance}) —— 封面不是当前母带的帧,重新 glm cover`);
+      } catch (error) {
+        errors.push(`${spec.name} 封面重抽失败: ${error.message}`);
+      }
+    }
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+  return { errors, diffs, maxDiff };
 }
 
 /** 生成和验收使用最终选帧值；书名卡未完全显现时不能交付竖封面。 */

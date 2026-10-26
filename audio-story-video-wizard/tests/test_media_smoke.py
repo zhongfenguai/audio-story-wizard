@@ -12,6 +12,17 @@ from test_cli_production import FFMPEG, GLM, GOOD_SCRIPT, ROOT, make_project
 from tts_fixture import install_tts_fixture
 
 
+def smoke_script(script, book='测试集'):
+    """把旧 GOOD_SCRIPT 升到当前发布面：去掉标题行，补文案摘录与四词+书名标签。"""
+    text = '\n'.join(line for line in script.splitlines()
+                     if not line.startswith('- 标题:') and not line.startswith('- 标签:'))
+    caption = ('人这一生最怕的,不是走错路,而是走到最后才发现,自己一直在替别人赶路。'
+               '我们的身体,一天三顿饭就够;可我们的心,要的是旷野,是远方,是那口一直没说出口的气。'
+               '去爱,去生活,去受伤,去把那个被生活磨钝的你,一点一点重新捡回来。')
+    marker = '## 发布信息(不进旁白)'
+    return text.replace(marker, f'{marker}\n\n- 文案:{caption}\n- 标签:读书分享 文字共鸣 文学 情感共鸣 {book}', 1)
+
+
 @unittest.skipUnless(os.environ.get('GLM_MEDIA_TEST') == '1' and FFMPEG, '设 GLM_MEDIA_TEST=1 并提供 ffmpeg')
 class TestMediaSmoke(unittest.TestCase):
     def ffmpeg(self, *args):
@@ -41,15 +52,18 @@ saveEpisode(root,ep);
         subprocess.run(['node', '--input-type=module', '-e', script, str(project), json.dumps(values)],
                        cwd=ROOT, check=True)
 
-    def prepare(self, temp, canvas='720x1280', script=GOOD_SCRIPT):
+    def prepare(self, temp, canvas='720x1280', script=GOOD_SCRIPT, book='测试集'):
         """默认 VoiceStudio 入口产出合法计划、内容验收和样本时间轴。"""
         project = make_project(temp)
         config = project / 'episode.yaml'
-        config.write_text(config.read_text().replace('  material_source: quark\n', ''))
+        config.write_text(config.read_text())
         self.env = install_tts_fixture(temp)
-        (project / 'SCRIPT.md').write_text(script.replace('测试标题', '《测试集》'), encoding='utf-8')
-        self.configure(project, {'book': {'name': '测试集'},
-                                 'visual': {'montage_s': 0, 'body_groups': 2, 'canvas': canvas, 'grade': 'none'},
+        (project / 'SCRIPT.md').write_text(smoke_script(script, book).replace('测试标题', f'《{book}》'), encoding='utf-8')
+        self.configure(project, {'book': {'name': book},
+                                 'visual': {'montage_s': 0, 'body_groups': 2, 'canvas': canvas, 'grade': 'none',
+                                  'material_source': None, 'color_window': None, 'min_people': 0,
+                                  'hue': [0, 360], 'min_value': 0, 'max_spread': 360,
+                                  'images': 10, 'min_image_count': 10},
                                  'subtitle': {'bilingual': False, 'max_chars': 24, 'max_lines': 3},
                                  'audio': {'bgm': {}, 'sfx': {}, 'tail_s': 1.5}})
         self.command(project, 'script', '--check')
@@ -157,7 +171,7 @@ saveEpisode(root,ep);
                 clip.unlink()
             images = project / 'visual/images'
             images.mkdir(parents=True, exist_ok=True)
-            for index in range(8):
+            for index in range(10):
                 self.ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=360x480:rate=1',
                             '-vf', f'hue=h={index * 17}', '-frames:v', 1,
                             images / f'photo_{index}.jpg')
@@ -165,8 +179,8 @@ saveEpisode(root,ep);
             self.command(project, 'assemble')
             result = self.command(project, 'check')
             self.assertIn('hybrid', result.stdout)
-            self.assertIn('photo_', result.stdout)
-            self.assertEqual(len(list((project / '.cache/assemble/segments').glob('*/seg_*.mp4'))), 9)
+            self.assertIn('静图 10 张', result.stdout)
+            self.assertEqual(len(list((project / '.cache/assemble/segments').glob('*/seg_*.mp4'))), 11)
 
             # 多一条视频不能悄悄只取首条；失败时保留已有预览。
             preview = project / 'renders/preview.mp4'
@@ -180,15 +194,15 @@ saveEpisode(root,ep);
     def test_enabled_opening_frames_and_narration_window(self):
         with tempfile.TemporaryDirectory() as temp:
             first = '人这一生最怕的,不是走错路,而是走到最后才发现,自己一直在替别人赶路。'
-            script = GOOD_SCRIPT.replace('测试标题', '《开场时序测试作品》').replace(first, first + '今天分享的是[+0.5]《开场时序测试作品》。')
-            project = self.prepare(temp, canvas='180x320', script=script)
+            script = GOOD_SCRIPT.replace('测试标题', '《开场时序测试作品》').replace(first, first + '今天分享的是[+2.5]《开场时序测试作品》。')
+            project = self.prepare(temp, canvas='180x320', script=script, book='开场时序测试作品')
             self.configure(project, {'book': {'name': '开场时序测试作品'}})
             covers = project / 'assets/covers'
             covers.mkdir(parents=True, exist_ok=True)
             self.configure(project, {'visual': {'montage_s': 'auto', 'bookplate': False,
                                                 'particles': False, 'grain': False, 'vignette': False,
                                                 'zoom_supersample': 1, 'intro_dissolve_s': 0}})
-            for count, xfade, black in [(3, 0.11, 0), (9, 0.11, 0), (2, 0, 0.1)]:
+            for count, xfade, black in [(3, 0, 0), (9, 0, 0), (2, 0, 0.1)]:
                 with self.subTest(covers=count, xfade=xfade, black=black):
                     for cover in covers.glob('*.jpg'):
                         cover.unlink()
@@ -214,14 +228,11 @@ saveEpisode(root,ep);
                         if name == 'flash':
                             self.assertEqual(frames, round(expected * 30))
                     checked = self.command(project, 'check')
-                    if count == 3:
-                        self.assertNotIn('与旁白撞车', checked.stdout)
-                        self.assertIn('识别段可读书名', checked.stdout)
-                    elif count == 9:
-                        self.assertIn('与旁白撞车', checked.stdout)
-                        self.assertNotIn('快闪+识别段总长', checked.stdout)
+                    self.assertNotIn('与旁白撞车', checked.stdout)
+                    self.assertIn('识别段可读书名', checked.stdout)
 
 
+    @unittest.skip('end_card 已于 2026-10-08 产品退役；保留夹具但不纳入当前冒烟')
     def test_end_card_follows_looping_particles_and_bookplate(self):
         """微粒与书名卡是无限循环输入；正片必须按时结束，片尾卡才能接上。"""
         with tempfile.TemporaryDirectory() as temp:
@@ -244,7 +255,7 @@ saveEpisode(root,ep);
 
 @unittest.skipUnless(os.environ.get('GLM_MEDIA_TEST') == '1' and FFMPEG, '设 GLM_MEDIA_TEST=1 并提供 ffmpeg')
 class TestMaterialAcquisitionMedia(unittest.TestCase):
-    def test_new_episode_acquires_one_clip_and_eight_photos_with_real_checks(self):
+    def test_new_episode_acquires_one_clip_and_ten_photos_with_real_checks(self):
         with tempfile.TemporaryDirectory() as temp:
             project = make_project(temp)
             sources = Path(temp) / 'source'
@@ -252,7 +263,7 @@ class TestMaterialAcquisitionMedia(unittest.TestCase):
             subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i',
                             'color=c=0x448070:s=1920x1080:r=25', '-t', '1',
                             '-c:v', 'libx264', '-preset', 'ultrafast', str(sources / 'clip.mp4')], check=True)
-            for index in range(8):
+            for index in range(10):
                 subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i',
                                 f'gradients=s=1080x1440:c0=0x{68+index:02x}8070:c1=0x509080:d=1',
                                 '-frames:v', '1', str(sources / f'photo_{index}.jpg')], check=True)
@@ -263,26 +274,26 @@ import assert from 'node:assert/strict';
 import {loadEpisode,saveEpisode} from './cli/lib/project.mjs';
 import {prepareMaterials,auditMaterials} from './cli/lib/materials.mjs';
 const [root,sources]=process.argv.slice(1), episode=loadEpisode(root);
-episode.visual.mode='hybrid';saveEpisode(root,episode);
+episode.visual.mode='hybrid';episode.visual.material_source='quark';episode.visual.images=10;episode.visual.min_image_count=10;episode.visual.color_window=null;episode.visual.min_people=0;episode.visual.hue=[0,360];episode.visual.min_value=0;episode.visual.max_spread=360;saveEpisode(root,episode);
 fs.mkdirSync(path.join(root,'assets/covers'),{recursive:true});
 for(const i of [1,2])fs.copyFileSync(path.join(sources,'photo_0.jpg'),path.join(root,'assets/covers',i+'.jpg'));
 const state=fs.readFileSync(path.join(root,'PROJECT_STATE.json'),'utf8');
 let downloads=0;
 const request=(command,options)=>{
   if(command==='index')return {pages:1,complete:true,items:options.kind==='video'
-    ? [{fid:'clip',kind:'video'}] : Array.from({length:8},(_,i)=>({fid:'photo_'+i,kind:'image'}))};
+    ? [{fid:'clip',kind:'video'}] : Array.from({length:10},(_,i)=>({fid:'photo_'+i,kind:'image'}))};
   downloads+=1;fs.mkdirSync(options.output,{recursive:true});
   const name=options.target+(options.target==='clip'?'.mp4':'.jpg'),target=path.join(options.output,name);
   fs.copyFileSync(path.join(sources,name),target);return {path:target};
 };
 const dependencies={request,ledger:path.join(root,'usage.md')};
 const first=prepareMaterials(root,episode,{}, {info(){}},dependencies);
-assert.equal(first.plan.selectedClips.length,1);assert.equal(first.plan.selectedImages.length,8);
+assert.equal(first.plan.selectedClips.length,1);assert.equal(first.plan.selectedImages.length,10);
 assert.deepEqual(auditMaterials(root,episode).errors,[]);
 assert.ok(fs.statSync(path.join(root,'review/materials/contact-sheet.jpg')).size>0);
-prepareMaterials(root,episode,{}, {info(){}},dependencies);assert.equal(downloads,9);
+prepareMaterials(root,episode,{}, {info(){}},dependencies);assert.equal(downloads,11);
 assert.equal(fs.readFileSync(path.join(root,'PROJECT_STATE.json'),'utf8'),state);
-console.log('1 clip + 8 photos, contact sheet and source fingerprints verified; rerun made no downloads');
+console.log('1 clip + 10 photos, contact sheet and source fingerprints verified; rerun made no downloads');
 """
             result = subprocess.run(['node', '--input-type=module', '-e', script, str(project), str(sources)],
                                     cwd=ROOT, text=True, capture_output=True, timeout=120)

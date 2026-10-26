@@ -2,7 +2,7 @@
 
 用于制作音频优先的竖屏书评和金句视频：文案、配音、素材、字幕、预览、成片检查与交付。可作为 Agent Skill 使用，也可以直接运行 Node CLI。
 
-当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从本地素材池准备（或从夸克按需补充），背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用1段首镜实拍与至少8张正文摄影图；video为全视频模式，static为显式静图模式。配音引擎、时长、版式及字幕参数集中在episode.yaml；默认值来自EPISODE_DEFAULTS，本集已确认的覆盖优先。默认65秒、248字/分、book-label，段落数量按内容决定；不从上一集自动继承预算。
+当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从本地素材池准备（或从夸克按需补充），背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用 1 段首镜实拍与至少 10 张正文摄影图（单镜停留 ≈5.8s）；video 为全视频模式，static 为显式静图模式。默认账号皮肤暖调、素材窗绿 70–240°、人物 ≥3 张、中文单语字幕；配音引擎、时长、版式及字幕参数集中在 episode.yaml，默认值来自 EPISODE_DEFAULTS，本集已确认的覆盖优先。默认 65 秒、248 字/分、book-label，段落数量按内容决定；不从上一集自动继承预算。
 
 ## 开始
 
@@ -42,7 +42,7 @@ node "$GLM_ENTRY" run
 | voice | 配音、SRT 和句级时间轴 |
 | pool | 可选本地缓存取用（视频 / 摄影图），保留来源记录 |
 | visual | 夸克取料、质量筛选、来源记录与联系表；显式选择才生成图片 |
-| subtitle | 中文字幕与双语 ASS；缺英文时生成待译清单 |
+| subtitle | 中文字幕（默认单语）；双语需本集配置，缺英文时生成待译清单 |
 | assemble | 合成预览，保护已有母片 |
 | check | 媒体、字幕、运动、响度、素材与封面检查 |
 | bgm | 选曲与换曲：list / show / use / check（曲库见 `assets/bgm/`） |
@@ -111,4 +111,4 @@ node --test tests/*.mjs
 
 ## 发布封面选帧
 
-新集默认从当前构建视频提取画面，不单独重排书封。先在分集目录运行 `cover --candidates 0.5,2,5` 查看review候选，再用 `cover --at-v <秒数> --at-h <秒数>`选定横竖版，最后 `cover --check`。没有当前预览版本或未选时间点时停止；纯封面改动不触发音频和视频重建。具体配置与兼容方式见[发布封面](references/cover-design.md)。
+新集默认从当前构建视频提取画面，不单独重排书封。`glm init` 已写入标准品牌帧 6.5s（书名卡+水印在场、书封段之后）；开场参数有改动时先运行 `cover --candidates 6,6.5,8` 查看review候选，再用 `cover --at-v <秒数> --at-h <秒数>`选定横竖版，最后 `cover --check`。没有当前预览版本或未选时间点时停止；纯封面改动不触发音频和视频重建。具体配置与兼容方式见[发布封面](references/cover-design.md)。

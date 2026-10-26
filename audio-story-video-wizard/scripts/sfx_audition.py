@@ -103,16 +103,17 @@ def silence(dst, dur):
          "-i", f"anullsrc=r={SR}:cl=stereo", "-t", str(dur), dst])
 
 
-def render_set(spec_raw, item, dst):
+def render_set(spec_raw, item, dst, lead=0.5, flash=1.30, tail=0.90):
     """把一条快闪段(0.5s 前导 + 1.3s 快闪 + 尾部)渲染出来 —— 参数照抄产线 assemble。
 
+    lead/flash/tail 可由 spec 顶层同名键覆盖(2026-10-25:快闪加长到 1.6s 后,
+    写死的 1.3s 会把"减速收尾"型音效的尾巴切掉,试听失真)。
     两遍:先按角色电平对齐混一版,再整体峰归一到 -1.5 dBFS 出成品。
     为什么要第二遍:九枪瞬时峰叠在床底噪上,现状那套(点 vol 2.0)实测已经**削顶**;
     试听件再削一次就没法比音色了。峰归一**不改变三轨之间的相对关系**,只把上限抬平。
     """
     by_id = {r["id"]: r for r in spec_raw}
     beds = [by_id.get(item.get("bed")), by_id.get(item.get("tick")), by_id.get(item.get("card"))]
-    lead, flash, tail = 0.5, 1.30, 0.90
     step = 4 / 30.0          # fSlot − xfF = 4 帧 @30fps(交叉溶解吃掉重叠)
     gains = {}
     for role, r in zip(("bed", "tick", "card"), beds):
@@ -186,7 +187,9 @@ def main():
         report = []
         for j, s in enumerate(spec["sets"], 1):
             label_wav(f"方案 {j}", os.path.join(tmp, f"q{j:03d}a.wav")); add(f"q{j:03d}a.wav")
-            _, trim = render_set(spec["raw"], s, os.path.join(tmp, f"q{j:03d}b.wav"))
+            _, trim = render_set(spec["raw"], s, os.path.join(tmp, f"q{j:03d}b.wav"),
+                                 lead=spec.get("lead", 0.5), flash=spec.get("flash", 1.30),
+                                 tail=spec.get("tail", 0.90))
             add(f"q{j:03d}b.wav")
             silence(os.path.join(tmp, f"q{j:03d}c.wav"), 0.30); add(f"q{j:03d}c.wav")
             report.append(f"方案 {j} · {s['label']:<10} 床={s.get('bed')} 点={s.get('tick')} "

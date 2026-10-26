@@ -456,7 +456,7 @@ class TestVisualAndSubtitle(unittest.TestCase):
             result = run_glm(["visual", "--placeholder"], project)
             self.assertEqual(result.returncode, 0, result.stderr)
             images = sorted((project / "visual" / "images").glob("*.jpg"))
-            self.assertEqual(len(images), 8, "图片预算独立于段落数")
+            self.assertEqual(len(images), 10, "图片预算独立于段落数")
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v",
                  "-show_entries", "stream=width,height", "-of", "csv=p=0", str(images[0])],
@@ -471,7 +471,11 @@ class TestVisualAndSubtitle(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
             config = project / 'episode.yaml'
-            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
+            config.write_text(
+                config.read_text(encoding='utf-8')
+                .replace('engine: voicestudio', 'engine: edge')
+                .replace('bilingual: false', 'bilingual: true'),
+                encoding='utf-8')
             (project / "SCRIPT.md").write_text(GOOD_SCRIPT, encoding="utf-8")
             audio = project / "audio"
             ensure_dir(audio)
@@ -502,7 +506,11 @@ class TestVisualAndSubtitle(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp)
             config = project / 'episode.yaml'
-            config.write_text(config.read_text().replace('engine: voicestudio', 'engine: edge'), encoding='utf-8')
+            config.write_text(
+                config.read_text(encoding='utf-8')
+                .replace('engine: voicestudio', 'engine: edge')
+                .replace('bilingual: false', 'bilingual: true'),
+                encoding='utf-8')
             audio = project / "audio"
             ensure_dir(audio)
             stem = "ep"

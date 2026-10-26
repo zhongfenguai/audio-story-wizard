@@ -10,11 +10,11 @@
 
 🔴 **选材不判语义匹配**：书中的火堆、驯鹿、森林、海岸等元素不要求出现在画面里，素材也不要求与旁白逐句对应。BENCHMARKS 里的“视觉母题”“素材锚点”和对标镜头只用于理解氛围，不构成选材、拒收或换料条件；不得以“匹配度低”为由要求补拍或换料。
 
-`visual.skin` 读取 `cli/lib/project.mjs::SKIN_PRESETS`；支持 faded-film、faded-film-teal、faded-film-warm、faded-film-dark。本集明确配置优先于皮肤预设。默认画布 1080×1920，内容区 3:4，上下各留 240px；字幕、顶部胶囊与水印按统一版式。
+`visual.skin` 读取 `cli/lib/project.mjs::SKIN_PRESETS`；支持 faded-film、faded-film-teal、faded-film-warm、faded-film-dark。本集明确配置优先于皮肤预设。账号默认皮肤为 `faded-film-warm`（ep033/ep034 定版）；存量青绿集用 `faded-film-teal`。默认画布 1080×1920，内容区 3:4，上下各留 240px；字幕、顶部胶囊与水印按统一版式。
 
 ### 1b · 色域
 
-`visual.color_palette` 使用本集明确选择，缺省时使用已选皮肤的色域或账号默认，不从 `visual.motif_pack`、书名、目录名称推导。调色板窗口与公共阈值分别由 `COLOR_PALETTES`、`COLOR_BASELINE` 定义；`resolveColorBaseline` 统一解析。
+`visual.color_palette` 使用本集明确选择，缺省时使用已选皮肤的色域或账号默认，不从 `visual.motif_pack`、书名、目录名称推导。账号默认 `warm`；对标账号A对齐集声明 `color_window: [70,240]`（绿 70–160 + 蓝 160–240）、`max_spread: 170`、`min_people: 3`。调色板窗口与公共阈值分别由 `COLOR_PALETTES`、`COLOR_BASELINE` 定义；`resolveColorBaseline` 统一解析。
 
 本集可明确覆盖 `visual.color_window`、`max_spread`、`min_value`。所有选用的视频和摄影图都测量色相、明度、饱和度和集内跨度；不按暖色、海、乡土等标签直接拒收。grade 只做微调，不能替代原素材质量和色域检查。
 
@@ -28,7 +28,7 @@ node <技能目录>/cli/glm.mjs color <素材或目录> --json --strict
 
 ## 第 2 层 · 检索分类
 
-`MOTIF_PACKS` 供可选本地缓存工具查找分类；`visual.motif_pack` 不再是新集必填字段。已有配置可继续用于 `glm pool --pack <分类>`（视频）或 `glm pool --images --pack <分类>`（摄影图），不得据此要求换书、统一整集题材或自动换调色板。
+`MOTIF_PACKS` 供可选本地缓存工具查找分类；`visual.motif_pack` 不再是新集必填字段。已有配置可继续用于 `glm pool --pack <分类>`（视频）或 `glm pool --images --pack <分类>`（摄影图），不得据此要求换书、统一整集题材或自动换调色板。`glm visual` 的默认分工是**视频用 `motif_pack`、图片用 `image_pack`（缺省 `example_pack`）**；直接跑 `glm pool --images` 时若不带 `--pack`，它仍按 `motif_pack` 取图，取图请显式 `--pack example_pack` 或走 `glm visual --image-pack`。
 
 夸克目录按实际结构遍历，可以从多个自然、人物或生活分类取材。只维护轻量索引和本集所需文件，不要求预先下载大型本地图库。取料命令、登录边界与来源记录见 [夸克摄影素材流程](quark-material-spec.md)。
 
@@ -36,7 +36,7 @@ node <技能目录>/cli/glm.mjs color <素材或目录> --json --strict
 
 1. **画质**：实拍最低规格为 1080p；历史配置的 `visual.min_clip_height` 仍供存量检查使用，外部抓取脚本的 `--min-height` 不代表新素材可免验。摄影图按本集实际内容区检查裁切后的有效分辨率，不能靠低清放大。尺寸和时长须实测，文件必须完整解码。
 2. **模式与数量**：`visual.mode` 决定正式选择；`assets.mjs::visualPlan` 是状态、流水线、合成与机检的统一入口。
-   - hybrid：恰好一段首镜实拍视频，至少 `visual.min_image_count` 张摄影原图；默认八张，独立于文稿段数。
+   - hybrid：恰好一段首镜实拍视频，至少 `visual.min_image_count` 张摄影原图；默认十张，独立于文稿段数。
    - video：全视频，最少数量取 `visual.min_clip_count` 或 `MIN_CLIP_COUNT`。
    - static：显式静图，图片数量同上；同时存在摄影图和 AI 图时须隔离未选组。
    - 正式视频放 visual/clips，摄影图放 visual/images，候选放 review；候选存在不能改变素材模式。
@@ -44,6 +44,7 @@ node <技能目录>/cli/glm.mjs color <素材或目录> --json --strict
 4. **人工看帧**：机器认不出全部地域、人物表情与画面氛围；联系表和关键帧交给真实审阅，不以文件名代替判断。
 5. **来源与去重**：正式选择保留来源 ID、SHA256 与实测规格，并登记 `references/素材台账.md`。图片与视频同样检查；同集不重复内容，自动选材跳过其他集已用来源。下载候选不等于正式使用，重跑不重复记账。
 6. **缓存边界**：本地池是可选候选缓存，池内同名不是来源证明。来源与内容匹配即可进入检查；旧集没有新清单时按其既有来源台账恢复，不补造历史证据。
-7. **不判语义匹配**：是否出现书中人物、地点或物件，是否与某句旁白对应，都不在准入判据内。“匹配度”不是指标；画面选择只按第 1 层观感与上述技术条件执行。
+7. **账号素材闸（对标账号A对齐集）**：声明 `visual.color_window` 的集同时执行 C6a 绿系素材 ≥50%（带 [70,160]°）与 C6b 人物素材 ≥3 张（读池级 `PEOPLE.json`）。人物姿态/正脸纪律仍是人工关，机器只数张数。
+8. **不判语义匹配**：是否出现书中人物、地点或物件，是否与某句旁白对应，都不在准入判据内。“匹配度”不是指标；画面选择只按第 1 层观感与上述技术条件执行。
 
 素材不足先自主扩展有效目录与分页，在预算内继续补齐；无法完成时说明具体缺口，不自动改模式、放宽画质或启用其他来源。人工验收仍独立于机器检查。

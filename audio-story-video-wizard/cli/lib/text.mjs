@@ -284,6 +284,33 @@ const SERMON_PATTERNS = [
   { re: /其实[,，]/, why: '教育感(「其实」开头的转折说教)' },
 ];
 
+/**
+ * 声口层 —— 2026-10-24 立,依据 benchmark/yixi/对标账号A声口与稿法-2026-10-24.md(61 条对标语料)。
+ * 过来人 vs 辩护者:全部 warning,替人点出信号,不替人定稿(与教育感判据同一分层)。
+ * 词表刻意收窄,宁可漏报:误报几次就没人再看它了。
+ */
+// 首句对抗场景:“别人说你孤僻…”式 —— 现在进行时的被评价场景,声口应是完成时的人生结论。
+const VOICE_ADVERSARIAL_OPEN_RE = /^(别人|他们|人们都?说|都说|旁人)/;
+// 时间纵深:把此刻的痛放进人生弧线(以前/后来/到了…年纪/这一生/终将)。
+const VOICE_TIME_DEPTH_RE = /(以前|从前|后来|终于|这一生|一辈子|终将|总有一天|年少的?时候|年轻时|到了[^。！？]{0,8}(年纪|岁))/;
+// 辩护句式:替听众怼回去 —— 改成叹息式规律句(说完就停,不站队)。
+const VOICE_DEFENSE_RE = /(他们只是|他们没(有)?见过|他们不懂|他们凭什么|(凭|怪)什么(他们|别人))/;
+// 生活实事锚:做饭/回家/深夜级具体(与关系场景词表部分重叠,只判“有没有”)。
+const VOICE_LIFE_ANCHOR_RE = /(做饭|吃饭|买菜|回家|到家|深夜|半夜|厨房|朋友圈|下班|地铁|睡觉|手机屏幕)/;
+
+/** 发布文案 = 旁白摘录(2026-10-24 立,依据 benchmark/yixi/对标账号A标题与正文写法-2026-10-24.md)。 */
+const CAPTION_PLACEHOLDER_PREFIX = '（待摘';
+// 文案只用逗号句号;作者名/《》/「」/CTA/报名句不进文案。
+const CAPTION_FORBIDDEN_CHECKS = [
+  { test: (t) => /《[^》]*》/.test(t), why: '《》书名号(书名识别靠封面书卡与压轴话题)' },
+  { test: (t) => /[「」]/.test(t), why: '「」引文(原句钉不进文案)' },
+  { test: (t) => CTA_PATTERNS.some(({ re }) => re.test(t)), why: 'CTA' },
+  { test: (t) => /今天分享的是/.test(t), why: '报名句' },
+];
+// 发布端退役词(与 autopublish/copy.cjs 的 DOUYIN_RETIRED_TAGS 同源;那边是发布时剔除,这里是写稿期提示)。
+// 2026-10-24 晚对齐对标账号A:固定三词退役、情感共鸣回归固定词。
+const CAPTION_RETIRED_TAGS = ['好书分享', '情感疗愈', '治愈系文字分享', '治愈', '文字的力量'];
+
 /** 兼容存量配置的框架标记；不据此恢复固定槽位或引文配比门槛。 */
 export function resolveFramework(episode) {
   return Number(episode?.script?.framework ?? EPISODE_DEFAULTS.script.framework);
@@ -317,6 +344,72 @@ function bookLabelHookSentence(script, episode) {
   const cues = sentences.map((text, index) => ({ start: index, end: index + 1, text, zh: text }));
   const { hook } = bookLabelHookCues(episode, cues, { maxHookCues: 1, maxHookChars: 100 });
   return hook.map((cue) => cue.text || cue.zh).join('。');
+}
+
+/**
+ * 发布面单一「文案」工件的判据(2026-10-24 立,依据 benchmark/yixi/对标账号A标题与正文写法-2026-10-24.md)。
+ * 文案 = 旁白摘录;「标题」「建议时段」行已废止。validateScript 与 cmdCheck 共用,别各写一份。
+ * strict(glm check 用):缺文案/占位从 warning 升为 error —— 发布验收时工件必须在场。
+ */
+export function validateCaptionArtifact(script, episode, { strict = false } = {}) {
+  const errors = [];
+  const warnings = [];
+  if (script.meta['标题'] || script.meta['建议时段']) {
+    warnings.push('发布信息仍有「标题:」或「建议时段:」行 —— 两行已废止(2026-10-24):时段口径在 episode.publish,标题=《书名》(2026-10-26 裁决,写手规则 §五)');
+  }
+  const caption = String(script.meta['文案'] || '').trim();
+  const missing = !caption || caption.startsWith(CAPTION_PLACEHOLDER_PREFIX);
+  if (missing) {
+    (strict ? errors : warnings).push('发布信息缺「文案:」行' + (strict ? ' —— 发布面单一工件,发布验收必须在场' : '')
+      + ':定稿时从旁白摘 3–5 句、60–130 字,首句最强、末句许可(写手规则 §五)');
+  } else {
+    // 🔴 error:文案每句必须逐字来自旁白(顿号/逗号/空白容差) —— 这是“文案=旁白摘录、不另写”的防漂移断言。
+    const normalize = (s) => String(s).replace(/「[^」]*」/g, '').replace(/[，、,；;\s]/g, '');
+    const narrationNorm = normalize(script.narration);
+    const captionSentences = caption.split(/[。！？!?]/).map((s) => s.trim()).filter(Boolean);
+    const notExcerpt = captionSentences.filter((s) => !narrationNorm.includes(normalize(s)));
+    if (notExcerpt.length) {
+      errors.push(`发布文案有 ${notExcerpt.length} 句不是旁白摘录(如“${notExcerpt[0].slice(0, 18)}…”) —— 文案=旁白摘录,不另写(写手规则 §五)`);
+    }
+    const author = String(episode?.book?.author || '').trim();
+    const forbiddenWhy = CAPTION_FORBIDDEN_CHECKS.filter(({ test }) => test(caption)).map(({ why }) => why);
+    if (author && caption.includes(author)) forbiddenWhy.push('作者名');
+    if (forbiddenWhy.length) {
+      errors.push(`发布文案含禁项:${forbiddenWhy.join('、')} —— 文案只用逗号句号的自撰判断句(写手规则 §五)`);
+    }
+    const captionChars = cjkCount(caption);
+    if (captionChars < 60 || captionChars > 130) {
+      warnings.push(`发布文案 ${captionChars} 字,参考 60–130 字(对标中位 88,写手规则 §五)`);
+    }
+    if (captionSentences.length < 3 || captionSentences.length > 5) {
+      warnings.push(`发布文案 ${captionSentences.length} 句,参考 3–5 句(写手规则 §五)`);
+    }
+    if (captionSentences.length
+      && !/(不必|不用|不需要|别怕|你本就|你值得|本来就该|还给自己|就好|就够了)/.test(captionSentences[captionSentences.length - 1])) {
+      warnings.push('发布文案末句不是许可/身份收尾(不必…/你本就…/…就好) —— 写手规则 §五');
+    }
+  }
+  const tagsLine = String(script.meta['标签'] || '').trim();
+  if (!tagsLine) {
+    warnings.push('发布信息缺「标签:」行 —— 默认值由 buildTags 派生(固定四词+书名压轴)');
+  } else {
+    const tags = tagsLine.split(/[\s,，#]+/).filter(Boolean);
+    const bookTag = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
+    if (bookTag && !tags.includes(bookTag)) {
+      warnings.push(`标签行缺书名「${bookTag}」 —— 书名搜索入口由标签与封面承担(写手规则 §五)`);
+    }
+    const retiredHit = tags.filter((t) => CAPTION_RETIRED_TAGS.includes(t));
+    if (retiredHit.length) {
+      warnings.push(`标签行含退役词:${retiredHit.join('、')} —— 发布端会剔除,写稿期就别写(写手规则 §五)`);
+    }
+    const derived = buildTags(episode);
+    // 一致性 = 标签行 ⊇ buildTags 派生值(剔退役词;旧集 yaml 可能仍带退役词,不计入)。
+    const missingDerived = derived.filter((t) => !CAPTION_RETIRED_TAGS.includes(t) && !tags.includes(t));
+    if (missingDerived.length) {
+      warnings.push(`标签行与 buildTags 派生值不一致,缺:${missingDerived.join('、')} —— 标签行是人工确认位,确认后与派生默认对齐(写手规则 §五)`);
+    }
+  }
+  return { errors, warnings, caption };
 }
 
 /** 机器可判定的断言。errors 会导致命令非零退出。 */
@@ -363,8 +456,8 @@ export function validateScript(script, episode, budget) {
   } else if (isLegacy) {
     warnings.push(`旧模板 ${template} 只读兼容；新集请用 ${SCRIPT_TEMPLATES.join(' / ')}`);
   } else if (template === 'mainline') {
-    // 开场已统一为钩子先行(2026-10-24):新集直接用 book-label,开场与 ep033 验收范式一致。
-    warnings.push('mainline 不再用于新集 —— 开场已统一为钩子先行(报名放钩子后)，新集直接用 book-label 即可'
+    // 新集统一 book-label；mainline 只读兼容。
+    warnings.push('mainline 不再用于新集 —— 现行开场是报名段(栏目语+书名)→快闪→识别段→正文钩子，新集直接用 book-label 即可'
       + '（机检走语录稿口径，见 references/intro-template.md）');
   }
   for (const { re, why } of BANNED_PATTERNS) {
@@ -388,7 +481,7 @@ export function validateScript(script, episode, budget) {
     // 开场具体锚(2026-10-09 外部调研立,依据见 OPENING_ANCHOR_PATTERNS 注释 + references/opening-hooks.md)。
     // 钩子段的界 = **栏目语之前**的所有句,与 `glm check` 的钩子时间轴判据同一个界(别各划各的)。
     const candidateSlogans = [
-      String(episode?.visual?.intro_slogan || '').trim(),
+      String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim(),
       '今天读这一页',
       '今天分享的是',
     ].filter(Boolean);
@@ -464,15 +557,22 @@ export function validateScript(script, episode, budget) {
   }
 
   if (isBookLabel) {
-    // 开场统一钩子先行(2026-10-24 定版):第一句必须是情绪断言;报名(「今天分享的是…《书名》」)
-    // 是开场标准结构,放钩子句之后 —— 只有报名抢在第一句才提示。
-    const firstSentence = splitNarrationSentences(String(script.beats[0]?.text || '').replace(/「[^」]*」/g, '。'))[0] || '';
-    const slogan = String(episode?.visual?.intro_slogan || '今天分享的是').trim();
+    // 现行开场(ep033/ep034 定版):节拍 1 = 报名段(栏目语+书名,念但不给字幕),正文钩子在报名段之后。
+    // 节拍 1 缺报名段才提示;作者名仍不念(对标账号A两句开场都无作者)。
+    const firstBeatSentences = splitNarrationSentences(String(script.beats[0]?.text || '').replace(/「[^」]*」/g, '。'));
+    const slogan = String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
     const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
-    const announced = Boolean((slogan && firstSentence.includes(slogan))
-      || (bookName && firstSentence.includes(bookName)));
-    if (announced) {
-      warnings.push('第一句是报名/书名 —— 钩子先行：第一句给情绪断言，报名(「今天分享的是…《书名》」)放钩子说完之后');
+    const hasSloganLine = firstBeatSentences.some((s) => slogan && s.includes(slogan));
+    const hasBookLine = firstBeatSentences.some((s) => bookName && s.includes(bookName));
+    if (!hasSloganLine || !hasBookLine) {
+      warnings.push('开场节拍缺报名段(栏目语「今天分享的是」+书名,无作者名) —— '
+        + '对标账号A开场仪式实测为念出(0-1.1s 栏目语/2.9-4.4s 书名)且不给字幕,补进节拍 1');
+    }
+    if (firstBeatSentences.some((s) => {
+      const author = String(episode?.book?.author || '').trim();
+      return author && s.includes(author);
+    })) {
+      warnings.push('报名段出现作者名 —— 对标账号A两句开场实测都只念书名不念作者,删掉「X的」');
     }
 
     const hookSentence = bookLabelHookSentence(script, episode);
@@ -527,12 +627,36 @@ export function validateScript(script, episode, budget) {
     if (taCount > 8) {
       warnings.push(`“他/她”出现 ${taCount} 次，语录稿参考 ≤8 次(不要写成第三人称讲书)`);
     }
+
+    // 声口层(2026-10-24 立):过来人,不是辩护者 —— 全部 warning,依据见 VOICE_* 注释。
+    // 首句判据用**报名段之后的第一句正文**(不是栏目语,也不是旧钩子白字)。
+    const voiceHook = hookSentence || firstBeatSentences[0] || '';
+    if (VOICE_ADVERSARIAL_OPEN_RE.test(voiceHook)) {
+      warnings.push(`声口:首句是“${voiceHook.slice(0, 6)}…”式对抗场景 —— 首句给完成时的人生结论(“人到了一定的年纪…”式),误解/对抗放钩后(写手规则 §四)`);
+    }
+    if (!VOICE_TIME_DEPTH_RE.test(withoutQuotes)) {
+      warnings.push('声口:全稿没有时间纵深句(以前/后来/到了…年纪/这一生/终将) —— 把此刻的痛放进人生弧线,痛才不丢人(写手规则 §四)');
+    }
+    if (VOICE_DEFENSE_RE.test(withoutQuotes)) {
+      const m = withoutQuotes.match(VOICE_DEFENSE_RE);
+      warnings.push(`声口:出现辩护句“${m[0]}” —— 改成叹息式规律(“懂事的人,并没有因为懂事而过得更好”式),说完就停不站队(写手规则 §四)`);
+    }
+    if (!VOICE_LIFE_ANCHOR_RE.test(withoutQuotes)) {
+      warnings.push('声口:全稿没有生活实事锚(做饭/回家/深夜级具体) —— 先事后理,人工优先判(写手规则 §四)');
+    }
+  }
+
+  // 发布面单一「文案」工件(2026-10-24 立):文案=旁白摘录;「标题」「建议时段」行已废止。
+  if (isBookLabel) {
+    const captionVerdict = validateCaptionArtifact(script, episode);
+    errors.push(...captionVerdict.errors);
+    warnings.push(...captionVerdict.warnings);
   }
 
   // 人称、数字与对举仅作描述，不能据此要求向原文硬塞句子。
   const hasContrast = script.beats.some((beat) => beat.title.includes('对举'))
     || DETAIL_CONTRAST_PATTERNS.some(({ re }) => re.test(fullText));
-  const prose = analyzeProse(script.narration, Number(episode.subtitle?.max_chars || 12));
+  const prose = analyzeProse(script.narration, Number(episode.subtitle?.max_chars ?? EPISODE_DEFAULTS.subtitle.max_chars));
 
   const wpm = Number(episode.wpm || budget.wpm);
   const estimated = (script.chars / wpm) * 60;
@@ -564,10 +688,10 @@ export function validateScript(script, episode, budget) {
 export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   const presets = {
     'book-label': [
-      ['断言钩', '第一句就是关于“你”的高情绪断言，≤20 字；报名(今天分享的是…《书名》)放钩子句之后、快闪之前'],
-      ['误解三连', '「见你 X，就觉得你 Y」三拍同构，制造委屈感；可选但推荐'],
-      ['原句钉', '1–2 句可核书中原句，「」标记，放中段；作者姓名全稿只出现这一次'],
-      ['重新定义', '不是 A，是 B / 你不是 A，是 B；2–3 次，禁三连同形连排'],
+      ['报名', '固定「今天分享的是。[+1.9]书名。[+0.5]」；栏目语+书名照念、不念作者、报名段不给字幕'],
+      ['钩子与误解', '报名段之后正文第一句=断言钩（≤20 字）；可接「见你 X，就觉得你 Y」误解三连'],
+      ['原文', '原句钉 1–2 句可核书中原句，「」标记，放中段；作者姓名全稿只出现这一次'],
+      ['认知', '重新定义「不是 A，是 B」2–3 次，禁三连同形连排'],
       ['许可收尾', '许可或身份确认；不派行为指令，不写 CTA；最后一句 ≤15 字'],
     ],
     // 旧模板只读兼容，新集不再使用。
@@ -596,9 +720,9 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   return [
     `# SCRIPT — ${episode.title || episode.episode || '未命名'}`,
     '', '## 发布信息(不进旁白)', '',
-    `- 标题:${episode.book?.name ? `{本集钩子}｜《${episode.book.name}》` : '{本集标题与书名}'}`,
+    // 发布面单一「文案」工件(2026-10-24):标题/建议时段行已废止;定稿时把占位换成旁白摘录。
+    `- 文案:${CAPTION_PLACEHOLDER_PREFIX}：定稿时从旁白摘 3–5 句、60–130 字，首句最强、末句许可——写手规则 §五）`,
     `- 标签:${buildTags(episode).join(' ')}`,
-    `- 建议时段:视频号 ${episode.publish?.channels_window || '18:00'} / 抖音 ${episode.publish?.window || '18:00'}`,
     '', '## 旁白', '',
     `<!-- 字数参考:${budget.char_budget} 字，计划 ${budget.duration_s}s @ ${episode.wpm} 字/分；不为凑预算增删内容 -->`,
     isBookLabel
@@ -606,7 +730,10 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
       : '<!-- 原文占比目标50%以上，仅作建议；段数可调整，认知、对举按需，原句优先收尾 -->',
     '<!-- 如引用原书原句，用「」标记；改写与自撰不加；引文及事实逐条核对出处 -->',
     benchmarkNotes ? `<!-- 对标侧重:${benchmarkNotes} -->` : null,
-    ...presets[template].flatMap(([name, hint], i) => [`### 节拍 ${i + 1} · ${name}`, `<!-- ${hint} -->`, '', '']),
+    '<!-- 写作提示(本块不进旁白;成稿时整块保留在节拍之外):',
+    ...presets[template].map(([name, hint], i) => `  ${i + 1}. ${name}: ${hint}`),
+    '-->',
+    ...presets[template].flatMap(([name], i) => [`### 节拍 ${i + 1} · ${name}`, '', '']),
   ].filter((line) => line !== null).join('\n');
 }
 
@@ -632,7 +759,7 @@ export function renderPackManifest(episode, budget, benchmark) {
     `- 语速预算:${episode.wpm} 字/分；成片以音频实测为准`,
     `- 中文字数预算:${budget.char_budget} 字(±10%)`,
     `- 起稿段数参考:${budget.beats}；允许合并、删减和重排，不要求槽位齐全`,
-    ...(isBookLabel ? ['- 结构：断言钩 → 误解三连(可选) → 原句钉 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数'] : []),
+    ...(isBookLabel ? ['- 结构：报名段(今天分享的是+书名) → 断言钩 → 误解三连(可选) → 原句钉 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数'] : []),
     `- 画面预算:${budget.images} 张或段；独立于最终文稿段数，以素材模式和音频实测安排`,
     `- 挂靠:${episode.book?.name ? `《${episode.book.name}》 ${episode.book.author || ''}` : '(待定)'}`,
     '',
