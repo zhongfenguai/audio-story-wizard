@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { defaultEpisode, saveEpisode, stateCommand, statePath } from '../cli/lib/project.mjs';
 import { previewInputs, recordPreviewBuild, previewBuildVersion, checkedPreviewVersion,
   previouslyApprovedPreviewVersion, previewRecordPath, writeArtifactRecord,
@@ -18,6 +19,12 @@ function fixture() {
   fs.writeFileSync(path.join(root, 'SCRIPT.md'), '示例文稿');
   fs.writeFileSync(path.join(root, 'renders', 'preview.mp4'), 'preview A');
   return root;
+}
+
+function previewInputs_fp(root, inputs) {
+  // 用与 recordPreviewBuild 相同的口径算整体指纹（键排序后 sha256）
+  const canonical = Object.fromEntries(Object.keys(inputs).sort().map((k) => [k, inputs[k]]));
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
 function machineProof(root) {
@@ -236,5 +243,55 @@ test('素材断链不使指纹计算崩溃，按成员缺失判定为已变化',
     const diff = Object.keys(after).filter((k) => before[k] !== after[k]);
     assert.ok(diff.length > 0, '断链必须体现为指纹变化，才能让下游判过期');
     assert.ok(diff.some((k) => k.endsWith('linked.jpg')), '变化的应是断链那一项');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('配音试听留档不进指纹：删了不判过期，但改 mp3 仍判过期', () => {
+  const root = fixture();
+  try {
+    const audio = path.join(root, 'audio');
+    fs.mkdirSync(audio, { recursive: true });
+    fs.writeFileSync(path.join(audio, 'sample.mp3'), 'MP3DATA');
+    const take = path.join(audio, 'sample.mp3.u7.seed3.content-review.wav');
+    fs.writeFileSync(take, 'TAKE');
+    fs.writeFileSync(`${take}.json`, '{}');
+    const rejected = path.join(audio, 'sample.mp3.u9.rejected.wav');
+    fs.writeFileSync(rejected, 'REJ');
+
+    const before = previewInputs(root);
+    // 试听留档本就不该出现在指纹里
+    assert.ok(!Object.keys(before).some((k) => /content-review|rejected/.test(k)),
+      '试听/淘汰留档不应计入预览指纹');
+
+    // 删掉它们，指纹不变（这才是「可直接清理」的前提）
+    fs.rmSync(take); fs.rmSync(`${take}.json`); fs.rmSync(rejected);
+    assert.equal(previewInputs_fp(root, before), previewInputs_fp(root, previewInputs(root)),
+      '删除试听留档后指纹必须不变');
+
+    // 但真正进片的 mp3 一变，必须判过期
+    fs.writeFileSync(path.join(audio, 'sample.mp3'), 'MP3-CHANGED');
+    assert.notEqual(previewInputs_fp(root, before), previewInputs_fp(root, previewInputs(root)),
+      '改 mp3 必须体现为指纹变化');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test('预览与母片逐字节相同时，重合成后应恢复为软链（省一份完整视频）', async () => {
+  const { relinkPreviewIfDuplicated } = await import('../cli/lib/commands.mjs');
+  assert.equal(typeof relinkPreviewIfDuplicated, 'function', 'helper 需导出才可回归');
+  const root = fixture();
+  try {
+    const master = path.join(root, 'renders', 'sample.mp4');
+    const preview = path.join(root, 'renders', 'preview.mp4');
+    fs.writeFileSync(master, 'SAME');
+    fs.writeFileSync(preview, 'SAME');           // 实体副本，内容相同
+    relinkPreviewIfDuplicated(root, 'sample', preview);
+    assert.ok(fs.lstatSync(preview).isSymbolicLink(), '同内容应改回软链');
+    assert.equal(hashFile(preview), hashFile(master), '换链后内容不变');
+
+    // 内容不同则必须保留实体
+    fs.rmSync(preview); fs.writeFileSync(preview, 'DIFFERENT');
+    relinkPreviewIfDuplicated(root, 'sample', preview);
+    assert.ok(!fs.lstatSync(preview).isSymbolicLink(), '内容不同不得换链');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -101,13 +101,19 @@ export function resolveColorBaseline(episode = null) {
  * 任何分叉都是「观众看得出换了制作方」的破绽。这里枚举的是**包装键**；
  * 故意排除的是内容与制作键（bgm/sfx 曲目、voice 声口、素材量与色板、书目）——
  * 它们逐集变化是设计使然，不是分叉。
+ *
+ * 🔴 `flash_hold_s`（识别段书封停住时长）**故意排除**（2026-10-26 用户裁决「快闪时间固定就好，
+ * 没那么复杂」）：它由本集**书名念白的长度**决定 —— 书名 7 字的集（ep035《不完满才是人生》
+ * 念白 3.25–4.87s）比 4 字的集长 0.7s，强行拉平只会让书名念白溢出识别段、压到正文画面上。
+ * **快闪本身的四把尺子仍锁死**：`flash_covers`（本数）/`flash_slot_s`（刀距）/
+ * `flash_xfade_s`（转场）/`flash_black_s`（黑场）；这四项分叉才是"换了节奏"，C5 照拦。
  */
 export const PACKAGING_KEYS = {
   visual: [
     'skin', 'size', 'canvas', 'content_ratio', 'motion', 'zoom', 'zoom_supersample',
     'dissolve_s', 'intro_dissolve_s', 'montage_s', 'intro_lead_s', 'intro_slogan', 'intro_slogan_s',
     'intro_word_s', 'intro_card_linger_s', 'intro_card_fade_s', 'flash_slot_s', 'flash_covers', 'flash_xfade_s',
-    'flash_black_s', 'flash_hold_s', 'grade', 'particles', 'particles_opacity',
+    'flash_black_s', 'grade', 'particles', 'particles_opacity',
     'bookplate', 'bookplate_mode', 'grain', 'vignette', 'intro_cover', 'intro_flash',
     'watermark', 'watermark_name', 'watermark_en', 'watermark_zh',
   ],
@@ -278,8 +284,10 @@ export const EPISODE_DEFAULTS = {
     },
     bgm: {
       track: 'old-old-love-1038.mp3',
-      // 默认曲 old-old-love 的当前定标值（manifest 0.84）；--no-random-bgm 也走这里。
-      volume: 0.84,
+      // 默认曲 old-old-love 的当前定标值（manifest 0.60，2026-10-26 全库目标比例
+      // 压到 -17.0dB 后重算）；--no-random-bgm 也走这里。改定标后必须同步这一处，
+      // 否则新集起手就与清单分叉、`glm bgm check` 会报 volume 不一致。
+      volume: 0.60,
       // 素材级预增益(dB)：曲库里电平差最大 18dB，volume 夹在 [0.01,1] 补不回来。
       // 不要手填 —— `glm bgm use <id>` 会从 assets/bgm/manifest.json 带入定标值。
       gain_db: 0,

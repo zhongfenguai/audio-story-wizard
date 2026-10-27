@@ -177,7 +177,16 @@ ${fileCard(path.join(root, 'renders', 'cover_horizontal.jpg'), pagePath, { label
 </div>
 
 <h2>人工审核清单（勾选存本地）</h2>
-${['开场 4.7s：栏目卡→快闪→识别段→钩子四段齐', '书名卡动效（水墨淡入）与可读性', '字幕不碰边、逐字节奏自然', '声口：过来人在总结，不是辩护', '旁白与 BGM 密度配比（垫底在但不见）', '结尾留白无杂音', '文案摘录是全稿最强 3–5 句', '原句钉逐字与出处', '封面横竖裁切（品牌帧 6.5s）', '标签含书名压轴', '人物素材 ≥3 张且无正脸/禁忌杂景（联络表人工核对）'].map((item, i) => `<label class="check"><input type="checkbox" data-k="${stem}-${i}"><span>${esc(item)}</span></label>`).join('\n')}
+${(() => {
+  // 封面选帧秒数按本集 publish.cover_frames 实读，不写死 —— 每集选帧不同（ep034=6.2 / ep035=6.9 / ep036=6.0），
+  // 写死会让审核人拿着错误秒数去核，属于"清单与产物不一致"。
+  const vAt = episode.publish?.cover_frames?.vertical?.at;
+  const hAt = episode.publish?.cover_frames?.horizontal?.at;
+  const frameNote = (vAt == null && hAt == null)
+    ? '未选帧'
+    : (vAt === hAt || hAt == null ? `${esc(vAt)}s` : `竖 ${esc(vAt)}s / 横 ${esc(hAt)}s`);
+  return ['开场 4.7s：栏目卡→快闪→识别段→钩子四段齐', '书名卡动效（水墨淡入）与可读性', '字幕不碰边、逐字节奏自然', '声口：过来人在总结，不是辩护', '旁白与 BGM 密度配比（垫底在但不见）', '结尾留白无杂音', '文案摘录是全稿最强 3–5 句', '原句钉逐字与出处', `封面横竖裁切（品牌帧 ${frameNote}）`, '标签含书名压轴', '人物素材 ≥3 张且无正脸/禁忌杂景（联络表人工核对）'].map((item, i) => `<label class="check"><input type="checkbox" data-k="${stem}-${i}"><span>${esc(item)}</span></label>`).join('\n');
+})()}
 
 <footer>数据口径：SCRIPT.md / episode.yaml / assets/bgm manifest / 集内产物 · 机检为页面生成时实时复算 · 勾选状态只存在浏览器 localStorage</footer>
 <script>document.querySelectorAll('input[data-k]').forEach(i=>{i.checked=localStorage.getItem(i.dataset.k)==='1';i.onchange=()=>localStorage.setItem(i.dataset.k,i.checked?'1':'0')});</script>

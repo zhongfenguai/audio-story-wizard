@@ -38,22 +38,31 @@ export function ffmpegBin() {
 // ---------------------------------------------------------------- 线程上限
 //
 // ffmpeg/x264 默认吃满全部核心 —— 渲染期间风扇拉满、机器没法干别的(2026-10-24
-// ep033 实测:一遍终编把所有核打满 ~81s)。默认留 2 核给系统;
-// GLM_FFMPEG_THREADS=N 覆盖,=0 不设限(赶时间出母片可用)。
+// ep033 实测:一遍终编把所有核打满 ~81s)。
+//
+// 🔴 2026-10-26 默认值从 `核数-2` 降到 `核数/2`:`-filter_threads N` 与 `-threads N`
+// 是**两套**线程池,同一进程里会叠加。8 核机上 N=6 就是 6+6=12 线程,实测 load 打到
+// 10.30 —— 上限写了等于没写。取一半(8 核 → 4,合计约 8 线程)才真正留出余量。
+// 想要更快:GLM_FFMPEG_THREADS=N 覆盖,=0 不设限(赶时间出母片可用)。
 export function ffmpegThreads() {
   const env = Number(process.env.GLM_FFMPEG_THREADS);
   if (Number.isFinite(env)) return env > 0 ? Math.floor(env) : 0;
-  return Math.max(2, os.cpus().length - 2);
+  return Math.max(2, Math.floor(os.cpus().length / 2));
 }
 
-/** 全局滤镜线程参数(简单/复杂滤镜图共用,位置不限)。 */
-function filterThreadArgs() {
+/**
+ * 全局滤镜线程参数(简单/复杂滤镜图共用,位置不限)。
+ *
+ * 对外导出:素材测色 / 封面体检 / 解码体检这些**跑在自己进程里的** ffmpeg 也要贴,
+ * 否则取料阶段会绕过上限偷偷打满(2026-10-26 复核发现四个调用点都没贴)。
+ */
+export function filterThreadArgs() {
   const n = ffmpegThreads();
   return n > 0 ? ['-filter_threads', String(n), '-filter_complex_threads', String(n)] : [];
 }
 
 /** `-threads N`:编码趟贴输出文件(输出选项),解码/分析趟贴 -i(输入选项)。 */
-function threadArgs() {
+export function threadArgs() {
   const n = ffmpegThreads();
   return n > 0 ? ['-threads', String(n)] : [];
 }
@@ -109,7 +118,9 @@ export function probe(file) {
   const stat = fs.statSync(file);
   const cacheKey = `${path.resolve(file)}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
   if (probeCache.has(cacheKey)) return { ...probeCache.get(cacheKey) };
-  const r = run(ffmpegBin(), ['-hide_banner', '-i', file]);
+  // `ffmpeg -i` 只读容器头,耗时毫秒级;但 check 会对每条素材各探一次,
+  // 批量时仍是并发面,贴上线程参数没有代价。
+  const r = run(ffmpegBin(), [...filterThreadArgs(), '-hide_banner', '-i', file]);
   const text = `${r.stdout || ''}\n${r.stderr || ''}`;
   if (!/Duration:|Stream #/.test(text)) {
     throw new Error(`读不出媒体信息:${file}\n  ${text.split('\n').slice(-3).join(' ').trim()}`);

@@ -11,6 +11,7 @@ import {
 import { readState, stateCommand, statePath, loadEpisode, confirmedStages, stageTable } from './project.mjs';
 import { visualPlan } from './assets.mjs';
 import { approvedPreviewVersion } from './artifact-contract.mjs';
+import { withRenderLock } from './render-lock.mjs';
 
 /** 每个阶段对应的「工具」以及推进它的判据归谁。 */
 const PLAN = [
@@ -48,9 +49,14 @@ const PLAN = [
     label: '合成预览',
     hint: '成片预览 + 机检',
     impl: (root, args, log) => {
-      const code = cmdAssemble(root, args, log);
-      if (code !== 0) return code;
-      return cmdCheck(root, args, log);
+      // 整段套一层重活锁：assemble 与 check 各自也会拿锁，但两个子进程之间有一个
+      // 交接口，理论上另一集的 assemble 能挤进去。外层这把锁把「合成 + 机检」
+      // 当成一个不可分割的单位（同进程可重入，内层不会争抢）。
+      return withRenderLock({ label: 'run:PREVIEW', root, log }, () => {
+        const code = cmdAssemble(root, args, log);
+        if (code !== 0) return code;
+        return cmdCheck(root, args, log);
+      });
     },
     // 🔴 人类判据:成片好不好看、节奏对不对、垫底乐有没有感情 —— 全是听感与审美,机器判不了。
     gate: 'human',

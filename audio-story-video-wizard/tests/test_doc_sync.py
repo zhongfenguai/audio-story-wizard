@@ -299,6 +299,53 @@ class TestEpisodeParallelismDocumented(unittest.TestCase):
         self.assertIn('关键路径是配音后端', _read(RUNBOOK), 'runbook 没说清关键路径是配音后端')
 
 
+class TestHeavyRenderLocked(unittest.TestCase):
+    """重活必须串行（2026-10-26 立）。
+
+    病根：`GLM_FFMPEG_THREADS` 限的是「一个 ffmpeg 用几个核」，管不了「同时跑几个」。
+    当天 21:39 实案：ep034 的 check 全片解码未结束，ep035 的 assemble 已开编，
+    两条各带 `-filter_threads 6 -threads 6` → 12 线程压 8 核，load 10.30，风扇拉满。
+
+    这条判据守的是「锁有没有被悄悄摘掉」：它一旦掉了，机器照样跑得动、结果照样对，
+    没有任何报错 —— 只有风扇知道。所以必须在结构上钉住。
+    """
+
+    HEAVY = ('cmdAssemble', 'cmdCheck', 'cmdRender', 'cmdCover')
+
+    def test_commands_go_through_the_lock(self):
+        cli = _read(CLI)
+        self.assertIn("from './render-lock.mjs'", cli, 'commands.mjs 没 import render-lock.mjs')
+        for name in self.HEAVY:
+            # 导出函数必须是薄包装，实现挪到 <name去cmd>Impl
+            pattern = re.compile(
+                r'export function %s\(root, args, log\) \{\s*\n\s*return withRenderLock\(' % name)
+            self.assertRegex(cli, pattern,
+                             f'{name} 没走 withRenderLock —— 重活不串行，两条命令会同时把机器打满')
+
+    def test_pipeline_preview_is_atomic(self):
+        """`glm run` 的 PREVIEW 段（assemble + check）之间不能留下可被插队的缝。"""
+        pipeline = _read(ROOT / 'cli' / 'lib' / 'pipeline.mjs')
+        self.assertIn("from './render-lock.mjs'", pipeline, 'pipeline.mjs 没 import render-lock.mjs')
+        self.assertIn("label: 'run:PREVIEW'", pipeline, 'run 的 PREVIEW 段没套外层锁')
+
+    def test_lock_is_machine_wide(self):
+        """锁必须落家目录：落项目目录或 tmpdir 都会让跨集互斥静默失效。"""
+        lock = _read(ROOT / 'cli' / 'lib' / 'render-lock.mjs')
+        self.assertIn('os.homedir()', lock, '锁没落在家目录')
+        self.assertIn("'wx'", lock, '没用 O_EXCL 建锁文件（先查后建会有 TOCTOU）')
+        # 代码正文里不许出现 os.tmpdir() 作为**取值**（注释里解释「为什么不用」是允许的）
+        code = re.sub(r'/\*.*?\*/', '', lock, flags=re.S)
+        code = re.sub(r'^\s*//.*$', '', code, flags=re.M)
+        self.assertNotIn('os.tmpdir()', code,
+                         '锁路径不能用 os.tmpdir()（macOS 下 per-user，两条命令各拿一把锁）')
+
+    def test_runbook_documents_the_lock(self):
+        """结论只活在代码里，下一集又会用 `assemble && check && cover` 串起来。"""
+        rb = _read(RUNBOOK)
+        self.assertIn('渲染锁', rb, 'runbook 没写渲染锁')
+        self.assertIn('GLM_FFMPEG_THREADS', rb, 'runbook 没写清线程上限与渲染锁是两件事')
+
+
 
 
 
@@ -1054,6 +1101,30 @@ class TestEpisodeCleanupDocumented(unittest.TestCase):
         # 原子替换 + 中断残留可清理
         self.assertIn('os.replace(tmp, f)', src, '没有原子替换(可能丢文件)')
         self.assertIn('.linktmp', src, '没有中断残留的清理路径')
+
+    def test_review_and_tuning_byproducts_are_covered(self):
+        """调参/试听留档的清理规则 —— 2026-10-26 立（此前从未被覆盖）。
+
+        病根：`KEEP_TOP` 把整个 `review/` 锁死，T1 的 AB 判据只认 `AB-*.mp4`
+        （全仓库一个都没有，实际命名是 `*-bgm*.mp4` / `preview-bgm*.mp4` / `*-flash*.mp4`）。
+        结果 `cover-candidates` 堆到 53M、`bgm-audition` 3.2M 全都无回收入口。
+
+        这里钉住三条，防止下次重构又退回"只认 AB-*、整目录锁死"：
+          ① 封面候选按 preview 版本分组清，**当前那组必须留**；
+          ② BGM 试听片归 T2.5（源曲在曲库，可再生）；
+          ③ 调参片通配符覆盖实际命名，且不误伤母片与 preview.mp4。
+        """
+        src = _read(self.CLEANUP)
+        self.assertIn('cover-candidates', src, '封面候选目录没有清理规则（会一路堆到 53M+）')
+        self.assertIn('_current_preview_version', src,
+                      '封面候选没按 preview 版本分组 —— 整目录删会把当前版取帧证据一起删掉')
+        self.assertIn('取帧证据', src, '当前版本组的跳过理由没写，下一个人会当成漏网')
+        self.assertIn('bgm-audition', src, 'BGM 试听片没有清理规则')
+        for pattern in ('*-bgm*.mp4', 'preview-bgm*.mp4', '*-flash*.mp4'):
+            self.assertIn(pattern, src, f'调参片通配符缺 {pattern}（实际命名就是这些）')
+        # 不能误伤母片和预览
+        self.assertIn('p.name == f"{stem}.mp4"', src, '通配符没排除母片本身')
+        self.assertIn('p.name == "preview.mp4"', src, '通配符没排除 preview.mp4')
 
     def test_runbook_and_skill_point_at_the_script(self):
         """④ 跑一集只读 runbook —— 不写进去,Agent 下一集不会想起来清。"""

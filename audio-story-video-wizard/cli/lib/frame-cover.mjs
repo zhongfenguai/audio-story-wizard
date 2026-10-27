@@ -6,12 +6,26 @@ import { hashFile } from './cache.mjs';
 import { loadEpisode } from './project.mjs';
 import { previewBuildVersion, writeArtifactRecord, fingerprint } from './artifact-contract.mjs';
 import { ffmpeg, probe, introPresentation } from './media.mjs';
-import { COVER_SPECS, commitCoverPair, coverManifestPath } from './cover-output.mjs';
+import { COVER_SPECS, commitCoverPair, coverManifestPath, patchCoverFramesBlock } from './cover-output.mjs';
 import { buildCoverAss, escFilterPath } from './cover.mjs';
 
+/**
+ * 渲染器指纹 = **只覆盖真正决定像素的代码**，不是整个文件。
+ *
+ * 2026-10-26 修正（两次）：一开始把 `cover-output.mjs` 整个算进来，结果在里面加一个
+ * 「选帧写回 episode.yaml」的文本工具函数，就让 ep024/ep026–ep035 共 11 集封面同时判
+ * 「渲染实现变化」；第二次改成只取两个文件，`frame-cover.mjs` 的写回逻辑又同样连坐。
+ *
+ * 结论：本文件里的写回、清单、候选都是**不产像素**的编排逻辑，改它们不该让旧封面失效。
+ * 现在只哈希 `renderFrame()` 的函数体（裁剪/缩放/ASS 烧字）+ `cover.mjs`
+ * （buildCoverAss 钩子文案）。真正调整了取帧方式时这个值才会变 —— 那才是该重出的信号。
+ */
 function frameRendererHash() {
-  return fingerprint(['frame-cover.mjs','cover-output.mjs','cover.mjs'].map((file)=>hashFile(
-    path.join(path.dirname(fileURLToPath(import.meta.url)),file))));
+  const self = path.join(path.dirname(fileURLToPath(import.meta.url)), 'frame-cover.mjs');
+  const src = fs.readFileSync(self, 'utf8');
+  const body = src.match(/function renderFrame\([\s\S]*?\n}\n/)?.[0] ?? '';
+  const coverSrc = hashFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'cover.mjs'));
+  return fingerprint([`renderFrame:${body}`, `cover.mjs:${coverSrc}`]);
 }
 
 /** 只从本集当前构建的视频选帧，不把旧预览或任意素材当作新片。 */
@@ -182,6 +196,26 @@ export function renderFrameCovers({ root, source = '', selections, outDir, suffi
   const errors = coverSelectionErrors(root, episode, selections, src.info.duration);
   if (errors.length) throw new Error(errors.join('；'));
   const frames = resolveFrameSelection(src, selections, episode.visual);
+  // 选帧必须先落回 episode.yaml，再据此算 configuration_sha256。
+  // 顺序反了就会出现「清单记 6.5、yaml 写 6」→ 下一次 glm cover --check 判自己过期（ep036 实案）。
+  // 只在值确实变化时写，保持幂等：配置未变时不改文件、不重写清单指纹。
+  const before = episode.publish?.cover_frames || {};
+  const framesChanged = COVER_SPECS.some((spec) => {
+    const want = frames[spec.name] || {};
+    const had = before[spec.name] || {};
+    return want.at !== had.at
+      || JSON.stringify(want.crop ?? null) !== JSON.stringify(had.crop ?? null);
+  });
+  if (framesChanged) {
+    const wrote = patchCoverFramesBlock(root, Object.fromEntries(
+      COVER_SPECS.map((spec) => [spec.name, { at: frames[spec.name]?.at, crop: frames[spec.name]?.crop ?? null }]),
+    ));
+    if (wrote) {
+      // 重新读一遍，让 configuration 与盘上一致
+      const reloaded = loadEpisode(root);
+      episode.publish = { ...(reloaded.publish || {}), cover_frames: reloaded.publish?.cover_frames };
+    }
+  }
   const configuration = coverConfiguration(episode);
   const coverHook = hook === undefined ? configuration.hook : String(hook).trim();
   return commitCoverPair({ outDir, suffix, style:'video-frame',

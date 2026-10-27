@@ -68,16 +68,39 @@ export function isSameFile(a, b) {
   } catch { return false; }
 }
 
+/**
+ * 配音试听/淘汰留档：`<stem>.mp3.<unitId>.seed<N>.content-review.wav` 与 `*.rejected.wav`。
+ *
+ * 这两类文件只服务于 `glm voice review` 的人耳裁决，**不参与成片**：真正进片的是拼好的
+ * `<stem>.mp3`。但 `previewInputs()` 原先整目录扫描 `audio/`，把它们也算进指纹 —— 于是
+ * 存储治理方案里「配音试听 ~40M 可直接删」并不成立：删了会让所有重出过的集变异味
+ * `PREVIEW_BUILD_STALE`，发布闸直接拦下。
+ *
+ * 判据必须是「对成片有声影响」而不是「文件在不在 audio/ 下」，因此只排除这两类。
+ * ⚠️ 任何会改变 `<stem>.mp3` 内容的东西（改稿、换音色、重跑 voice）仍然在指纹里。
+ */
+const AUDIO_TAKE_FILE = /\.(content-review|rejected)\.wav(\.json)?$/;
+
 /** 预览依赖包含目录成员；增删素材与修改内容都会使构建失效。 */
 export function previewInputs(root) {
   // 状态脚本使用真实路径；系统临时目录的软链接不能造成同一输入指纹不同。
   root = fs.realpathSync(root);
   const files = new Set([path.join(root, 'SCRIPT.md')]);
   for (const dir of ['audio', 'visual', 'subtitles', 'assets/covers']) {
-    for (const file of treeFiles(path.join(root, dir))) files.add(file);
+    for (const file of treeFiles(path.join(root, dir))) {
+      // 只有 audio/ 下的试听留档不参与成片；其余目录一律整目录计入。
+      if (dir === 'audio' && AUDIO_TAKE_FILE.test(path.basename(file))) continue;
+      files.add(file);
+    }
   }
   // 封面渲染独立于视频；纯发布封面代码变化不使视频人工验收失效。
-  const coverModules = new Set(['cover.mjs','cover-output.mjs','frame-cover.mjs']);
+  const coverModules = new Set(['cover.mjs','cover-output.mjs','frame-cover.mjs',
+    // 2026-10-26（用户裁决）：`commands.mjs` 是命令编排层 —— CLI 提示文案、参数解析、
+    // 子命令分发都在里面，改一句 `log.ok()` 就让全部分集的视频人工验收失效，这个代价与
+    // 收益完全不成比例（实测：一次封面写回改动同时判 11 集预览过期，而像素一个都没变）。
+    // 真正产像素的混音链在 `audio` 相关模块，配置在 episode.yaml（下面按内容计入），
+    // 两者任一变化仍会使指纹失效；编排层的文本改动不再连坐。
+    'commands.mjs']);
   for (const file of treeFiles(path.join(SKILL_ROOT, 'cli', 'lib'))) {
     if (!coverModules.has(path.basename(file))) files.add(file);
   }

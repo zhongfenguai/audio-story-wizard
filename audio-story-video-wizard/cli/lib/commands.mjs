@@ -21,7 +21,7 @@ import {
   ffmpeg, probe, measureLoudness, measureBandLevel, analyzeAv, freezeStats, parseSrt, buildSrt, buildAss,
   splitChineseCue, redistribute, listImages, imageMagic, ensure, assTime, gradeChain, TITLE_STYLE,
   coverBookName, lastCoverMatchesBook, scanSilences, audiblePauseAt, ffmpegBin, introPresentation, introLayout, BOOKPLATE_FADE_S,
-  parseFlashAt, bookLabelHookCues,
+  parseFlashAt, bookLabelHookCues, filterThreadArgs,
 } from './media.mjs';
 import {
   parseScript, validateScript, renderScriptTemplate, renderPackManifest, plainText, cjkCount,
@@ -35,6 +35,7 @@ import { renderFrameCandidates, coverSelectionErrors, frameCoverEvidenceErrors, 
 import { poolDir, pickForEpisode, poolColorCache, relabelRow, peopleIndex } from './pool.mjs';
 import { resolveBgmRef, BGM_VOL_FALLBACK } from './bgm.mjs';
 import { writeDeliveryPage } from './delivery.mjs';
+import { withRenderLock } from './render-lock.mjs';
 
 export class CommandError extends Error {
   constructor(message, code = 1) {
@@ -1492,7 +1493,49 @@ export function resolveBgm(root, p, log, episode) {
   return null;
 }
 
+/**
+ * 预览与母片逐字节相同时，把预览改回指向母片的软链（省一整份视频的体积）。
+ *
+ * 为什么要它：`cmdRender` 只在「路径不同」时把预览复制成母带，而 `preview-build.json`
+ * 又把 `preview.mp4` 的 sha256 写死 —— 母带与预览必须并存且内容一致，于是每集白占一份。
+ * 2026-10-26 的治理方案用 `episode_cleanup.py --relink` 把 24 集改成软链，但那是**一次性**的：
+ * 下次 `assemble` 必须先 `unlink` 链接才能写新预览（否则会把母带就地改掉），写完就变回实体文件。
+ *
+ * 因此把「恢复链接态」放进 assemble 自己：刚生成的构建版本已经记录完毕（`recordPreviewBuild`
+ * 读的是实际内容，不比 inode），此时换链不影响指纹；`hashFile` 跟随链接，后续校验读到同一份字节。
+ * 只在已有母片且逐字节相同时换 —— 母片是上一次交付的内容，换了就等于用新预览冒充旧母带。
+ */
+export function relinkPreviewIfDuplicated(root, stem, preview) {
+  const master = path.join(root, 'renders', `${stem}.mp4`);
+  try {
+    if (!fs.existsSync(master) || isSameFile(preview, master)) return;
+    if (hashFile(preview) !== hashFile(master)) return;
+    const staging = path.join(root, 'renders', 'preview.relink.tmp');
+    fs.rmSync(staging, { force: true });
+    fs.symlinkSync(`${stem}.mp4`, staging);
+    fs.renameSync(staging, preview);
+  } catch {
+    // 链接失败（跨盘/权限/符号链接不可用）就保持实体副本：功能不受影响，只是多占空间。
+  }
+}
+
+/**
+ * 重活锁（见 `render-lock.mjs`）：同一时刻全机只许一个 ffmpeg 重活。
+ *
+ * 2026-10-26 实案：命令链 `assemble && check && cover` 把两条命令串在同一条 bash 里，
+ * 前一集的 check 全片解码还没结束，后一集的 assemble 已经开编 —— 两个各带
+ * `-filter_threads 6 -threads 6` 的 ffmpeg 同时压 8 核，load 打到 10.30。
+ * `GLM_FFMPEG_THREADS` 只限**单个**进程用几个核，限不了「同时几个」，所以必须在入口串行。
+ *
+ * 包装放在实现外面、而不是往函数体里加 try/finally：这个函数一千多行、几十处提前
+ * return，裹一层要把整段缩进重写。同进程可重入，所以 `glm run`（先 assemble 后 check）
+ * 不会自己锁死自己。
+ */
 export function cmdAssemble(root, args, log) {
+  return withRenderLock({ label: 'assemble', root, log }, () => assembleImpl(root, args, log));
+}
+
+function assembleImpl(root, args, log) {
   requireGate(root, 'PREVIEW');
   const episode = ctx(root);
   // zoompan 上采样倍率(消抖口径,见 supersampled() 与 EPISODE_DEFAULTS.visual.zoom_supersample)。
@@ -2821,6 +2864,10 @@ export function cmdAssemble(root, args, log) {
   fs.renameSync(pendingPreview, preview);
   const info = probe(preview);
   recordPreviewBuild(root, buildInputs);
+  // 2026-10-26：重合成必然把「预览 = 母片软链」的形态改回实体副本（上面必须先解除链接才写），
+  // 于是每重出一次片就白占一个完整视频（ep033/034/035 已回退累积 117.7M）。
+  // 在这里补回链接态：只在已有母片与预览逐字节相同时换，避免误伤刚改过的版本。
+  relinkPreviewIfDuplicated(root, stem, preview);
   log.ok(`预览已生成:${path.relative(root, preview)}(${info.duration.toFixed(1)}s · ${info.width}×${info.height})`);
   // 交付审核页(2026-10-24):预览出来即审核时点,每版预览都带一份;render 后会再生成一次并补实测。
   const deliveryPage = writeDeliveryPage(root, { duration: info.duration });
@@ -3032,7 +3079,12 @@ function packagingDiffWithPrevious(root, episode, stem, log) {
   return { skipped: 'C5 跳过:没有更早的对齐集可比' };
 }
 
+/** check 也对成片做整片解码(`analyzeAv` 的 loudnorm + freezedetect),同样算重活。 */
 export function cmdCheck(root, args, log) {
+  return withRenderLock({ label: 'check', root, log }, () => checkImpl(root, args, log));
+}
+
+function checkImpl(root, args, log) {
   const episode = ctx(root);
   const budget = log.budget;
   const stem = epStem(episode);
@@ -3417,7 +3469,9 @@ export function cmdCheck(root, args, log) {
     const broken = fs.readdirSync(clipAuditDir)
       .filter((n) => /\.mp4$/i.test(n))
       .filter((n) => {
-        const r = run(ffmpegBin(), ['-v', 'error', '-i', path.join(clipAuditDir, n), '-f', 'null', '-']);
+        // 全解码一条素材(不是只读头),批量体检是真实的并发面 —— 贴线程上限。
+        const r = run(ffmpegBin(), [...filterThreadArgs(), '-v', 'error',
+          '-i', path.join(clipAuditDir, n), '-f', 'null', '-']);
         return `${r.stdout || ''}${r.stderr || ''}`.trim().length > 0;
       });
     if (broken.length) {
@@ -4047,8 +4101,16 @@ export function cmdCheck(root, args, log) {
 
 // ================================================================ cover
 
-/** 封面入口：当前视频选帧为新集默认，其他版式仅显式或存量兼容使用。 */
+/**
+ * 封面入口：当前视频选帧为新集默认，其他版式仅显式或存量兼容使用。
+ * 出图要对每张封面跑 ffmpeg（烧字 + 合成），且常与 assemble 串在同一条命令链里，
+ * 所以同样纳入重活锁 —— `--check` 只读已有图，也一并串行（判据本身很轻，不差这点等待）。
+ */
 export function cmdCover(root, args, log) {
+  return withRenderLock({ label: 'cover', root, log }, () => coverImpl(root, args, log));
+}
+
+function coverImpl(root, args, log) {
   const episode = ctx(root);
   const outDir = args.flags.out ? path.resolve(root, String(args.flags.out)) : path.join(root, 'renders');
   const suffix = args.flags.suffix ? String(args.flags.suffix) : '';
@@ -4103,6 +4165,12 @@ export function cmdCover(root, args, log) {
       const audit = auditCover(file,{style});
       if (!audit.ok) throw new CommandError(audit.reasons.join(';'));
       log.ok(`当前视频选帧:${path.relative(root,file)}`);
+    }
+    // 选帧写回在 renderFrameCovers 内部完成（必须先写回再算 configuration_sha256，
+    // 否则清单指纹与 yaml 对不上，下一次 --check 会判自己过期）。
+    const after = loadEpisode(root).publish?.cover_frames || {};
+    if (after.vertical?.at !== undefined || after.horizontal?.at !== undefined) {
+      log.ok(`episode.yaml 选帧：竖版 ${after.vertical?.at ?? '未设'}s / 横版 ${after.horizontal?.at ?? '未设'}s`);
     }
     log.info('查看横竖裁切后再选用；封面不增加文字或改变视频调色，发布前验证源视频和输出指纹。');
     return 0;
@@ -4542,7 +4610,12 @@ export function cmdPool(root, args, log) {
   return 0;
 }
 
+/** 出母片：复制预览 + 抽帧 + 全片响度实测，三处 ffmpeg，纳入重活锁。 */
 export function cmdRender(root, args, log) {
+  return withRenderLock({ label: 'render', root, log }, () => renderImpl(root, args, log));
+}
+
+function renderImpl(root, args, log) {
   requireGate(root, 'FINAL_RENDER');
   try {
     approvedPreviewVersion(root, readState(root));

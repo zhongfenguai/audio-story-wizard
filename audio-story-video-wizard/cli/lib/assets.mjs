@@ -12,7 +12,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { COLOR_BASELINE, MOTIF_PACKS, EPISODE_DEFAULTS, loadEpisode } from './project.mjs';
-import { ffmpegBin, listImages } from './media.mjs';
+import { ffmpegBin, listImages, filterThreadArgs } from './media.mjs';
 
 /** 与 scripts/asset_ledger.py 的 MIN_HEIGHT_DEFAULT 同一个数 —— 改要两处一起改。 */
 export const MIN_CLIP_HEIGHT = 1080;
@@ -310,7 +310,11 @@ export function measureColor(file, { samples = 6, size = 64 } = {}) {
     ? `scale=${size}:${size}`
     // 视频:fps=1/2 均匀铺开取 samples 帧(与 sheet 抽帧同一口径),别让 6 帧全挤在开头
     : `fps=1/2,scale=${size}:${size}`;
+  // 🔴 线程上限必须贴(2026-10-26 补):这条是**解码一条完整视频**取 6 帧,
+  // 池级缓存 COLOR.json 冷启动时会整包逐条扫 —— 不贴就是绕过 ffmpegThreads(),
+  // 另有一集在 assemble 时两边一起抢核。
   const res = spawnSync(ffmpegBin(), [
+    ...filterThreadArgs(),
     '-hide_banner', '-v', 'error', '-i', file,
     '-vf', vf,
     '-frames:v', String(samples), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',

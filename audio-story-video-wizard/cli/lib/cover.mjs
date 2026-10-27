@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { run, EPISODE_DEFAULTS, SKIN_PRESETS } from './project.mjs';
-import { ffmpegBin, probe, gradeChain, TITLE_STYLE, BOOK_CARD, ffmpeg } from './media.mjs';
+import { ffmpegBin, probe, gradeChain, TITLE_STYLE, BOOK_CARD, ffmpeg, filterThreadArgs } from './media.mjs';
 import { hashFile } from './cache.mjs';
 import { readArtifactRecord } from './artifact-contract.mjs';
 import { COVER_SPECS, coverPaths, coverManifestPath, commitCoverPair } from './cover-output.mjs';
@@ -328,7 +328,10 @@ export function renderCovers({
  */
 export function measureImage(file) {
   if (!fs.existsSync(file)) return null;
+  // 只解 1 帧,但 `glm cover --check` 会对每张封面各起一次进程(4 张 = 4 个),
+  // 与渲染叠在一起时仍是并发面 —— 贴上限,和 media.mjs 同一口径。
   const r = run(ffmpegBin(), [
+    ...filterThreadArgs(),
     '-hide_banner', '-i', file, '-vf', 'signalstats,metadata=print',
     '-frames:v', '1', '-f', 'null', '-',
   ]);

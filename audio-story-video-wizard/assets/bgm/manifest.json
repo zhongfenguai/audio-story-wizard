@@ -5,9 +5,9 @@
  "calibration": {
   "chain": "tone → amix(normalize=0) → loudnorm(I=-14,TP=-2,LRA=11)",
   "metric": "停顿处 RMS p10 − 人声 RMS p95（16kHz 单声道）",
-  "reference": "old-old-love-1038 @ gain_db=+0.0 / volume=0.84（全库目标偏移 -1.5dB）",
-  "target_ratio_db": -13.8,
-  "target_offset_db": -1.5,
+  "reference": "old-old-love-1038 @ gain_db=+0.0 / volume=0.60（全库目标偏移 -4.5dB）",
+  "target_ratio_db": -17.0,
+  "target_offset_db": -4.5,
   "tolerance_db": 0.3,
   "g_max_db": 29.5
  },
@@ -25,9 +25,9 @@
    "artist": "楠楠钢琴演奏",
    "dur_s": 250.1,
    "kbps": 128,
-   "gain_db": 9.2,
+   "gain_db": 5.8,
    "volume": 1.0,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.2dB（3 轮）",
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.1dB（3 轮）",
    "metrics": {
     "centroid": 539,
     "low_pct": 10.3,
@@ -61,9 +61,9 @@
    "artist": "纯音乐",
    "dur_s": 196.0,
    "kbps": 128,
-   "gain_db": 19.5,
+   "gain_db": 18.3,
    "volume": 1.0,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -17.6dB（3 轮）",
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.7dB（6 轮）",
    "metrics": {
     "centroid": 508,
     "low_pct": 28.7,
@@ -82,7 +82,7 @@
     "暖",
     "电平不合格"
    ],
-   "note": "rms −28.9 全库最轻，加增益后 TP 触顶、loudnorm 转压限，比例到不了当前全库目标。硬用会让垫底乐明显偏轻 —— 除非重做母带，否则别选。 定标备注：峰值因子撑不到目标比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -17.6dB（差 +3.6dB）",
+   "note": "rms −28.9 全库最轻，加增益后 TP 触顶、loudnorm 转压限，比例到不了当前全库目标。硬用会让垫底乐明显偏轻 —— 除非重做母带，否则别选。",
    "tail_devoice": null
   },
   {
@@ -95,8 +95,8 @@
    "dur_s": 108.6,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.36,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（5 轮）",
+   "volume": 0.24,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.1dB（4 轮）",
    "metrics": {
     "centroid": 458,
     "low_pct": 14.3,
@@ -128,8 +128,8 @@
    "dur_s": 235.0,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.38,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（4 轮）",
+   "volume": 0.26,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -16.8dB（3 轮）",
    "metrics": {
     "centroid": 460,
     "low_pct": 31.0,
@@ -161,8 +161,8 @@
    "dur_s": 322.2,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.69,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（3 轮）",
+   "volume": 0.47,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.0dB（3 轮）",
    "metrics": {
     "centroid": 339,
     "low_pct": 42.8,
@@ -194,8 +194,8 @@
    "dur_s": 202.7,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.37,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（5 轮）",
+   "volume": 0.24,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.0dB（4 轮）",
    "metrics": {
     "centroid": 511,
     "low_pct": 31.2,
@@ -227,8 +227,8 @@
    "dur_s": 208.5,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.55,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.9dB（3 轮）",
+   "volume": 0.38,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.0dB（3 轮）",
    "metrics": {
     "centroid": 397,
     "low_pct": 49.7,
@@ -261,9 +261,9 @@
    "artist": "楠楠钢琴演奏",
    "dur_s": 71.2,
    "kbps": 128,
-   "gain_db": 23.9,
+   "gain_db": 15.4,
    "volume": 1.0,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -19.5dB（4 轮）",
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -19.2dB（4 轮）",
    "metrics": {
     "centroid": 402,
     "low_pct": 16.8,
@@ -282,7 +282,7 @@
     "71s",
     "电平不合格"
    ],
-   "note": "只有 71.2s（65s 片刚好够，不留余量），且 rms −27.1 需极大增益仍到不了当前全库目标。唯一可用场景是短片；正式使用建议换同曲的正常电平版本。 定标备注：峰值因子撑不到目标比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -19.5dB（差 +5.5dB）",
+   "note": "只有 71.2s（65s 片刚好够，不留余量），且 rms −27.1 需极大增益仍到不了当前全库目标。唯一可用场景是短片；正式使用建议换同曲的正常电平版本。 定标备注：峰值因子撑不到目标比例：加增益后 TP 触顶、loudnorm 转压限，只能到 -19.2dB（差 +2.1dB）",
    "tail_devoice": null
   },
   {
@@ -295,8 +295,8 @@
    "dur_s": 228.8,
    "kbps": 128,
    "gain_db": 0.0,
-   "volume": 0.8,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -14.0dB（3 轮）",
+   "volume": 0.52,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -16.9dB（3 轮）",
    "metrics": {
     "centroid": 450,
     "low_pct": 17.7,
@@ -328,8 +328,8 @@
    "dur_s": 107.0,
    "kbps": 256,
    "gain_db": 0.0,
-   "volume": 0.84,
-   "volume_note": "完整链定标：目标比例 -14.1dB，达成 -13.8dB（2 轮）",
+   "volume": 0.6,
+   "volume_note": "完整链定标：目标比例 -17.1dB，达成 -17.0dB（2 轮）",
    "metrics": {
     "centroid": 355,
     "low_pct": 27.9,
@@ -348,7 +348,7 @@
     "低频厚",
     "基准"
    ],
-   "note": "27/30 集在用的现役曲，也是全部定标的基准。2026-10-26 全库目标下调 1.5dB；具体 volume/比例见 volume_note。⚠ 结尾带人声哼唱，必须配 tail_devoice: [300, 3000]。 定标备注：基准（全库目标偏移 -1.5dB）",
+   "note": "27/30 集在用的现役曲，也是全部定标的基准。2026-10-26 全库目标下调 1.5dB；具体 volume/比例见 volume_note。⚠ 结尾带人声哼唱，必须配 tail_devoice: [300, 3000]。 定标备注：基准（全库目标偏移 -4.5dB）",
    "tail_devoice": [
     300,
     3000

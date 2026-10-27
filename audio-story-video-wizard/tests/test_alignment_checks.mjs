@@ -47,6 +47,28 @@ test('packagingParams/packagingDiff: 只取 allowlist 键,逐键报差异', () =
   assert.deepEqual(packagingDiff(packagingParams(a), packagingParams(a)), []);
 });
 
+/**
+ * 2026-10-26 用户裁决「快闪时间固定就好，没那么复杂」：
+ * flash_hold_s(识别段停住时长)随书名念白长度走，**不入** C5 恒定点表；
+ * 快闪四把尺子(本数/刀距/转场/黑场)仍必须锁死 —— 它们分叉才是"换了节奏"。
+ */
+test('flash_hold_s 允许逐集不同(书名长短决定识别段),快闪四把尺子仍锁死', () => {
+  const base = { visual: { flash_covers: 12, flash_slot_s: 0.1, flash_xfade_s: 0, flash_black_s: 0.2 } };
+  const longerBook = { visual: { ...base.visual, flash_hold_s: 1.8 } };
+  const shorterBook = { visual: { ...base.visual, flash_hold_s: 1.5 } };
+  assert.deepEqual(packagingDiff(packagingParams(longerBook), packagingParams(shorterBook)), [],
+    'flash_hold_s 不参与 C5 比对');
+  assert.equal(packagingParams(longerBook)['visual.flash_hold_s'], undefined,
+    'flash_hold_s 不在包装表里');
+  for (const [key, value] of [['flash_covers', 16], ['flash_slot_s', 0.22],
+    ['flash_xfade_s', 0.11], ['flash_black_s', 0]]) {
+    const drift = { visual: { ...base.visual, flash_hold_s: 1.5, [key]: value } };
+    const diff = packagingDiff(packagingParams(base), packagingParams(drift));
+    assert.equal(diff.length, 1, `快闪尺子 ${key} 分叉必须被 C5 抓到`);
+    assert.ok(diff[0].includes(`visual.${key}`), diff[0]);
+  }
+});
+
 test('greenShareVerdict: 绿带 [70,160] 占比与 ≥50% 门槛', () => {
   const rows = [
     { name: 'a', hue: 88 }, { name: 'b', hue: 130 }, { name: 'c', hue: 70 },

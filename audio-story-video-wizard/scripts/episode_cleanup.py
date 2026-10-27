@@ -205,6 +205,32 @@ def _selected_image_files(ep_dir: Path):
     return out
 
 
+def _current_preview_version(ep_dir: Path) -> str:
+    """**已采用封面**所属的预览版本；读不到返回空串（调用方据此保守处理）。
+
+    为什么取封面的 `preview_version` 而不是 `preview-build.json` 的 `version`：
+    封面候选组是「从某一版预览里挑帧」的产物，真正决定哪组还有用是**封面绑定在哪一版**。
+    重跑 `glm assemble` 会让 build version 前进，但若没重出封面，旧候选组其实仍是
+    当前封面那一版的取帧证据 —— 按 build 版本比对会把它误删。
+
+    优先读 `renders/cover_manifest.json`（存在且带 preview_version）；
+    缺失时退回构建记录（还没出封面的集，用最新预览版本最保守）。
+    """
+    try:
+        cover = json.loads((ep_dir / "renders" / "cover_manifest.json").read_text(encoding="utf-8"))
+        pv = cover.get("preview_version")
+        if isinstance(pv, str) and pv:
+            return pv
+    except Exception:
+        pass
+    try:
+        record = json.loads((ep_dir / ".cache" / "preview-build.json").read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    version = record.get("version")
+    return version if isinstance(version, str) else ""
+
+
 def scan_episode(ep_dir: Path, eps_root: Path) -> tuple[list[Item], dict, list[tuple[str, str]]]:
     """扫一集，返回 (可清项, 统计, 跳过原因)。"""
     items: list[Item] = []
@@ -259,14 +285,43 @@ def scan_episode(ep_dir: Path, eps_root: Path) -> tuple[list[Item], dict, list[t
         add("T1", p, "诊断/中间帧产物")
     for p in (renders / "filtergraph.txt",):
         add("T1", p, "调试用滤镜图")
+    # 2026-10-26：原先只认 `AB-*.mp4`，但全仓库实际命名是 `ep0NN-bgm*.mp4` /
+    # `preview-bgm*.mp4` / `*-flash*.mp4`（`AB-*.mp4` 一个都不存在），规则从未命中过。
+    # 这类片的结论都已写进 episode.yaml（BGM 曲目/gain、快闪参数），留着只是占盘。
     if renders.is_dir():
-        for p in renders.glob("AB-*.mp4"):
-            add("T1", p, "AB 对照片（结论已写进 episode.yaml）")
+        seen_ab: set[Path] = set()
+        for pattern in ("AB-*.mp4", "*-bgm*.mp4", "preview-bgm*.mp4", "*-gain*.mp4",
+                        "*-flash*.mp4"):
+            for p in sorted(renders.glob(pattern)):
+                if p in seen_ab or p.name == "preview.mp4":
+                    continue
+                if p.name == f"{stem}.mp4":
+                    continue
+                seen_ab.add(p)
+                add("T1", p, "AB/调参对照片（结论已写进 episode.yaml）")
+        # renders/prev/：BGM/开场迁移前的人工备份母带（ep033/034/035 各留一份，合计 118M）。
+        # 结论已落进 episode.yaml，回滚只可能用到上一版，不必长期留全量。
+        # 归 T2.5 而不是 T1 —— 它是人手放的「后悔药」，删不删由人决定。
+        add("T2.5", renders / "prev", "迁移前旧版母带备份（结论已进 episode.yaml；保留最新一集即可）")
 
     # ---------- T2.5 淘汰候选（L1；review 内部只清这几个子目录）----------
     for rel_dir in ('review/materials/candidates', 'review/materials/previous-candidates',
                     'review/materials/rejected-by-visual-review'):
         add("T2.5", ep_dir / rel_dir, "候选/淘汰素材（L1，已定版后可清；需 --candidates）")
+    # 2026-10-26：review/cover-candidates 此前完全没被覆盖（KEEP_TOP 把整个 review/ 锁死），
+    # 实测全量已堆到 53M。只清**非当前版本**的组：目录名 = preview_version 前 16 位，
+    # 与 .cache/preview-build.json 的 version 一致的那组是封面取帧的证据，必须留。
+    current_cover_version = _current_preview_version(ep_dir)
+    cover_cand = ep_dir / "review" / "cover-candidates"
+    if cover_cand.is_dir():
+        for group in sorted(p for p in cover_cand.iterdir() if p.is_dir()):
+            if current_cover_version and group.name == current_cover_version[:16]:
+                skipped.append((str(rel(group)), "当前预览版本的封面候选（取帧证据），不清理"))
+                continue
+            add("T2.5", group, "旧预览版本的封面候选（封面已按当前版本定稿；需 --candidates）")
+    # BGM 试听：源曲都在 assets/bgm/candidates，make_audition.py 可完整重建。
+    add("T2.5", ep_dir / "review" / "bgm-audition",
+        "BGM 试听片段（源曲在 assets/bgm，可由 make_audition.py 重建；需 --candidates）")
 
     # ---------- T2 重复副本 ----------
     if done and preview.exists() and not preview.is_symlink():

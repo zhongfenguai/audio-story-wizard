@@ -22,6 +22,7 @@ import { cmdBgm, pickRandomBgm, bgmConfigForTrack } from './lib/bgm.mjs';
 import { cmdRun } from './lib/pipeline.mjs';
 import { visualPlan, measureColor, colorVerdict } from './lib/assets.mjs';
 import { ffmpegBin } from './lib/media.mjs';
+import { renderLockHolder } from './lib/render-lock.mjs';
 
 const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -165,6 +166,14 @@ function cmdStatus(args) {
   if (acceptedVoice.length) {
     console.log(C.yellow(`\n  配音人工确认 ${acceptedVoice.length} 处(机器判不了,由人听审放行):`));
     for (const item of acceptedVoice) console.log(C.dim(`    ${item.unit_id} · ${item.reason}`));
+  }
+
+  // 渲染锁(2026-10-26):有别的重活在跑时明确说出来 —— 否则用户在「明明敲了命令却没动静」
+  // 的排队期只会以为卡死。仅在实际被占时占一行,空闲不打扰。
+  const lockState = renderLockHolder();
+  if (lockState.held && !lockState.self && lockState.info) {
+    console.log(C.yellow(`\n  渲染锁:另一个重活在跑(${lockState.info.label || '重活'} · pid ${lockState.info.pid})`
+      + ' —— assemble/check/render/cover 会排队等它'));
   }
 
   const inv = visualPlan(root, episode);
@@ -713,8 +722,11 @@ function printHelp() {
                                     选曲机制(2026-10-24):glm bgm use --random 随机抽,排除 gain>+15dB 垫不住的曲与上一集同款
 
 常见开关:--force 强制重跑(默认命中缓存就跳过)
-环境变量:GLM_FFMPEG_THREADS=N 限制 ffmpeg 线程数(默认 = 核数-2,渲染不再占满机器;
+环境变量:GLM_FFMPEG_THREADS=N 限制 ffmpeg 线程数(默认 = 核数/2,8 核机即 4;
+         滤镜与编码是两套线程池,合计约 N×2 —— 写 N=核数-2 会超卖;
          =0 不设限。出母片赶时间时可临时调高)
+         GLM_RENDER_LOCK_WAIT=N 重活排队上限秒数(默认 1800,=0 不排队)
+         GLM_RENDER_LOCK=0 关掉渲染锁(逃生阀,别在产线上用)
 
 设计纪律:幂等、可重跑、带缓存;参数集中在 episode.yaml;状态只由 project_state.py 写。`);
   return 0;

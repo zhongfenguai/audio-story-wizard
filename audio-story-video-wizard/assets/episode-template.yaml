@@ -103,7 +103,7 @@ audio:
     # glm init 会按曲库自动随机选曲并覆盖本节；这里的 old-old-love 只是
     # --no-random-bgm / 清单缺失时的 fallback。
     track: old-old-love-1038.mp3
-    volume: 0.84         # 默认曲 old-old-love 的当前定标值；--no-random-bgm 也用它
+    volume: 0.60         # 默认曲 old-old-love 的当前定标值（2026-10-26 全库再降后重算）；--no-random-bgm 也用它
     gain_db: 0.0         # 素材级预增益，由定标带入；曲子本身太轻就靠它，不靠 volume
     ritual_swell_db: 0   # 2026-10-26 用户裁决：BGM 全程平稳，书名段不抬升
     ritual_flash_boost_db: 0  # 0 = 快闪窗不抬；旧集 ep033 8/3、ep034 5/2 保留在原 yaml
