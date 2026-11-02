@@ -9,7 +9,7 @@ wpm: 248
 beats: 5         # 兼容字段：段数仅预算参考，语录稿不规定固定拍数（功能不缺即可）
 script:
   framework: 2   # 兼容字段：resolveScriptTemplate 仅在 framework=1 时回退 six-beat；新集恒为 book-label
-  template: book-label   # 语录稿：书做封面/tag/原句钉；旧模板只读兼容
+  template: book-label   # 语录稿：书做封面/tag/报名书名（不引书中原句）；旧模板只读兼容
   enforce_budget: true
 voice:
   engine: voicestudio
@@ -18,21 +18,22 @@ voice:
   guidance: 2.0
   seed: 3
   num_step: 32
-  gap: 0.18
+  gap: 0.12
   tone: radio
   mode: semantic
-  clause_gap: 0.30
-  pause_threshold: 0.5
-  pause_target: 0.30
+  max_unit_chars: 40            # 合成单元=整句(≤40 字);过长才按逗号打包。分句切会逐段重新起调→断断续续
+  clause_gap: 0.18
+  pause_threshold: 0.45
+  pause_target: 0.25
   pace: 0.85                   # 单元先变速，再按实际样本数装配时间轴。
   sentence_overrides: []
   pronunciation_overrides: []
   unit_overrides: []
-  group_gap_pad: 0.34
-  min_sentence_gap: 0.45
+  group_gap_pad: 0.20
+  min_sentence_gap: 0.30
   max_per_group: 3
 visual:
-  mode: hybrid                 # hybrid: 1动+摄影图；video: 全视频；static: 显式静图。
+  mode: static                 # static: 纯图(默认,1视频=品牌开场+多图)；hybrid: 额外掺 1 段实拍；video: 全视频。
   images: 10                   # ep033/ep034 定版：10 张正文图 → 单镜停留 ≈5.8s（对标账号A 4–8s 带）。
   min_image_count: 10
   skin: faded-film-warm        # ep033/ep034 账号基线；存量青绿集用 faded-film-teal。
@@ -64,6 +65,10 @@ visual:
   intro_slogan_s: auto
   intro_card_linger_s: 0.45    # 栏目语念完，卡片多停 0.45s 再切快闪（对标账号A 1.1s 人声 → 1.5s 切）。
   intro_word_s: 0              # 旧书名开窗；ep033/ep034 用识别段书名卡，保持 0。
+  # 固定开场不在这里配:由 assets/brand/opening.json 统一规定(改一处 = 改所有集)。
+  # 要覆盖品牌开场,显式写 brand_override: true + intro_clip/intro_clip_in/intro_clip_out。
+  brand_override: false
+  hook_family: auto            # 开场钩子族 A评价式 / B假设式 / C断言式;auto = 按集数 A→B→C 轮换(glm check 的 H1 核对)
   hook_text: []                # 旧钩子白字；报名先行范式不画，留空即可。
   hook_hold_s: null            # 自动取第一句实测时长；旧钩子白字才用。
   flash_slot_s: 0.10           # 12 本快闪，每刀 0.10s（30fps = 3 帧整，无取整损耗）。
@@ -75,7 +80,7 @@ visual:
   particles: true
   particles_opacity: 0.38
   bookplate: true
-  bookplate_mode: vinyl
+  bookplate_mode: book3d          # 书封卡(2026-10-29 起默认);vinyl = 旧黑胶唱片卡
   grain: 3
   vignette: "PI/9"
   intro_cover: true

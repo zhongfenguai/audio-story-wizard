@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run, ttsPython, EPISODE_DEFAULTS } from './project.mjs';
+import { run, ttsPython, EPISODE_DEFAULTS, SKILL_ROOT } from './project.mjs';
 
 // ---------------------------------------------------------------- 二进制定位
 //
@@ -333,6 +333,13 @@ export function buildSrt(cues) {
 //    两边的关系由 `tests/test_config_single_source.mjs` 的「跨层切句口径一致」条把守:
 //    **配音会断的地方,字幕也必须断**(反向不要求 —— 字幕还会按 maxChars 断)。
 const BREAK_AFTER = /[。！？；：!?;…—–―]/;
+
+/** 单条字幕的容量上限(字) = 每行字数 × 行数 —— 拆条、机检、渲染三方共用这一个口径。 */
+export function subtitleCapacity(maxChars, maxLines) {
+  const per = Math.max(6, Number(maxChars) || 12);
+  const lines = Math.max(1, Number(maxLines) || 2);
+  return per * lines;
+}
 const BREAK_AT = /[，、,]/;
 
 /**
@@ -499,8 +506,20 @@ export function gradeChain(name) {
  */
 export const TITLE_STYLE = {
   zhFont: 'Xingkai SC',
-  titleRatio: 0.082,        // 书名字号 0.082H(对标《文城》两字占屏宽 ≈45%)
-  authorRatio: 0.040,       // 作者字号 0.040H
+  titleRatio: 0.095,        // 书名字号 0.095H(2026-10-29 加粗加大:原 0.082 偏小)
+  authorRatio: 0.046,       // 作者字号 0.046H(原 0.040)
+  // 开场栏目卡「今天分享的是」:字号/描边单源。旧值 0.10 + 描边 4 被用户判"太小太细"。
+  sloganRatio: 0.115,
+  sloganEnRatio: 0.048,     // 英文行随中文行同比(旧 0.042 = 0.10 的 0.42)
+  sloganStroke: 7,          // 描边宽(旧 4)
+  // 顶栏黑胶胶囊卡(scripts/render_bookplate.py 的 720 基准倍率):加粗加大后
+  plateTitleScale: 54,      // 2026-10-30:64→58→54,对齐对标账号A ≈78px@1080
+  plateAuthorScale: 34,     // 2026-10-30:40 → 36 → 34
+  plateStrokeScale: 4.5,
+  // 卡片几何(单一真源):宽/高/上边距都按**画布宽**的比例
+  plateCardWidthRatio: 0.932,
+  plateCardHeightRatio: 0.329,
+  plateCardTopRatio: 0.285,    // 2026-10-30:10.5px 太粗(像综艺字),对标账号A实测 ≈6px@1080
   titleMarginRatio: 0.163,  // 书名 MarginV 0.163H(2026-10-06 上移 47px,避开书封卡片顶边)
   authorMarginRatio: 0.235, // 作者 MarginV 0.235H
 };
@@ -711,13 +730,36 @@ export function buildAss(cues, opts = {}) {
         // 显示换行保留同一时间窗，不能为了行长重新估算朗读时间。
         const maxLines = Math.max(1, Number(opts.zhMaxLines || 2));
         // 单行上限 13 字（在 720 宽画布配 44px 字号左右留白 ≥74px，绝不触边）；超长则均衡拆成 2 行
-        const wrapLimit = Math.max(8, Number(opts.zhMaxChars || 13));
+        const wrapLimit = Math.max(8, Number(opts.zhMaxChars || 12));  // 与 subtitleCapacity 同口径(每行字数)
+        // 按 wrapLimit 逐行贪心填充(最多 maxLines 行);仍超出画面再按行数均衡重排。
+        // 旧实现硬编码"超长就拆成 2 行",33 字被劈成两段 16 字 → 左右贴边甚至被裁。
         const rows = [];
-        if (chars.length <= wrapLimit || maxLines < 2) {
+        if (chars.length <= wrapLimit) {
           rows.push(chars.join(''));
         } else {
-          const mid = Math.ceil(chars.length / 2);
-          rows.push(chars.slice(0, mid).join(''), chars.slice(mid).join(''));
+          // 以"标点切出来的词组"为单位贪心填充,避免把词劈开(例:记/着)。
+          const tokens = chars.join('').split(/\s+/).filter(Boolean);
+          let cur = '';
+          for (const token of tokens) {
+            const charsOf = Array.from(token);
+            if (cur && Array.from(cur).length + charsOf.length > wrapLimit) { rows.push(cur); cur = ''; }
+            if (charsOf.length > wrapLimit) {
+              // 单个词本身超行宽:硬切
+              if (cur) { rows.push(cur); cur = ''; }
+              for (let i = 0; i < charsOf.length; i += wrapLimit) rows.push(charsOf.slice(i, i + wrapLimit).join(''));
+              continue;
+            }
+            cur = cur ? `${cur} ${token}` : token;
+          }
+          if (cur) rows.push(cur);
+          if (rows.length > maxLines) {
+            const per = Math.ceil(chars.length / maxLines);
+            rows.length = 0;
+            for (let i = 0; i < maxLines; i += 1) {
+              const seg = chars.slice(i * per, (i + 1) * per);
+              if (seg.length) rows.push(seg.join(''));
+            }
+          }
         }
         // 字号全片严格锁定为 zh（消除随句长忽大忽小），长句靠折行容纳
         const size = zh;
@@ -848,7 +890,7 @@ export function bookLabelHookCues(episode, cues, options = {}) {
   );
   const first = (() => {
     // 栏目语只在报名里出现，位置放宽到前 3 句；书名/书名号单独出现时，
-    // 只有落在前 2 句才算报名 —— 出现在第 3 句以后那是原句钉的引出行。
+    // 只有落在前 2 句才算报名 —— 出现在第 3 句以后那是正文段，不是报名。
     let firstSlogan = -1;
     let firstBook = -1;
     list.forEach((cue, index) => {
@@ -979,7 +1021,18 @@ export function introLayout(root, episode, stem, opts = {}) {
   // 快闪本数可配(2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切;原 9 本/0.22s 是 ep005 时代口径,
   // 上限 16 = 对标账号A前 5s 最多切点数的两倍兜底)。
   const flashCovers = Math.max(2, Math.min(16, Number(visual.flash_covers ?? EPISODE_DEFAULTS.visual.flash_covers)));
-  const covers = listImages(path.join(root, 'assets', 'covers')).slice(0, flashCovers);
+  // 2026-10-30 公共资源:12 本快闪书封里,前 N-1 本用**全作品共用**的公共书封池
+  // (`audio-story-video-wizard/assets/bookplates/`),本集自己的书封永远放最后一张。
+  const commonCovers = listImages(path.join(SKILL_ROOT, 'assets', 'bookplates'));
+  const localCovers = listImages(path.join(root, 'assets', 'covers'));
+  const flashBookName = String(episode.book?.name || '').replace(/[《》]/g, '').trim();
+  // 本集书封必须文件名含书名(否则无法确认是"本集"),不拿"末张"兜底,避免误判。
+  const localBook = localCovers.find((f) => flashBookName && path.basename(f).includes(flashBookName)) || '';
+  // 分集自带 ≥2 张 → 用它自己那套(存量语义不变);只带本集书封或干脆没有 → 用公共池 N-1 + 本集书封。
+  const covers = (localCovers.length > 1
+    ? localCovers
+    : (localBook ? [...commonCovers.slice(0, Math.max(1, flashCovers - 1)), localBook] : [])
+  ).slice(0, flashCovers);
   const fps = Math.max(1, Number(visual.fps ?? 30));
   const onGrid = (seconds) => seconds <= 0 ? 0 : Math.max(1, Math.round(seconds * fps)) / fps;
   const slot = onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));

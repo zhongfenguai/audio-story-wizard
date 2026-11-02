@@ -14,25 +14,28 @@ import { Cache, hashInputs, hashFile } from './cache.mjs';
 import { buildSpeechPlan, speechTimingErrors, productionSpeechMode } from './speech-plan.mjs';
 import { voiceGenerationInputs, voiceGenerationVersion, voiceQualityErrors } from './voice-artifact.mjs';
 export { voiceQualityErrors } from './voice-artifact.mjs';
-import { approvedPreviewVersion, previewBuildVersion, previewInputs, previewRecordPath,
-  recordPreviewBuild, writeArtifactRecord, readArtifactRecord, isLinkedFile, isSameFile } from './artifact-contract.mjs';
+import { approvedPreviewVersion, previewBuildVersion, previewInputs, previewInputDrift,
+  previewRecordPath, recordPreviewBuild, writeArtifactRecord, readArtifactRecord,
+  isLinkedFile, isSameFile } from './artifact-contract.mjs';
 import { coverManifestPath } from './cover-output.mjs';
 import {
   ffmpeg, probe, measureLoudness, measureBandLevel, analyzeAv, freezeStats, parseSrt, buildSrt, buildAss,
   splitChineseCue, redistribute, listImages, imageMagic, ensure, assTime, gradeChain, TITLE_STYLE,
   coverBookName, lastCoverMatchesBook, scanSilences, audiblePauseAt, ffmpegBin, introPresentation, introLayout, BOOKPLATE_FADE_S,
-  parseFlashAt, bookLabelHookCues, filterThreadArgs,
+  parseFlashAt, bookLabelHookCues, filterThreadArgs, subtitleCapacity,
 } from './media.mjs';
 import {
   parseScript, validateScript, renderScriptTemplate, renderPackManifest, plainText, cjkCount,
-  extractBenchmarkNotes, validateCaptionArtifact,
+  extractBenchmarkNotes, validateCaptionArtifact, parseBriefSeed, resolveScriptTemplate,
 } from './text.mjs';
 import { platformProfile, assess } from './metric-profiles.mjs';
 import { auditAssets, measureColor, colorVerdict, auditColorPalette, auditMotifPack, epNum, MIN_CLIP_HEIGHT, visualPlan, LEDGER_REL, greenShareVerdict } from './assets.mjs';
 import { prepareMaterials, auditMaterials, recordCachedMaterial, materialVerdict, materialContactSheet, quarkRequest, MaterialError } from './materials.mjs';
 import { renderCovers, auditCover, coverPaths, pickBookCover, COVER_STYLES } from './cover.mjs';
 import { renderFrameCandidates, coverSelectionErrors, frameCoverEvidenceErrors, coverFramePixelDiff } from './frame-cover.mjs';
-import { poolDir, pickForEpisode, poolColorCache, relabelRow, peopleIndex } from './pool.mjs';
+import { checkHookFamily } from './hook-family.mjs';
+import { resolveOpening } from './brand.mjs';
+import { poolDir, pickForEpisode, poolColorCache, relabelRow, peopleIndex, POOL_ROOT } from './pool.mjs';
 import { resolveBgmRef, BGM_VOL_FALLBACK } from './bgm.mjs';
 import { writeDeliveryPage } from './delivery.mjs';
 import { withRenderLock } from './render-lock.mjs';
@@ -178,6 +181,13 @@ function ctx(root) {
   return episode;
 }
 
+/** 读本集 BRIEF.md 里的种子字段（种子ID/欲望/冲突/规律）；没登记返回 null。 */
+function readBriefSeed(root) {
+  const p = path.join(root, 'BRIEF.md');
+  if (!fs.existsSync(p)) return null;
+  try { return parseBriefSeed(fs.readFileSync(p, 'utf8')); } catch { return null; }
+}
+
 function readJson(file, fallback = null) {
   if (!fs.existsSync(file)) return fallback;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -276,9 +286,9 @@ function subtitleSuppressWindows(episode, layout, voiceTiming) {
     windows.push([wordFrom, wordFrom + Number(layout.wordS)]);
   }
   // 旧范式(栏目语之前还有旁白铺垫)的钩子白字:只盖到 lead 段结束/白字挂完。
-  if (Number(layout.leadS) > 0) {
-    const hold = hookHoldOf(episode, voiceTiming);
-    if (hold > 0.05) windows.push([0, Math.min(Number(layout.leadS), hold)]);
+  // 前置钩子段(报名之前)与报名段一致:**不给底部字幕** —— 开场画面保持干净。
+  if (Number(layout.leadS) > 0.05) {
+    windows.push([0, Math.max(0, Number(layout.leadS) - 0.05)]);
   }
   return windows.filter(([s, e]) => e - s > 0.05);
 }
@@ -331,7 +341,23 @@ export function cmdScript(root, args, log) {
     fs.writeFileSync(path.join(path.dirname(packDir), 'writer-rules.md'), packRules, 'utf8');
     fs.copyFileSync(path.join(SKILL_DIR, 'references', 'script-review-checklist.md'), path.join(path.dirname(packDir), 'script-review-checklist.md'));
     fs.copyFileSync(path.join(SKILL_DIR, 'references', 'selection.md'), path.join(path.dirname(packDir), 'selection.md'));
-    fs.writeFileSync(packDir, renderPackManifest(episode, budget, benchmark), 'utf8');
+    // 种子接进写作包：库随包下发，本集种子写进 manifest 第 0 节。
+    const seedBankSrc = path.join(SKILL_DIR, '..', 'seeds', 'seed-bank.md');
+    if (fs.existsSync(seedBankSrc)) {
+      fs.copyFileSync(seedBankSrc, path.join(path.dirname(packDir), 'seed-bank.md'));
+    }
+    const seed = readBriefSeed(root);
+    fs.writeFileSync(packDir, renderPackManifest(episode, budget, benchmark, seed), 'utf8');
+    if (resolveScriptTemplate(episode) === 'book-label') {
+      if (seed) {
+        log.info(`本集种子已接入写作包:${seed.id}`);
+      } else {
+        const msg = '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起每集必须先取种子再写稿，见 seeds/seed-bank.md';
+        // ep038 起（新集）硬拦；存量集（≤37）只提示，不回填。
+        if (epNum(epStem(episode)) >= 38) { log.err(msg); return 1; }
+        log.warn(msg);
+      }
+    }
     log.ok(`写作包已生成:${path.relative(root, packDir)}`);
     return 0;
   }
@@ -346,6 +372,15 @@ export function cmdScript(root, args, log) {
 
   const script = parseScript(fs.readFileSync(scriptFile, 'utf8'));
   const verdict = validateScript(script, episode, budget);
+  if (resolveScriptTemplate(episode) === 'book-label' && !readBriefSeed(root)) {
+    const newEp = epNum(epStem(episode)) >= 38;
+    const hasBrief = fs.existsSync(path.join(root, 'BRIEF.md'));
+    const msg = newEp
+      ? '本集未登记种子：BRIEF 缺「种子ID/欲望/冲突/规律」（或根本没写 BRIEF）——2026-10-29 起新集必须先用种子再写稿，见 seeds/seed-bank.md'
+      : '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起先用种子再写稿，见 seeds/seed-bank.md';
+    if (newEp) verdict.errors.push(msg);
+    else if (hasBrief) verdict.warnings.push(msg);
+  }
   const s = verdict.stats;
   log.info(`SCRIPT.md:${s.chars} 字 · ${s.beats} 段(起稿参考 ${s.beatsExpected}) · 估算 ${s.estimated_s}s(目标 ${s.target_s}s)`);
   if (verdict.prose) {
@@ -991,9 +1026,40 @@ export function cmdSubtitle(root, args, log) {
   }
 
   // 语义单元保持完整时间窗；其他引擎沿用原有短字幕分配。
+  const maxLines = Number(episode.subtitle?.max_lines ?? EPISODE_DEFAULTS.subtitle.max_lines);
+  const cap = subtitleCapacity(maxChars, maxLines);
   const rawZh = [];
   for (const cue of rawCues) {
-    if (semantic) { rawZh.push({ ...cue }); continue; }
+    if (semantic) {
+      const text = String(cue.text || '');
+      if (text.length <= cap) { rawZh.push({ ...cue }); continue; }
+      // 整句单元超出行容量:按标点切成 ≤cap 的连续片段,时间按字数比例分配。
+      // 保持 2 行显示,不再靠"加一行"硬塞(2026-10-30 用户:三行太长)。
+      // 2026-10-30 用户:尽量一行,特殊情况才两行。
+      // lineCap = 每行字数(优先单行);cap = 两行硬上限(单条再长就继续拆条)。
+      const lineCap = Math.max(6, Number(maxChars) || 12);
+      const chunks = [];
+      let cur = '';
+      for (const clause of text.split(/(?<=[，、：；])/u).filter(Boolean)) {
+        if (cur && (cur + clause).length > lineCap) { chunks.push(cur); cur = ''; }
+        if (clause.length > lineCap) {
+          if (clause.length <= cap) { chunks.push(clause); continue; }   // 单个长分句:允许两行
+          for (let i = 0; i < clause.length; i += lineCap) chunks.push(Array.from(clause).slice(i, i + lineCap).join(''));
+          continue;
+        }
+        cur += clause;
+      }
+      if (cur) chunks.push(cur);
+      const total = chunks.reduce((n, c) => n + c.length, 0) || 1;
+      let t = Number(cue.start) || 0;
+      const end = Number(cue.end) || 0;
+      chunks.forEach((chunk, i) => {
+        const dur = i === chunks.length - 1 ? Math.max(0.05, end - t) : (end - (Number(cue.start) || 0)) * chunk.length / total;
+        rawZh.push({ ...cue, text: chunk, start: t, end: t + dur, part: i });
+        t += dur;
+      });
+      continue;
+    }
     const parts = splitChineseCue(cue.text, maxChars);
     if (!parts.length) continue;
     for (const piece of redistribute(cue, parts)) rawZh.push(piece);
@@ -1017,7 +1083,8 @@ export function cmdSubtitle(root, args, log) {
   }
 
   const cues = zhCues.map((cue) => ({ start: cue.start, end: cue.end, zh: stripCuePunct(cue.text), en: '',
-    ...(semantic ? { unit_id: cue.unit_id, sentence_id: cue.sentence_id, speech_plan_hash: cue.speech_plan_hash } : {}) }));
+    ...(semantic ? { text: cue.text, unit_id: cue.unit_id, sentence_id: cue.sentence_id,
+      speech_plan_hash: cue.speech_plan_hash, ...(cue.part !== undefined ? { part: cue.part } : {}) } : {}) }));
 
   // 英文:优先读 agent/人工写好的对照文件
   // 🔴 **对齐口径见 alignEnglishByZh —— 句数漂了不再整份静默丢弃**(2026-10-12 ep017/ep019 实案):
@@ -1382,7 +1449,9 @@ function ensureBookplate(root, tmpDir, episode, cw, ch, log) {
   const keyFile = `${out}.json`;
   const coversDir = path.join(root, 'assets', 'covers');
   const covers = fs.existsSync(coversDir) ? fs.readdirSync(coversDir).sort() : [];
-  const key = hashInputs('bookplate', [bookName, author, String(cw), String(ch), mode, script, ...covers.map((file) => path.join(coversDir, file))]);
+  const key = hashInputs('bookplate', [bookName, author, String(cw), String(ch), mode, script,
+    String(TITLE_STYLE.plateTitleScale), String(TITLE_STYLE.plateAuthorScale), String(TITLE_STYLE.plateStrokeScale),
+    ...covers.map((file) => path.join(coversDir, file))]);
   const cachedTarget = (mode === 'vinyl') ? movOut : out;
   if (fs.existsSync(cachedTarget) && readJson(keyFile, null)?.key === key) {
     return cachedTarget;
@@ -1390,7 +1459,13 @@ function ensureBookplate(root, tmpDir, episode, cw, ch, log) {
 
   let py = 'python3';
   try { py = ttsPython('PIL') || 'python3'; } catch {}
-  const res = run(py, [script, '--episode-dir', root, '--output', out, '--width', String(cw), '--height', String(ch), '--mode', mode]);
+  const res = run(py, [script, '--episode-dir', root, '--output', out, '--width', String(cw), '--height', String(ch), '--mode', mode,
+    '--title-scale', String(TITLE_STYLE.plateTitleScale),
+    '--author-scale', String(TITLE_STYLE.plateAuthorScale),
+    '--stroke-scale', String(TITLE_STYLE.plateStrokeScale),
+    '--card-w-ratio', String(TITLE_STYLE.plateCardWidthRatio ?? 0.932),
+    '--card-h-ratio', String(TITLE_STYLE.plateCardHeightRatio ?? 0.329),
+    '--card-top-ratio', String(TITLE_STYLE.plateCardTopRatio ?? 0.285)]);
   if (!res.ok) {
     throw new CommandError(`书名胶囊卡生成失败:${res.stderr || res.error}`);
   }
@@ -1398,6 +1473,9 @@ function ensureBookplate(root, tmpDir, episode, cw, ch, log) {
   fs.writeFileSync(keyFile, JSON.stringify({ key, at: new Date().toISOString() }), 'utf8');
   const finalOut = (mode === 'vinyl' && fs.existsSync(movOut)) ? movOut : out;
   const isVideo = finalOut.endsWith('.mov') || finalOut.endsWith('.mp4');
+  if (mode === 'book3d' && isVideo) {
+    log.warn(`书名卡声明 book3d 但 assets/covers 里没有本集书封 —— 已回退 vinyl 黑胶卡,补书封后重跑才对齐参考图`);
+  }
   log.ok(`顶栏对标书名胶囊卡已生成:${path.relative(root, finalOut)}(《${bookName}》${author} · ${isVideo ? '黑胶唱机自转' : '3D立体书封'})`);
   return finalOut;
 }
@@ -1531,6 +1609,42 @@ export function relinkPreviewIfDuplicated(root, stem, preview) {
  * return，裹一层要把整段缩进重写。同进程可重入，所以 `glm run`（先 assemble 后 check）
  * 不会自己锁死自己。
  */
+
+/**
+ * 解析 `visual.intro_clip` —— 固定开场视频(跨集复用,不随本集素材换)。
+ *
+ * 为什么要有:开场那段是账号的"门面",每集换一段实拍,观众认不出是同一个人做的;
+ * 对标账号A的固定开场就是同一条素材反复用。配置后开场段(铺垫/栏目语/书名开窗)永远用它,
+ * 正文仍从本集素材里排,互不占用。
+ *
+ * 取值:绝对路径 / 相对集目录 / 相对 skill 根 / 相对池根(如 `river/mixkit_2187.mp4`)。
+ * 找不到直接失败 —— 不静默退回"本集第一段",否则换了配置却没生效,成片看着"跑通了"。
+ */
+export function resolveIntroClip(root, episode) {
+  const plan = resolveOpening(episode);
+  const raw = String(plan.clip || '').trim();
+  if (!raw) return null;
+  const candidates = [];
+  if (path.isAbsolute(raw)) candidates.push(raw);
+  else {
+    candidates.push(path.join(root, raw));
+    candidates.push(path.join(SKILL_DIR, raw));
+    candidates.push(path.join(POOL_ROOT, raw));
+  }
+  const hit = candidates.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+  if (!hit) {
+    throw new CommandError(`开场固定视频="${raw}" 找不到文件(试过:${candidates.map((p) => path.relative(SKILL_DIR, p)).join(' / ')})`);
+  }
+  return hit;
+}
+
+/** 开场素材的完整计划:文件 + 截取窗口 + 来源(品牌/分集)。 */
+export function resolveIntroPlan(root, episode) {
+  const plan = resolveOpening(episode);
+  const file = plan.clip ? resolveIntroClip(root, episode) : null;
+  return { ...plan, file };
+}
+
 export function cmdAssemble(root, args, log) {
   return withRenderLock({ label: 'assemble', root, log }, () => assembleImpl(root, args, log));
 }
@@ -1608,11 +1722,28 @@ function assembleImpl(root, args, log) {
   const xfade = Number(episode.visual?.dissolve_s ?? EPISODE_DEFAULTS.visual.dissolve_s);
 
   // 各开场段连续消费原片，避免从同一位置重复播放。
+  const introPlan = resolveIntroPlan(root, episode);
+  const fixedIntro = introPlan.file;
+  if (introPlan.ignoredEpisodeValue) {
+    log.warn(`本集 episode.yaml 写了 intro_clip="${introPlan.ignoredEpisodeValue}",但品牌开场由 assets/brand/opening.json 统一规定 —— 已忽略。`
+      + '真要覆盖,写 visual.brand_override: true');
+  }
+  if (fixedIntro) {
+    log.info(`开场固定视频:${path.relative(SKILL_DIR, fixedIntro)}`
+      + `(来源:${introPlan.source === 'brand' ? '品牌资产' : '分集配置'} · 窗口 ${introPlan.in}~${introPlan.out}s)`);
+  }
   const clipCursor = new Map(clips.map((f) => [f, 0]));
+  // 固定开场的截取窗口:源片很长,只取指定那一段(见 visual.intro_clip_in/out)
+  const fixedIntroIn = Math.max(0, Number(introPlan.in) || 0);
+  const fixedIntroOut = Math.max(0, Number(introPlan.out) || 0);
   const takeClip = (file, dur, label) => {
     if (!file || !(dur > 0.05)) return null;
     const total = probe(file).duration;
     let start = clipCursor.get(file) ?? 0;
+    if (fixedIntro && file === fixedIntro && !clipCursor.has(file)) start = Math.min(fixedIntroIn, Math.max(0, total - dur));
+    if (fixedIntro && file === fixedIntro && fixedIntroOut > fixedIntroIn) {
+      dur = Math.min(dur, fixedIntroOut - fixedIntroIn);
+    }
     let wrapped = false;
     if (start + dur > total - 0.05) { start = 0; wrapped = true; }
     clipCursor.set(file, start + dur);
@@ -1630,10 +1761,11 @@ function assembleImpl(root, args, log) {
   const groups = plan.mode === 'video' ? Math.max(0, Math.floor(Number(episode.visual?.body_groups ?? 0)) || 0) : 0;
   // 开场占用的素材不再进入正文，选料与预留共用同一映射。
   const introFileByRole = new Map();
-  if (clips.length && opening.active) {
+  if ((clips.length || fixedIntro) && opening.active) {
     const introRoles = [['lead', opening.layout.leadS, 0], ['slogan', opening.layout.sloganS, 1], ['word', opening.layout.wordS, 2]];
     for (const [role, duration, idx] of introRoles) {
       if (duration <= 0.05) continue;
+      if (fixedIntro) { introFileByRole.set(role, fixedIntro); continue; }
       const want = String(introSrcCfg[role] ?? '').trim();
       const hit = want ? clips.find((p) => path.basename(p).includes(want)) : null;
       const f = hit ?? (clips[idx % clips.length] ?? null);
@@ -1675,6 +1807,7 @@ function assembleImpl(root, args, log) {
   // 书名开窗的打底图。默认第一张;可用 `visual.intro_img` 指定文件名(子串匹配)。
   // **深色图不适合书名开窗** —— 字内画面发黑,"字内透画面"就看不见了(ep004 用「05_老人与牛」这张亮的)。
   const introSrc = (() => {
+    if (fixedIntro) return fixedIntro;
     if (clips.length) return clips[0];
     const want = episode.visual?.intro_img;
     if (!want) return staticSources[0];
@@ -1685,14 +1818,16 @@ function assembleImpl(root, args, log) {
   })();
   // 铺垫段 + 栏目语段的底:**第一张正文图**(与旁白第一句同调)。
   // 用 intro_img 那张(往往是末段意象)会让"凌晨两点"配上一头牛 —— 画面跟旁白又不搭了。
-  const openSrc = clips.length ? clips[0] : (staticSources[0] || introSrc);
+  const openSrc = fixedIntro || (clips.length ? clips[0] : (staticSources[0] || introSrc));
 
   const montageAuto = String(episode.visual?.montage_s).toLowerCase() === 'auto';
   if (opening.active) log.info(`开场 ${intro.toFixed(1)}s · 铺垫 ${layout.leadS.toFixed(1)} / 栏目语 ${layout.sloganS.toFixed(1)} / 快闪与识别 ${layout.flashS.toFixed(1)}s`);
   else if (montageAuto && !layout.sloganOn) log.info('旁白没有栏目语，未启用自动开场');
 
   const introPicks = new Map();
-  if (clips.length && opening.active) {
+  // 品牌固定开场(fixedIntro)在 static 模式下也要走 takeClip 连续取片:否则 lead/slogan
+  // 各自 `-i openSrc` 都从 0 秒开,栏目语一出现就把开场实拍"倒回开头重播"(ep043 实测)。
+  if ((clips.length || fixedIntro) && opening.active) {
     const plan = [
       ['lead', layout.leadS, 0],
       ['slogan', layout.sloganS, 1],
@@ -1939,8 +2074,11 @@ function assembleImpl(root, args, log) {
       const introLeadFile = path.join(tmpDir, 'lead_slogan.mp4');
       const font = cjkFont();
       const leadTiming = readVoiceTiming(root, stem);
-      const lines = hookTextOf(episode, leadTiming);
-      const combinedS = leadS + sloganS;
+      // 2026-10-30 钩子前置:前置钩子不再画白字(旧范式的 hook_text 白字会烧在画面上)
+      const lines = leadS > 0.05 ? [] : hookTextOf(episode, leadTiming);
+      // 铺垫+栏目语共用同一段实拍:连"栏目卡停留"(cardLingerS)一起连续取片,
+      // 与文案段(sloganPieceS = sloganS + cardLingerS)口径一致;否则开场比 headS 短一截。
+      const combinedS = leadS + sloganS + (layout.cardLingerS || 0);
       const totalFrames = Math.max(2, Math.round(combinedS * fps));
       const vf = [
         `scale=${introSsW}:${introSsH}:force_original_aspect_ratio=increase`,
@@ -1968,8 +2106,8 @@ function assembleImpl(root, args, log) {
       }
       if (font && layout.slogan) {
         vf.push(`drawtext=fontfile='${escDrawtext(font)}':text='${escDrawtext(layout.slogan)}'`
-          + `:fontsize=${Math.round(cw * 0.10)}:fontcolor=white@0.98`
-          + `:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y=${Math.round(ch * 0.34)}`
+          + `:fontsize=${Math.round(cw * TITLE_STYLE.sloganRatio)}:fontcolor=white@0.98`
+          + `:borderw=${TITLE_STYLE.sloganStroke}:bordercolor=black@0.85:x=(w-text_w)/2:y=${Math.round(ch * 0.34)}`
           + `:enable='between(t,${leadS.toFixed(2)},${combinedS.toFixed(2)})'`);
       }
       const account = String(episode.visual?.account || '').trim();
@@ -1987,6 +2125,8 @@ function assembleImpl(root, args, log) {
         '-an', introLeadFile,
       ]);
       pieces.push({ file: introLeadFile, dur: totalFrames / fps });
+      // 游标推进到本片尾:后续书名开窗(word)若复用同一素材,应从这之后继续,而不是跳回 0。
+      clipCursor.set(leadPick.file, leadPick.start + totalFrames / fps);
       log.ok(`开场铺垫+栏目语 ${combinedS.toFixed(1)}s(共用素材「${path.basename(leadPick.file)}」· 连续缓推运镜无硬切)`);
     } else {
       if (hasLead) {
@@ -1994,7 +2134,7 @@ function assembleImpl(root, args, log) {
         const font = cjkFont();
         // 白字内容/时长走**同一个口径函数**(显式配置 > 旁白推导),别再各写一份 —— 见 hookTextOf 的注释。
         const leadTiming = readVoiceTiming(root, stem);
-        const lines = hookTextOf(episode, leadTiming);
+        const lines = leadS > 0.05 ? [] : hookTextOf(episode, leadTiming);
         const leadFrames = Math.max(2, Math.round(leadS * fps));
         const vf = [
           `scale=${introSsW}:${introSsH}:force_original_aspect_ratio=increase`,
@@ -2026,10 +2166,13 @@ function assembleImpl(root, args, log) {
           });
         }
         // 实拍源低于成片帧率时混合补帧(24fps 素材 3:2 抽拉 = 节奏不匀,见 fpsNormalize)
-        vf.push('setsar=1', fpsNormalize(leadPick?.file || (clips.length ? openSrc : ''), fps));
+        vf.push('setsar=1', fpsNormalize(leadPick?.file || (/\\.(mp4|mov|m4v|mkv|webm)$/i.test(String(openSrc||'')) ? openSrc : ''), fps));
+        // 输入方式按**文件类型**判,不按素材模式判:static 模式下开场也可能是品牌视频(mp4),
+        // 用 `-loop 1` 会报 "Option loop not found"。
+        const openIsVideo = /\.(mp4|mov|m4v|mkv|webm)$/i.test(String(openSrc || ''));
         const leadInput = leadPick
           ? clipInput(leadPick)
-          : (clips.length
+          : (openIsVideo || clips.length
             ? ['-i', openSrc]
             : ['-loop', '1', '-i', openSrc]);
         ffmpeg([
@@ -2061,10 +2204,10 @@ function assembleImpl(root, args, log) {
           ...gradeChain(episode.visual?.grade), 'eq=brightness=-0.08:saturation=0.90',
         ];
         if (font) {
-          const sloganSize = Math.round(cw * 0.10);
+          const sloganSize = Math.round(cw * TITLE_STYLE.sloganRatio);
           vf.push(`drawtext=fontfile='${escDrawtext(font)}':text='${escDrawtext(layout.slogan)}'`
             + `:fontsize=${sloganSize}:fontcolor=white@0.98`
-            + `:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y=${Math.round(ch * 0.34)}`);
+            + `:borderw=${TITLE_STYLE.sloganStroke}:bordercolor=black@0.85:x=(w-text_w)/2:y=${Math.round(ch * 0.34)}`);
           // 英文行(2026-10-24 对齐对标账号A:开场栏目卡为双语,ZH 大字 + EN 小字随行)。
           // drawtext 要字体**文件**路径(ASS 层才吃字体名):Times New Roman 走系统 Supplemental,
           // 找不到就跳过英文行(中文卡仍然成立),不因字体缺失拦出片。
@@ -2074,8 +2217,8 @@ function assembleImpl(root, args, log) {
           if (enFontFile) {
             // 撇号用 U+2019 印刷体:ASCII ' 会被 escDrawtext 转成 \' 撕破滤镜引号(踩过:合成 0 帧报 -22)。
             vf.push(`drawtext=fontfile='${escDrawtext(enFontFile)}':text='${escDrawtext('Today’s share is')}'`
-              + `:fontsize=${Math.round(cw * 0.042)}:fontcolor=white@0.85`
-              + `:borderw=3:bordercolor=black@0.8:x=(w-text_w)/2:y=${Math.round(ch * 0.34) + Math.round(sloganSize * 1.5)}`);
+              + `:fontsize=${Math.round(cw * TITLE_STYLE.sloganEnRatio)}:fontcolor=white@0.85`
+              + `:borderw=${Math.max(2, Math.round(TITLE_STYLE.sloganStroke * 0.6))}:bordercolor=black@0.8:x=(w-text_w)/2:y=${Math.round(ch * 0.34) + Math.round(sloganSize * 1.5)}`);
           }
         }
         const account = String(episode.visual?.account || '').trim();
@@ -2084,10 +2227,11 @@ function assembleImpl(root, args, log) {
             + `:fontsize=${Math.round(cw * TITLE_STYLE.authorRatio)}:fontcolor=white@0.72`
             + `:x=(w-text_w)/2:y=${Math.round(ch * 0.88)}`);
         }
-        vf.push('setsar=1', fpsNormalize(sloganPick?.file || (clips.length ? openSrc : ''), fps));
+        vf.push('setsar=1', fpsNormalize(sloganPick?.file || (/\\.(mp4|mov|m4v|mkv|webm)$/i.test(String(openSrc||'')) ? openSrc : ''), fps));
+        const sOpenIsVideo = /\.(mp4|mov|m4v|mkv|webm)$/i.test(String(openSrc || ''));
         const sInput = sloganPick
           ? clipInput(sloganPick)
-          : (clips.length
+          : (sOpenIsVideo || clips.length
             ? ['-i', openSrc]
             : ['-loop', '1', '-i', openSrc]);
         ffmpeg([
@@ -2130,11 +2274,17 @@ function assembleImpl(root, args, log) {
         `[b0]trim=0:${wordUsed},setsar=1,${fpsNormalize(introSrc, fps)}[base]`,
         '[base][wd]overlay=0:0,setsar=1[vout]',
       ].join(';');
+      // 打底素材按**文件类型**取:视频走 takeClip 游标(接着前一段继续,不跳回 0),
+      // 静图才用 `-loop 1`。static 模式下 introSrc 可能是品牌视频,`-loop 1` 会报 "Option loop not found"。
+      const wordIsVideo = /\.(mp4|mov|m4v|mkv|webm)$/i.test(String(introSrc || ''));
+      const wordPick = wordIsVideo ? takeClip(introSrc, wordUsed, '书名开窗') : null;
       ffmpeg([
         '-f', 'lavfi', '-i', `color=c=black:s=${cw}x${ch}:r=${fps}`,
-        ...(clips.length
-          ? ['-i', introSrc]
-          : ['-framerate', String(fps), '-loop', '1', '-i', introSrc]),
+        ...(wordPick
+          ? clipInput(wordPick)
+          : (wordIsVideo
+            ? ['-i', introSrc]
+            : ['-framerate', String(fps), '-loop', '1', '-i', introSrc])),
         '-filter_complex', vf, '-map', '[vout]', '-frames:v', String(wFrames),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-an', wordFile,
@@ -3027,13 +3177,24 @@ export function subtitleSyncErrors({ voiceTimingFile, subTimingFile, voiceTiming
     // 文件缺失交给别的判据报,这里不重复
   }
   if (semantic) {
-    const mismatch = voiceTiming.length !== subTiming.length || voiceTiming.some((voice, index) => {
-      const sub = subTiming[index];
-      return !sub || sub.unit_id !== voice.unit_id || sub.speech_plan_hash !== voice.speech_plan_hash
-        || sub.zh !== stripCuePunct(voice.text) || Math.abs(Number(sub.start) - Number(voice.start)) > 0.01
-        || Math.abs(Number(sub.end) - Number(voice.end)) > 0.01
-        || !Number.isFinite(Number(sub.start)) || !Number.isFinite(Number(sub.end));
-    });
+    // 一个语义单元可以拆成多条 cue(长句拆行);按 unit_id 分组校验:
+    // 拼接文本必须等于原文,首条 start 与末条 end 必须等于单元时间窗。
+    const groups = new Map();
+    for (const sub of subTiming) {
+      if (!groups.has(sub.unit_id)) groups.set(sub.unit_id, []);
+      groups.get(sub.unit_id).push(sub);
+    }
+    let mismatch = groups.size !== voiceTiming.length;
+    for (const voice of voiceTiming) {
+      const parts = (groups.get(voice.unit_id) || []).slice().sort((a, b) => (Number(a.part) || 0) - (Number(b.part) || 0) || Number(a.start) - Number(b.start));
+      if (!parts.length) { mismatch = true; break; }
+      const joined = parts.map((p) => String(p.text ?? '')).join('');
+      const last = parts[parts.length - 1];
+      if (joined !== voice.text
+        || parts.some((p) => p.speech_plan_hash !== voice.speech_plan_hash || !Number.isFinite(Number(p.start)) || !Number.isFinite(Number(p.end)))
+        || Math.abs(Number(parts[0].start) - Number(voice.start)) > 0.01
+        || Math.abs(Number(last.end) - Number(voice.end)) > 0.01) { mismatch = true; break; }
+    }
     if (mismatch) out.push('字幕与语义配音的单元或时间窗不一致，请重跑 glm subtitle');
     return out;
   }
@@ -3060,6 +3221,12 @@ export function subtitleSyncErrors({ voiceTimingFile, subTimingFile, voiceTiming
 function packagingDiffWithPrevious(root, episode, stem, log) {
   const n = epNum(stem);
   if (!Number.isFinite(n)) return { skipped: `C5 跳过:集号 ${stem} 无法解析` };
+  // 范式切换点(2026-10-29:顶栏卡从 vinyl 唱片改成书封卡)。切换那一集建立新基线,
+  // 不跟前一条比 —— 否则每次换范式都要伪造一次"分叉"。之后各集照常锁死。
+  const PACKAGING_EPOCH_EP = 43;
+  if (n === PACKAGING_EPOCH_EP) {
+    return { skipped: `C5 跳过:ep${String(n).padStart(3, '0')} 是包装范式切换点(vinyl→书封卡),本集建立新基线` };
+  }
   const baseDir = path.dirname(root);
   for (let prev = n - 1; prev >= 1; prev -= 1) {
     const prevDir = path.join(baseDir, `ep${String(prev).padStart(3, '0')}`);
@@ -3099,6 +3266,18 @@ function checkImpl(root, args, log) {
     fs.rmSync(previewRecordPath(root, 'check'), { force: true });
     try { buildVersion = previewBuildVersion(root); }
     catch (error) { errors.push(error.message); }
+    // 输入漂移只提示、不阻塞：成片字节没变，机检与验收就还算数。
+    // 2026-10-27 之前这里是硬门控，一次线程默认值改动就判 5 集过期，实测通过率 0。
+    if (buildVersion) {
+      const drift = previewInputDrift(root);
+      if (drift.content.length) {
+        const names = drift.content.slice(0, 5).map((key) => path.relative(root, key));
+        warnings.push(`本集内容在本次合成后改动过 ${drift.content.length} 项（${names.join('、')}`
+          + `${drift.content.length > 5 ? ' 等' : ''}）—— 成片仍是已验收的那一版，要发布新内容请重新 assemble`);
+      }
+      // 技能目录下的实现文件变化只作说明，不提醒重出片：改工具不等于改片子。
+      if (drift.code.length) log.info(`构建输入里的实现文件变了 ${drift.code.length} 个（工具升级，不影响本片字节）`);
+    }
   }
   const info = probe(target);
   const [w, h] = (episode.visual?.canvas || episode.visual?.size || EPISODE_DEFAULTS.visual?.canvas || '1080x1920').split('x').map(Number);
@@ -3248,7 +3427,11 @@ function checkImpl(root, args, log) {
   // 这条判据验的是**规整是否真的生效** —— 没有它,阈值改了、脚本没跑到都不会被发现
   // (铁律:能力落地必须补判据,别留给人耳)。判据线 = 阈值本身(+20% 容差)。
   // 扫的是 audio/<stem>.mp3(纯配音)而不是成片 —— 成片有 BGM 垫底,静音检不出来。
-  const pauseTh = Number(episode.voice?.pause_threshold ?? 0);
+  // 🔴 2026-10-31(ep041)两处收紧:① 规整已挪到变速之后,与判据同轴(成片可听秒),
+  //   正常路径 hits=0;② 判据升级为**阻塞项**,且阈值<=0 时用框架默认值守门 ——
+  //   规整可以关,门不能关,否则断音没人拦。
+  const pauseThRaw = Number(episode.voice?.pause_threshold ?? 0);
+  const pauseTh = pauseThRaw > 0 ? pauseThRaw : EPISODE_DEFAULTS.voice.pause_threshold;
   const audioTiming = path.join(root, 'audio', `${stem}.timing.json`);
   if (pauseTh > 0) {
     if (!fs.existsSync(audioTiming)) {
@@ -3284,10 +3467,30 @@ function checkImpl(root, args, log) {
         log.info(`句内停顿 >${pauseTh}s:${bad.length} 处(最长 ${(d.max_s || 0).toFixed(2)}s,`
           + `阈值 ${pauseTh}s / 容差 ${tol.toFixed(2)}s)`);
         if (bad.length) {
-          warnings.push(
+          errors.push(
             `${bad.length} 处句内停顿超过 ${tol.toFixed(2)}s(最长 ${Math.max(...bad.map((h) => h.dur_s)).toFixed(2)}s)`
             + ' —— 句内静音规整没生效?查 voice.pause_threshold 与 scripts/regulate_pauses.py',
           );
+        }
+        // 词组内硬断(2026-10-31 ep041 立):深(≤-45dB)×短(0.05~0.25s)×离标点远的停顿,
+        // 听感 =「词被拦腰斩断」(「允许|一切」「我们|好像」实测)。规整压不了这类
+        // (时长窗与正常音素过渡重叠),配音侧已按「内容通过且无硬断」优先挑候选;
+        // 这里兜底扫成片 —— 先以 warning 跑若干集验证误报率,再考虑升阻塞。
+        try {
+          const hbRun = run(ttsPython(), [path.join(SKILL_DIR, 'scripts', 'regulate_pauses.py'),
+            audioFile, '--timing', audioTiming, '--hard-breaks', '--json']);
+          const hb = JSON.parse(hbRun.stdout.trim().split('\n').pop());
+          if (hb && hb.count) {
+            const worst = hb.hits.reduce((a, b) => (b.dur_s > a.dur_s ? b : a), hb.hits[0]);
+            const hbText = String(pauseCues[worst.sent]?.text || '').replace(/\s+/g, '').slice(0, 14);
+            warnings.push(
+              `${hb.count} 处疑似词组内硬断(最深 ${worst.min_db}dB@${worst.at_s}s,「${hbText}」)`
+              + ' —— 与自然爆破音闭合机检不可分,列为听审重点;'
+              + '书名等无标点单元的断已在配音侧自动换 take',
+            );
+          }
+        } catch (e) {
+          log.info(`词组内硬断判据未能执行:${String(e.message || e).slice(0, 120)}`);
         }
       }
     }
@@ -3376,8 +3579,8 @@ function checkImpl(root, args, log) {
   const subTiming = readJson(path.join(root, 'subtitles', `${stem}.timing.json`), []);
   if (!subTiming.length) errors.push('没有字幕时间戳 —— 成片可能没有字幕');
   const maxChars = Number(episode.subtitle?.max_chars ?? EPISODE_DEFAULTS.subtitle.max_chars);
-  const over = subTiming.filter((c) => c.zh && c.zh.length > (maxChars + 2)
-    * (c.unit_id ? Number(episode.subtitle?.max_lines ?? EPISODE_DEFAULTS.subtitle.max_lines) : 1));
+  const over = subTiming.filter((c) => c.zh && c.zh.length > subtitleCapacity(
+    maxChars, c.unit_id ? Number(episode.subtitle?.max_lines ?? EPISODE_DEFAULTS.subtitle.max_lines) : 1));
   if (over.length) errors.push(`${over.length} 句字幕超过配置的行数与行长容量,可能越出画面`);
   const flicker = subTiming.filter((c) => c.end - c.start < 0.35);
   if (flicker.length) warnings.push(`${flicker.length} 句短于 0.35s,会闪烁`);
@@ -3741,9 +3944,15 @@ function checkImpl(root, args, log) {
       const s = Number(c.start) || 0; const e = Number(c.end) || 0;
       return n + Math.max(0, Math.min(b, e) - Math.max(a, s));
     }, 0);
+    // 2026-10-30 钩子前置:前置钩子段**按设计不出字**(无白字、无字幕,开场保持干净),
+    // 因此该段不参与"无字空档"判据;否则会把有意设计判成缺陷。
+    const preRollS = Number(layout.leadS) || 0;
+    const isPreRollGap = ([a, b]) => preRollS > 0.05 && b <= preRollS + 0.05;
+    if (preRollS > 0.05) log.info(`前置钩子段 0~${preRollS.toFixed(2)}s 按设计无字(不参与空档判据)`);
     const bad = gaps
       .map(([a, b]) => ({ a, b, n: narrated(a, b) }))
       .filter((g) => g.n > 1.2)
+      .filter((g) => !isPreRollGap([g.a, g.b]))
       .sort((x, y) => y.n - x.n);
     const worst = gaps.reduce((w, [a, b]) => (b - a > (w.b - w.a) ? { a, b } : w), { a: 0, b: 0 });
     log.info(`开场文字覆盖 最长空档 ${(worst.b - worst.a).toFixed(2)}s(@${worst.a.toFixed(1)}s)`
@@ -3860,12 +4069,27 @@ function checkImpl(root, args, log) {
     } else {
       log.info(`C1 开场四段 栏目卡 0~${cardEnd.toFixed(2)}s · 快闪 ${opening.flashStart.toFixed(2)}~${opening.flashEnd.toFixed(2)}s · 书名卡进场 ${opening.bookplateStart.toFixed(2)}s`);
     }
-    if (cardEnd > 2.5) {
-      warnings.push(`C1 栏目卡段长 ${cardEnd.toFixed(2)}s(对标账号A 0–2s 就切快闪) —— 卡太久开场就迟了`);
+    // 2026-10-30 用户裁决 B「钩子前置」:报名段不再固定在 0s,所有带子改**相对报名起点**(leadS)。
+    const anchor = Math.max(0, Number(layout.leadS) || 0);
+    if (anchor > 0.5) {
+      const coldCues = (voiceTiming || []).filter((c) => (Number(c?.start) || 0) < anchor - 1e-6);
+      if (!coldCues.length) {
+        warnings.push(`A2 报名段之前有 ${anchor.toFixed(2)}s 静默铺垫(没有人声) —— 要么给前置钩子写台词,要么把报名段拉回 0s`);
+      } else {
+        log.info(`A1 前置钩子 ${anchor.toFixed(2)}s(${coldCues.length} 句,起声 ${(Number(coldCues[0].start) || 0).toFixed(2)}s)`);
+      }
+      if (anchor > 5.0) {
+        warnings.push(`A1 前置钩子 ${anchor.toFixed(2)}s 超过 5.0s 上限 —— 65s 语录稿里冷开太长,正文就只剩一半`);
+      }
+    }
+    if (cardEnd - anchor > 2.5) {
+      warnings.push(`C1 栏目卡段长 ${(cardEnd - anchor).toFixed(2)}s(相对报名起点;对标账号A 0–2s 就切快闪) —— 卡太久开场就迟了`);
     }
     // C3:书名卡进场 ≤4.5s(对标账号A ≈4s 淡入常驻)。bookplateStart = 快闪轮播结束 = 识别段起点。
-    if (opening.bookplateStart > 4.5) {
-      errors.push(`C3 书名卡 ${opening.bookplateStart.toFixed(2)}s 才进场(> 4.5s,对标账号A ≈4s 常驻) —— 压报名段留白/flash_slot_s/flash_covers`);
+    const bookplateRel = Math.max(0, opening.bookplateStart - anchor);
+    if (bookplateRel > 4.5) {
+      errors.push(`C3 书名卡在报名起点后 ${bookplateRel.toFixed(2)}s 才进场(> 4.5s,绝对 ${opening.bookplateStart.toFixed(2)}s;对标账号A ≈4s 常驻)`
+        + ` —— 压识别段 flash_hold_s / 快闪 flash_slot_s / flash_covers,别靠删前置钩子凑`);
     }
     // C4:钩子(正文首句)起声,带 4.5~6.0s(对标账号A钩子 4.9s)。
     //    legacy:报名段(栏目语+书名)在轴上,钩子 = 报名段之后第一句;ritual:旁白整体平移 headS,钩子 = headS + 首句。
@@ -3879,12 +4103,28 @@ function checkImpl(root, args, log) {
       ? voiceTiming.find((c) => !isSignup(c) && (Number(c?.start) || 0) >= (Number(layout.sloganCue?.start) || 0))
       : voiceTiming[0];
     if (hookCue) {
+      // H1 钩子族轮换:A→B→C,按集数分配;句式不对就报警(不阻塞,先让人看见)
+      // 生效边界 ep≥43(2026-10-29 用户裁决当天的最新一集);存量集不追溯,免得满屏假警报。
+      const HOOK_FAMILY_FROM_EP = 43;
+      // 2026-10-30 钩子前置后,H1 要核对的是**前置钩子**(报名之前那句),不是正文首句。
+      const coldCues = (voiceTiming || []).filter((c) => (Number(c?.start) || 0) < (Number(layout.leadS) || 0) - 1e-6);
+      const familyCue = coldCues.length ? coldCues[0] : hookCue;
+      const hookText = String(familyCue.text ?? familyCue.zh ?? '').trim();
+      if (hookText && Number.isFinite(epN) && epN >= HOOK_FAMILY_FROM_EP) {
+        const fam = checkHookFamily({ epN, text: hookText, config: episode.visual?.hook_family });
+        if (fam.ok) log.info(`H1 ${fam.message}`);
+        else warnings.push(`H1 ${fam.message}`);
+      }
       const firstOnset = layout.sloganOn
         ? (Number(hookCue.start) || 0)
         : checkShift + (Number(hookCue.start) || 0);
-      log.info(`C4 钩子起声 ${firstOnset.toFixed(2)}s(带 4.5~6.0s,对标账号A钩子 4.9s)`);
-      if (firstOnset < 4.5 || firstOnset > 6.0) {
-        warnings.push(`C4 钩子 ${firstOnset.toFixed(2)}s 才起声,不在 4.5~6.0s 带(对标账号A钩子 4.9s) —— 调报名段留白/flash_hold_s`);
+      const hookRel = Math.max(0, firstOnset - anchor);
+      log.info(`C4 正文首句 ${firstOnset.toFixed(2)}s(报名起点后 ${hookRel.toFixed(2)}s;带 4.5~6.0s,对标账号A 4.9s)`);
+      if (hookRel < 4.4 || hookRel > 6.1) {   // 0.1s 容差:cue 边界取整误差
+        warnings.push(`C4 正文首句在报名起点后 ${hookRel.toFixed(2)}s 才起声,不在 4.5~6.0s 带(对标账号A 4.9s) —— 调报名段留白/flash_hold_s`);
+      }
+      if (firstOnset > 10.0) {
+        warnings.push(`C4 正文首句绝对起声 ${firstOnset.toFixed(2)}s > 10.0s 上限 —— 前置钩子 ${anchor.toFixed(2)}s 把正文推太后,砍短它`);
       }
     }
   }
@@ -4136,6 +4376,21 @@ function coverImpl(root, args, log) {
   }
 
   if (style === 'video-frame') {
+    // --auto：自动挑一个"无字幕、且在书封段之后"的帧（替代人工试 6.5/9.8/51.6）
+    if (args.flags.auto) {
+      const stem = String(episode.episode || '').trim();
+      const srcPath = args.flags.src ? path.resolve(root, String(args.flags.src)) : path.join(root, 'renders', 'preview.mp4');
+      if (!fs.existsSync(srcPath)) throw new CommandError('--auto 需要 renders/preview.mp4（先跑 glm assemble）');
+      const dur = probe(srcPath).duration;
+      let cues = [];
+      try { cues = JSON.parse(fs.readFileSync(path.join(root, 'audio', `${stem}.timing.json`), 'utf8')); } catch { /* 无时间轴就只用 floor */ }
+      const presentation = introPresentation(root, episode, stem, dur);
+      const t = pickCleanCoverTime({ cues, duration: dur, floor: presentation.bookCoverEnd });
+      if (t === null) throw new CommandError('找不到无字幕的可用帧（字幕太密）—— 用 --candidates 人工挑');
+      args.flags['at-v'] = t;
+      args.flags['at-h'] = t;
+      log.info(`自动选帧 ${t}s（已避开书封段 ≤${presentation.bookCoverEnd.toFixed(2)}s 与全部字幕窗口）`);
+    }
     const source = args.flags.src ? String(args.flags.src) : String(episode.publish?.cover_source || '');
     if (args.flags.candidates !== undefined) {
       const times = String(args.flags.candidates).split(',').map((value)=>Number(value.trim()));
@@ -4624,6 +4879,15 @@ function renderImpl(root, args, log) {
   const stem = epStem(episode);
   const preview = path.join(root, 'renders', 'preview.mp4');
   if (!fs.existsSync(preview)) throw new CommandError('没有预览 —— 先跑 `glm assemble`(且预览需通过 `glm check`)');
+  // 出母片 = 把预览定格成交付件。输入漂移在这里也要说一声：母片一旦出完，
+  // 之后再改稿/换曲，母片和预览就分叉了，而发布闸只看预览，没人会替你看这一眼。
+  {
+    const drift = previewInputDrift(root);
+    if (drift.content.length) {
+      log.warn(`本集内容在本次合成后改动过 ${drift.content.length} 项 —— 本次母片仍按当前预览字节复制；`
+        + '若那些改动本该进片，请重新 assemble → check → 验收后再 render');
+    }
+  }
 
   const master = ensure(path.join(root, 'renders', `${stem}.mp4`));
   const info = probe(preview);
@@ -4749,4 +5013,172 @@ export function cmdQuark(root, args, log) {
     if (error instanceof MaterialError) throw new CommandError(`${error.code}: ${error.message}`);
     throw error;
   }
+}
+
+// ================================================================ caption（自动摘发布文案）
+
+const CAPTION_PERMIT = /^(不用|不必|别再|不用再|不必再|愿你|也该|请把|把[^，。]{0,6}还)/;
+
+/** 纯函数：从节拍里挑 3–4 句发布文案（60–130 字、末句许可、不含书名/书名号）。 */
+export function pickCaption(beats = [], book = '') {
+  const sentences = [];
+  (Array.isArray(beats) ? beats : []).forEach((beat, bi) => {
+    const text = String(beat?.text || '');
+    if (/今天分享的是/.test(text)) return;             // 报名段不算
+    for (const raw of text.split(/(?<=[。！？])/)) {
+      const s = String(raw).trim();
+      if (s.length < 8) continue;
+      if (book && s.includes(book)) continue;           // 书名不进文案
+      if (/[《》]/.test(s)) continue;
+      sentences.push({ s, bi });
+    }
+  });
+  if (!sentences.length) return { text: '', chars: 0, count: 0 };
+
+  let lastIdx = -1;
+  for (let i = sentences.length - 1; i >= 0; i -= 1) {
+    if (CAPTION_PERMIT.test(sentences[i].s.replace(/[。！？]$/, ''))) { lastIdx = i; break; }
+  }
+  if (lastIdx < 0) lastIdx = sentences.length - 1;
+  const last = sentences[lastIdx];
+
+  const scored = sentences
+    .map((x, i) => ({ ...x, i }))
+    .filter((x) => x.i < lastIdx)
+    .map((x) => ({ ...x, score: (/你|我们/.test(x.s) ? 2 : 0) + (x.s.length >= 10 && x.s.length <= 30 ? 1 : 0) + (x.bi >= 5 ? 1 : 0) }))
+    .sort((a, b) => b.score - a.score);
+
+  const chosen = [];
+  let chars = last.s.length;
+  for (const c of scored) {
+    if (chosen.length >= 3) break;
+    if (chars + c.s.length > 125) continue;
+    chosen.push(c); chars += c.s.length;
+  }
+  chosen.sort((a, b) => a.i - b.i);
+  const text = [...chosen.map((c) => c.s), last.s].join('');
+  return { text, chars: text.length, count: chosen.length + 1 };
+}
+
+export function cmdCaption(root, args, log) {
+  const file = path.join(root, 'SCRIPT.md');
+  if (!fs.existsSync(file)) throw new CommandError('缺少 SCRIPT.md');
+  const markdown = fs.readFileSync(file, 'utf8');
+  const episode = loadEpisode(root);
+  const book = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
+  const picked = pickCaption(parseScript(markdown).beats, book);
+  if (!picked.text) throw new CommandError('旁白里找不到可摘的句子（需要 60–130 字、末句为许可句）');
+  if (args.flags['dry-run']) {
+    log.info(picked.text);
+    log.info(`${picked.chars} 字 · ${picked.count} 句（演练，未写入）`);
+    return 0;
+  }
+  if (!/^- 文案:/m.test(markdown)) throw new CommandError('SCRIPT.md 里没有「- 文案:」行，先按模板补上');
+  fs.writeFileSync(file, markdown.replace(/^- 文案:.*$/m, `- 文案:${picked.text}`), 'utf8');
+  log.ok(`发布文案已生成：${picked.chars} 字 / ${picked.count} 句（全部摘自旁白，不含书名）`);
+  return 0;
+}
+
+// ================================================================ cover-src（按书名抓高清书封）
+
+const COVER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+
+export async function cmdCoverSrc(root, args, log) {
+  const episode = loadEpisode(root);
+  const book = String(args.flags.book || episode?.book?.name || '').replace(/[《》]/g, '').trim();
+  const author = String(episode?.book?.author || '').trim();
+  if (!book) throw new CommandError('缺少书名：写 episode.yaml 的 book.name，或传 --book');
+
+  const covers = await fetchDoubanCovers(book, author, log);
+  if (!covers.length) throw new CommandError(`豆瓣没找到《${book}》可用的封面（可手工放进 assets/covers/ 与 assets/book/）`);
+
+  // 两个角色分开落盘:
+  //   assets/covers/<末位>_<书名>.jpg  = 平封面 → 12 本快闪(统一正面,风格要一致)
+  //   assets/book/<书名>.jpg           = 立体书   → 识别段 + 栏目卡缩略图
+  const coversDir = path.join(root, 'assets', 'covers');
+  const bookDir = path.join(root, 'assets', 'book');
+  fs.mkdirSync(coversDir, { recursive: true });
+  fs.mkdirSync(bookDir, { recursive: true });
+
+  const pick = (lo, hi) => covers.filter((c) => c.ratio >= lo && c.ratio <= hi)
+    .sort((a, b) => b.width - a.width)[0] || null;
+  const flat = pick(0.55, 0.85) || pick(0.4, 1.35);
+  const product = pick(0.85, 1.35) || flat;
+
+  const files = fs.readdirSync(coversDir).filter((f) => /\.(jpe?g|png)$/i.test(f)).sort();
+  const lastNum = files.length ? (Number((files[files.length - 1].match(/^(\d+)/) || [0, files.length])[1]) || files.length) : 1;
+  const flatTarget = path.join(coversDir, `${String(lastNum).padStart(2, '0')}_${book}.jpg`);
+  if (files.length && path.basename(flatTarget) !== files[files.length - 1]) {
+    fs.rmSync(path.join(coversDir, files[files.length - 1]));
+  }
+  fs.writeFileSync(flatTarget, flat.buf);
+
+  const productTarget = path.join(bookDir, `${book}.jpg`);
+  fs.writeFileSync(productTarget, product.buf);
+
+  log.ok(`平封面 → ${path.relative(root, flatTarget)}（${flat.width}×${flat.height}，快闪用）`);
+  log.ok(`立体书 → ${path.relative(root, productTarget)}（${product.width}×${product.height}，识别段/卡片用）`);
+  log.info(`来源：${flat.page || product.page || ''}`);
+  if (flat === product) log.warn('只找到一张图，平封面与立体书暂时共用同一张（快闪风格可能不统一）');
+  if (flat.width < 900) log.warn(`平封面只有 ${flat.width}px 宽，快闪放大后会虚`);
+  return 0;
+}
+
+/** 豆瓣候选列表（含比例），供上面按角色挑。 */
+export async function fetchDoubanCovers(book, author = '', log = { warn() {} }) {
+  const res = await fetch(`https://book.douban.com/j/subject_suggest?q=${encodeURIComponent(book)}`, {
+    headers: { 'User-Agent': COVER_UA },
+  });
+  if (!res.ok) throw new CommandError(`豆瓣搜索失败 HTTP ${res.status}`);
+  const list = await res.json();
+  const cands = (Array.isArray(list) ? list : []).filter((x) => x && x.pic && (!x.type || x.type === 'b'));
+  cands.sort((a, b) => {
+    const score = (x) => (String(x.title || '') === book ? 4 : String(x.title || '').includes(book) ? 2 : 0)
+      + (author && String(x.author_name || '').includes(author.slice(0, 4)) ? 1 : 0);
+    return score(b) - score(a);
+  });
+  const out = [];
+  for (const c of cands.slice(0, 6)) {
+    const raw = String(c.pic).replace('/view/subject/s/public/', '/view/subject/raw/public/');
+    try {
+      const r = await fetch(raw, { headers: { 'User-Agent': COVER_UA, Referer: 'https://book.douban.com/' } });
+      if (!r.ok) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      const tmp = path.join(os.tmpdir(), `douban-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
+      fs.writeFileSync(tmp, buf);
+      const size = probe(tmp);
+      fs.rmSync(tmp, { force: true });
+      if (!size?.width || !size?.height) continue;
+      const ratio = size.width / size.height;
+      if (ratio < 0.4 || ratio > 1.35) continue;
+      out.push({ buf, width: size.width, height: size.height, ratio, page: c.url });
+    } catch (error) { log.warn?.(`候选封面下载失败：${error.message}`); }
+  }
+  return out;
+}
+
+// ================================================================ cover 自动选帧（避开字幕/书封段）
+
+/** 纯函数：在 [floor, duration) 里找最长“无字幕”空档的中点。 */
+export function pickCleanCoverTime({ cues = [], duration = 0, floor = 0, margin = 0.25 } = {}) {
+  const end = Number(duration) > 0 ? Number(duration) : 0;
+  if (!(end > floor)) return null;
+  const busy = [];
+  for (const c of cues || []) {
+    const s = Math.max(0, Number(c.start) || 0) - margin;
+    const e = Math.min(end, Number(c.end) || 0) + margin;
+    if (e > s) busy.push([s, e]);
+  }
+  busy.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let cursor = Number(floor) || 0;
+  for (const [s, e] of busy) {
+    if (s > cursor) gaps.push([cursor, s]);
+    cursor = Math.max(cursor, e);
+  }
+  if (end > cursor) gaps.push([cursor, end]);
+  const usable = gaps.filter(([s, e]) => e - s >= 0.4).sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  if (!usable.length) return null;
+  const [s, e] = usable[0];
+  return Number((s + (e - s) / 2).toFixed(2));
 }

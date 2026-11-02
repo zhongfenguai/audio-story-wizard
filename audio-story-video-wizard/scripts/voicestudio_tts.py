@@ -3,7 +3,7 @@
 """VoiceStudio 本地克隆配音工位。
 
 生产由 glm voice 生成统一的 speech-plan，并通过 --speech-plan 传入：
-语义单元独立合成、按单元缓存，先规整和变速，再插入计划间隔；
+语义单元独立合成、按单元缓存，先变速再做句内规整（阈值以成片可听秒为准），再插入计划间隔；
 SRT 与 timing 从同一份实际 PCM 样本数生成。
 
 本机服务地址由 --api 指定，音色使用 --profile-id。
@@ -739,19 +739,59 @@ def unit_cache_path(text, take, cache_dir):
 
 
 def unit_spoken_text(text):
-    """显示原文保留标点，合成单元去引号并规范化年份。"""
-    text = re.sub(r'[「」『』“”]', '', text).rstrip('，,：:；;—–―')
+    """显示原文保留标点，合成单元去引号并规范化年份。
+
+    🔴 2026-10-31(ep041 听审):书名号《》〈〉也属"文稿结构引号"——送进克隆模型会让
+    模型在书名内部做硬声门断(「允许|一切」@-57dB 实测),与「」同一处理剥掉;
+    字幕仍用原稿。spaced-out 破折号/省略号保留,只有成对引号类剥。
+    """
+    text = re.sub(r'[「」『』“”《》〈〉]', '', text).rstrip('，,：:；;—–―')
     if not text.endswith(('。', '！', '？', '!', '?', '…')):
         text += '。'
     return spoken_text(text)
 
 
-def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
-    """缓存和新候选都先验收内容；三次不通过则保留试听证据并停止。"""
+def _fmt_breaks(flags):
+    return '、'.join(f"{f['dur_s']}s@{f['at_s']}s({f['min_db']:.0f}dB)" for f in flags)
+
+
+def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir, pace=1.0):
+    """缓存和新候选都先验收内容；三次不通过则保留试听证据并停止。
+
+    🔴 2026-10-31(ep041)起,内容通过后还要过「词组内硬断」扫描(regulate_pauses.
+    scan_hard_breaks):模型抽签会在词组中间做出深而短的停顿,听感 =「词被拦腰斩断」,
+    内容校验只比字、比不出来。候选按「内容通过且无硬断」优先:无硬断立即采用;
+    全部候选都有硬断时取断点最少的,断点写入质量报告 prosody_breaks 供听审与机检。
+    """
     wav = os.path.join(tmp, f'{unit_id}.wav')
     rejected = rejected_take_keys(cache_dir)
     checker = getattr(a, 'content_checker', None)
     last_error = None
+    scanner = None
+    if getattr(a, 'pause_threshold', 0) > 0:
+        try:
+            from regulate_pauses import scan_hard_breaks as scanner
+        except ImportError:
+            print('   ⚠️ 找不到 regulate_pauses.py —— 跳过词组内硬断扫描', file=sys.stderr)
+
+    def prosody_flags():
+        """内容通过后扫词组内硬断;扫描器不可用或阈值关闭时返回 None(视为无断)。"""
+        if scanner is None:
+            return None
+        with wave.open(wav) as w:
+            data = w.readframes(w.getnframes())
+        return scanner(data, w.getframerate(), text=text, pace=pace) or None
+
+    def swap_worthy(flags):
+        """只有无标点单元(书名/短句)的断才自动换 take —— 有标点单元的短深谷与自然
+        爆破音闭合声学上不可分(ep041 实测 12 处疑似多为闭气),凭它换是把好 take 抽签换掉。"""
+        return any(f['band'] == 'no-punct' for f in flags)
+
+    def keep_flagged(take, was_cached, flags):
+        """硬断候选不能直接返回,还要复制到独立路径 —— 所有候选共用同一个 wav 路径。"""
+        keep = os.path.join(tmp, f'{unit_id}-seed{take.seed}-keep.wav')
+        shutil.copyfile(wav, keep)
+        return keep, was_cached, flags, dict(a.quality_reports.get(unit_id) or {})
 
     def accepted(take, key):
         """不确定的识别也保留证据，不把它当成内容已通过。"""
@@ -800,6 +840,7 @@ def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
             continue
         candidates.append(take)
     invalid = set()
+    flagged = {}   # seed -> (keep_wav, was_cached, flags, quality_report 快照)
     # 先检查全部候选缓存，恢复任务时不会先重录已被拒收的原 seed。
     for take in candidates:
         key = cache_key(text, take, namespace='semantic-unit-v1-trim2')
@@ -807,16 +848,23 @@ def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
             hit = unit_cache_path(text, take, cache_dir)
             if hit and cache_get(cache_dir, hit[0], wav) is not None:
                 if accepted(take, key):
-                    if hit[0] != key:
-                        cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
-                    return wav, True, take.seed
-                invalid.add(take.seed)
+                    flags = prosody_flags()
+                    if not flags or not swap_worthy(flags):
+                        if hit[0] != key:
+                            cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
+                        return wav, True, take.seed
+                    keep, was_cached, flags, rep = keep_flagged(take, True, flags)
+                    flagged[take.seed] = (keep, was_cached, flags, rep)
+                    print(f'  {unit_id} seed {take.seed} 书名/无标点词组内有硬断 '
+                          f'{_fmt_breaks(flags)}，先挂起，试下一候选', flush=True)
+                else:
+                    invalid.add(take.seed)
         except RuntimeError as error:
             if '疑似前导短声' not in str(error):
                 raise
             invalid.add(take.seed)
     for take in candidates:
-        if take.seed in invalid:
+        if take.seed in invalid or take.seed in flagged:
             continue
         # 统一内存设备上识别权重与合成权重竞争内存；重录期间释放本任务的识别进程。
         if checker is not None:
@@ -843,7 +891,22 @@ def obtain_unit_wav(text, unit_id, a, ff, tmp, cache_dir):
         # 缓存保存候选及验收状态，只有通过内容检查的候选才能返回装配。
         cache_put(cache_dir, key, wav, wav_duration(wav), text, take)
         if accepted(take, key):
-            return wav, False, take.seed
+            flags = prosody_flags()
+            if not flags or not swap_worthy(flags):
+                return wav, False, take.seed
+            keep, was_cached, flags, rep = keep_flagged(take, False, flags)
+            flagged[take.seed] = (keep, was_cached, flags, rep)
+            print(f'  {unit_id} seed {take.seed} 书名/无标点词组内有硬断 '
+                  f'{_fmt_breaks(flags)}，先挂起，试下一候选', flush=True)
+    if flagged:
+        seed = min(flagged, key=lambda s: (len(flagged[s][2]),
+                                           max(f['dur_s'] for f in flagged[s][2])))
+        keep, was_cached, flags, rep = flagged[seed]
+        rep['prosody_breaks'] = flags
+        a.quality_reports[unit_id] = rep
+        print(f'  ⚠️ {unit_id} 的候选在书名/无标点词组内都有硬断，取最轻的 seed {seed} '
+              f'（{_fmt_breaks(flags)}）；已写入质量报告，请听审', flush=True)
+        return keep, was_cached, seed
     if last_error:
         raise last_error
     raise RuntimeError(f'朗读单元 {unit_id} 的三个候选均已拒收或未通过前导短声检查')
@@ -853,6 +916,14 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
     """逐语义单元合成，先处理单元音频，再以样本数装配停顿和时间轴。"""
     out, cues, sr = bytearray(), [], 24000
     hits = 0
+    # 句内规整在**变速之后**逐单元做(见循环内注释);numpy 经 regulate_pauses 引入,
+    # 与 regulate_wav_file 同样保持「缺依赖就降级跳过」。
+    regulator = None
+    if a.pause_threshold > 0:
+        try:
+            from regulate_pauses import regulate_pcm_bytes as regulator
+        except ImportError:
+            print('⚠️ 找不到 regulate_pauses.py —— 句内静音不规整,glm check 会拦', file=sys.stderr)
     for index, unit in enumerate(plan['units']):
         a.synth_duration_s = unit.get('synth_duration_s')
         # 短句以句号收口；引号只负责文稿结构，不送入克隆模型。
@@ -887,11 +958,10 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
         take_args = argparse.Namespace(**{**vars(a),
             'guidance': unit.get('synth_guidance', a.guidance),
             'num_step': unit.get('synth_num_step', a.num_step)})
-        wav, cached, take_seed = obtain_unit_wav(text, unit['id'], take_args, ff, tmp, cache_dir)
+        wav, cached, take_seed = obtain_unit_wav(text, unit['id'], take_args, ff, tmp, cache_dir,
+                                                 pace=unit['pace'] * plan['pace'])
         if cached:
             hits += 1
-        if a.pause_threshold > 0 and not unit['preserve_pauses']:
-            regulate_wav_file(wav, a.pause_threshold, a.pause_target)
         with wave.open(wav) as source:
             if source.getnchannels() != 1 or source.getsampwidth() != 2 or source.getframerate() != sr:
                 raise ValueError('朗读单元音频必须为 24000Hz 单声道 s16 PCM')
@@ -899,6 +969,15 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
         data = pace_pcm(ff, data, sr, unit['pace'] * plan['pace'])
         if not data:
             raise ValueError(f'朗读单元 {unit["id"]} 音频为空')
+        # 🔴 句内规整在**变速之后**(2026-10-31,ep041 9.48~10.02s 断音定案):
+        #   阈值/目标以**成片可听秒**为准。旧序(先规整后变速)在合成层量停顿,
+        #   0.47s 的逗号停顿 < 0.5 阈值溜过去,pace 0.85 拉伸 1.176× 后成 0.55s
+        #   的句中断音;而 glm check 扫的是成片(同阈值 +20% 容差)—— 规整与判据
+        #   各在一条时间轴上,永远对不齐。同轴后「规整没生效」必然被 check 拦下。
+        #   语义单元是计划切好的,没有 split_whole,不存在「静音被腰斩」问题
+        #   (那条铁律只约束 whole/group 模式,见 split_whole 之前的 regulate_wav_file)。
+        if regulator is not None and not unit['preserve_pauses']:
+            data, _ = regulator(data, sr, a.pause_threshold, a.pause_target)
         # 语义间隔在规整和变速之后插入，不能被后处理重新吸附或压短。
         out += bytes(round(unit['pause_before_s'] / plan['pace'] * sr) * 2)
         start = len(out) / (2 * sr)

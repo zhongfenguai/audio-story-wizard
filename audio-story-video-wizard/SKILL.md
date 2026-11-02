@@ -64,7 +64,7 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 
 | 阶段或问题 | 阅读入口 | 执行要求 |
 |---|---|---|
-| 选题与选书 | [选题与选书](references/selection.md)、[需求模板](assets/brief-template.md) | 先定伤口题，再按书型 A/B/C/D 选书选钉；BRIEF 至少 3 个候选；书做封面/tag/原句钉，正文不叙事 |
+| 选题与选书 | [选题与选书](references/selection.md)、[需求模板](assets/brief-template.md) | 先定伤口题，再按书型 A/B/C/D 选书；BRIEF 至少 3 个候选；书做封面/tag/报名书名，正文不叙事 |
 | BRIEF | [需求模板](assets/brief-template.md)、[阶段流程](references/workflow.md) | 确认书目、主题、目标时长和范围 |
 | BENCHMARKS | [对标方法](references/benchmark-playbook.md)、[对标账号A对标规范](references/benchmark-notes.md) | 区分实测、推算与未知，OCR 引用人工核对 |
 | WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[写作工序](references/writing-craft.md)、[写手规则](assets/writer-rules.md)、[句型库](assets/quote-style-patterns.md) | 新集默认 book-label（语录稿）：五功能与声口层的唯一权威表在写手规则 §一/§四；书做背书位，事实可追溯；发布文案=旁白摘录（写手规则 §五） |
@@ -76,7 +76,7 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 | FEEDBACK | [复盘流程](references/workflow.md) | 使用本集 publish.platform；未知数据留空，不编造指标 |
 | 状态字段 | [状态规范](references/state-schema.md) | 进度不替代真实产物；返工撤销旧确认 |
 
-写作默认走 `book-label`（语录稿），结构、声口与发布面的唯一事实源是 [写手规则](assets/writer-rules.md)：书做背书位、“你”是主语；声口是过来人，不是辩护者（§四）；发布面是单一「文案」工件——旁白摘录、书名不进文案（§五）。正文不叙事、不出现作者生平。选题先定伤口题，再按书型选书选钉：散文/随笔优先，心理/自助标题最直接，文学小说同样按语录稿做。完整口径见 [选题与选书](references/selection.md)。书名与事实须核实，机器通过不代表人工定稿。
+写作默认走 `book-label`（语录稿），结构、声口与发布面的唯一事实源是 [写手规则](assets/writer-rules.md)：书做背书位、“你”是主语；声口是过来人，不是辩护者（§四）；发布面是单一「文案」工件——旁白摘录、书名不进文案（§五）。正文不叙事、不出现作者生平。选题先定伤口题，再按书型选书：散文/随笔优先，心理/自助标题最直接，文学小说同样按语录稿做。完整口径见 [选题与选书](references/selection.md)。书名与事实须核实，机器通过不代表人工定稿。
 
 ## 生产约束
 
@@ -86,9 +86,10 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 - 机器不能判定的读音只能在真实人耳听审后使用 voice-accept，记录绑定原声音频；不是免验收。共享配音判据变更前先审计存量验收，迁移和覆盖配置见 [运行契约](references/runtime-contract.md)。切换引擎或音色先确认，已有授权沿用。
 - 新集素材优先从本地素材池准备（`glm pool`：`--pack` 取视频，`--images` 取摄影图），缺口再由 glm visual 从夸克按需补充，glm color 检查本集色域。背景按账号统一观感选择，不与书目或文稿题材绑定；分类不决定调色板。来源与 SHA256 随正式选用记录，书封末张必须对应本集书目。不得以“是否出现书中元素”或“匹配度”为由拒收、换料或要求补拍。声明 `visual.color_window` 的集同时跑 C6a 绿系 ≥50% 与 C6b 人物 ≥3 张（`PEOPLE.json` 数据底座）；正脸/姿态纪律仍是人工关。
 - 一集内同一实拍素材只使用一次。开场占用的文件不再排进正文；素材短于分段时长要补料或调整结构。
+- **作品构成（2026-10-30 口径）**：**1 条品牌开场视频 + 多张图**。正文默认 `visual.mode: static`（纯图）；`hybrid` 会额外掺 1 段实拍，只有明确需要时才开。
 - 混合模式与纯静图模式的摄影图使用 Ken Burns 缓推、交叉溶解和可配置颗粒层。素材模式由 visual.mode 决定，不能因候选文件存在而切换；未选用的候选放 review。
 - 缺素材先在预算内检索其他目录和分页、下载验真，完成后再交画面验收；无法继续时说明实测阻塞与剩余缺口。英文、字体与音效缺失须明确报告，不能以命令退出正常推断成片完整。
-- 开场、字幕、封面共用版式和时间轴口径。开场只此一套（ep033/ep034 定版）：报名段（栏目卡 → 12 本书封快闪 → 识别段书名卡）在前，正文钩子约 4.5–6.0s 进；报名段不给底部字幕，栏目语/书名照念不念作者。封面从当前视频取品牌常驻帧（标准 6.5s），书封段与快闪区间禁止选帧。
+- 开场、字幕、封面共用版式和时间轴口径。开场只此一套（2026-10-30 钩子前置定版）：**前置钩子（≤5s，无字幕）→ 报名段（栏目语+书名，不给字幕）→ 12 本书封快闪 → 识别段书名卡 → 正文**；C3/C4 按相对报名起点判（书名卡 ≤4.5s、正文首句 4.5–6.0s）。**开场画面来自品牌资产 `assets/brand/opening.json`**（唯一真源，分集覆盖需 `brand_override: true`）。封面从当前视频取品牌常驻帧，书封段与快闪区间禁止选帧。
 - 修改音频后依次重建 subtitle、assemble，并重新 check 与人工验收。输出指纹不符时缓存失效。
 - 垫底乐只从曲库选：`glm bgm list` 读 `assets/bgm/manifest.json`（唯一事实源），换曲用 `glm bgm use <id>`。
   它会把该曲定标过的 `volume`（BGM/人声比例）和 `gain_db`（素材电平修正）一起写入；只改 track 不改这两个值，
@@ -99,7 +100,7 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
   换曲用 `glm bgm use --random`（技术门槛：gain>+15dB 垫不住的曲不入池；排除上一集同款防连集重复）。
 - 不手工调整缓存代际来掩盖错误。改变分段实现时同步检查 commands.mjs 中 segKey 的真实依赖。
 - 画面缓推与字幕逐字是"去机器感"的两条口径：zoompan 的输入必须走 `supersampled()` 上采样（`visual.zoom_supersample`，默认 3），低帧率素材由 `fpsNormalize()` 混合补帧；字幕逐字走固定打字速度（`subtitle.progressive_char_s`，默认 0.09s/字）加 `\t(\alpha)` 淡入。改任一条要同步 `tests/test_motion_smoothness.mjs` 与 runbook 联动表 #39 —— 画面抖与逐字过慢都**不报错**，只有人眼能发现。
-- 交付审核：`glm assemble` 出预览即自动生成 `renders/delivery.html`（render 出母带后再生成一次补实测；也可随时 `glm deliver` 手动生成）——集中成片、发布面（文案/标签）、旁白全文与实时机检、配音与 BGM 试听、素材与联系表、横竖封面、引文钉和人工审核勾选清单，供用户一站式审核；机检区块为页面生成时实时复算。
+- 交付审核：`glm assemble` 出预览即自动生成 `renders/delivery.html`（render 出母带后再生成一次补实测；也可随时 `glm deliver` 手动生成）——集中成片、发布面（文案/标签）、旁白全文与实时机检、配音与 BGM 试听、素材与联系表、横竖封面、引文核对（如引用）和人工审核勾选清单，供用户一站式审核；机检区块为页面生成时实时复算。
 - 发布封面使用 glm cover，从当前视频生成候选后独立选择横竖帧；不固定截第几秒，不另做书封排版。默认标准位 6.5s（书名卡+水印在场的品牌帧），开场参数改动后以 `coverFrameFloor`/`glm cover` 打印的可用起点为准。严禁选帧落在开场书封快闪区间（代码级硬拦截；显式 `intro_flash: false` 关闭快闪时无该区间）；书封识别段与开场溶解也一律禁选。钩子文案单行容量 ≤14 字（支持自动标点折行与 \\N）。选帧和版本校验见 [发布封面](references/cover-design.md)。音效试听使用 scripts/sfx_audition.py。成品响度和峰值以成片实测为准。
 - 新能力落地标准：口径保持单一真相源，同时接入配置默认、命令入口、成品判据、行为测试和对应参考文档。默认值在 EPISODE_DEFAULTS，模板只说明参数。
 
@@ -122,7 +123,7 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 
 ## 维护边界
 
-**只维护 `ep033` 及其后的分集；`ep024`、`ep026`–`ep032` 已发布，作为历史集封存**（2026-10-27 用户裁决）。封存集**不重新合成、不重出封面、不追改配置**；它们报的「封面渲染实现变化」「预览或构建输入已变化」是预期状态，不是待修故障 —— 看到先查集号，落在封存区间就跳过。`ep026`–`ep029` 的 `visual.mode: vinyl` 是旧模式值，不要为了让它通过而迁移。完整口径（含共享判据改动的影响面处理）见 [生产手册 §维护边界](references/production-runbook.md)。
+**只维护 `ep033` 及其后的分集；`ep024`、`ep026`–`ep032` 已发布，作为历史集封存**（2026-10-27 用户裁决）。封存集**不重新合成、不重出封面、不追改配置**；它们报的「封面渲染实现变化」是预期状态，不是待修故障 —— 看到先查集号，落在封存区间就跳过。（「预览或构建输入已变化」这条硬拦截已于 2026-10-27 取消，版本只绑成片字节，见 runbook §预览版本口径。）`ep026`–`ep029` 的 `visual.mode: vinyl` 是旧模式值，不要为了让它通过而迁移。完整口径（含共享判据改动的影响面处理）见 [生产手册 §维护边界](references/production-runbook.md)。
 
 ## 完成判据
 

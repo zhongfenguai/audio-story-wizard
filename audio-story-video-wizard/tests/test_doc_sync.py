@@ -1272,8 +1272,8 @@ class TestGroupSeamGap(unittest.TestCase):
 
     def test_default_lives_in_framework(self):
         """① 默认值必须进 `EPISODE_DEFAULTS` —— 只写在某一集 yaml = ep010 intro_dissolve_s 的坑。"""
-        self.assertIn('group_gap_pad: 0.34', _read(PROJECT),
-                      'EPISODE_DEFAULTS.voice 里没有 group_gap_pad: 0.34')
+        self.assertIn('group_gap_pad: 0.20', _read(PROJECT),
+                      'EPISODE_DEFAULTS.voice 里没有 group_gap_pad: 0.20')
 
     def test_script_uses_it_as_a_sum(self):
         """① 口径:组间 = `gap + pad`(**相加**,这样 pace 变化时两者同比例缩放)。"""
@@ -1296,9 +1296,19 @@ class TestGroupSeamGap(unittest.TestCase):
         for kw in ('接缝塌陷', 'scanSilences', 'audiblePauseAt'):
             self.assertIn(kw, cli, f'glm check 缺组接缝判据({kw})')
         i = cli.find('接缝塌陷')
-        seg = cli[max(0, i - 1200):i + 240]
+        seg = cli[i:i + 2600]
         self.assertIn('warnings.push', seg,
                       '组接缝判据必须走 warnings —— 显式的小 [+X] 是意图,不是缺陷')
+        # 句内停顿判据(2026-10-31 ep041 定案):规整挪到变速后与判据同轴,正常路径
+        # hits=0;再超阈值 = 规整没跑,必须走 **errors** 阻塞 —— 放行就是断音复发。
+        # 且阈值<=0 时判据不跟着消失(用框架默认值守门):规整可以关,门不能关。
+        j = cli.find('// 句内停顿(')
+        self.assertGreater(j, -1, 'glm check 缺句内停顿判据')
+        pause_seg = cli[j:cli.find('接缝塌陷')]
+        self.assertIn('errors.push', pause_seg,
+                      '句内停顿判据必须走 errors(阻塞)—— 规整失效不能只提醒')
+        self.assertIn('EPISODE_DEFAULTS.voice.pause_threshold', pause_seg,
+                      '阈值=0 时判据必须用框架默认值守门,不能跟着消失')
 
     def test_silence_scan_is_single_sourced(self):
         """① 「可听停顿」的口径只有一处 —— 在调用点各写一遍 ffmpeg 参数就会各漂各的。"""
@@ -1406,3 +1416,25 @@ class TestMaterialProductionContract(unittest.TestCase):
         self.assertIn('mode: share', runbook)
         self.assertIn('GLM_QUARK_CONFIG', runbook)
         self.assertIn('share_url', skill)
+
+
+class TestHardBreakJudge(unittest.TestCase):
+    """词组内硬断(2026-10-31 ep041 立):深(≤-45dB)×短(0.05~0.25s)×离标点远的停顿,
+    听感 =「词被拦腰斩断」。能力落地必须补判据 —— 检测单口、配音侧优先、机检兜底、文档。"""
+
+    def test_scan_is_single_sourced_and_wired_into_voice(self):
+        rp = _read(ROOT / 'scripts' / 'regulate_pauses.py')
+        for fn in ('def _punct_positions', 'def scan_hard_breaks', 'def scan_hard_breaks_inner'):
+            self.assertIn(fn, rp, f'regulate_pauses.py 缺 {fn}(口径分散到调用点会漂)')
+        s = _read(SCRIPT)
+        self.assertIn('scan_hard_breaks', s, '配音侧没接词组内硬断扫描')
+        self.assertIn('prosody_breaks', s, '硬断候选的断点必须写进质量报告')
+
+    def test_check_reports_it(self):
+        cli = _read(CLI)
+        self.assertIn('--hard-breaks', cli, 'glm check 缺词组内硬断兜底判据')
+
+    def test_runbook_documents_disposition(self):
+        rb = _read(RUNBOOK)
+        self.assertIn('词组内硬断', rb, 'runbook 没写硬断的定义与处置(换 take)')
+        self.assertIn('prosody_breaks', rb, 'runbook 没写质量报告留痕字段')

@@ -13,9 +13,15 @@
 
 - 报名段 = 节拍 1「今天分享的是。[+1.9]书名。[+0.5]」（ep033/ep034 实值）。`[+1.9]` 是试合成后的本集留白，覆盖快闪+黑场+栏目卡停留；不能照抄上一集。机检判据：书名 cue 偏移出识别段即 warning。
 - 报名段由旁白锚定（`leadS = 栏目语 cue`），不整体平移；`intro_lead_s` 仅在旁白**无报名段**的裸开场形态下当无声栏目卡时长（当前脚本不触发）。
+- **固定开场 = 品牌资产，不在分集配置里**：唯一真源是 `assets/brand/opening.json`（`clip` / `in` / `out` / `crop`），由 `cli/lib/brand.mjs` 读取，`glm assemble` 只认它。改这一个文件 = 改所有集。
+- 分集想覆盖品牌开场，必须显式写 `visual.brand_override: true`；否则 episode.yaml 里的 `intro_clip` 会被**忽略并告警**（`本集写了 intro_clip=…，但品牌开场由 … 统一规定 —— 已忽略`）。
+- 当前品牌开场：`jiangnan/江南开场-循环-7.4s.mp4`，窗口 0–7.4s。
+  做法：源片第 4 个镜头（9.1–12.1s，竹叶+雨滴+青瓦）取 3s → 复制 3 段、段间 0.8s 交叉溶解 → 7.4s **单镜头连续**（不慢放、无硬切）。开场（钩子+报名，≤5.5s）全程落在这一条上。
+- 素材来源与改造命令记录在该包台账 [pool/jiangnan/POOL.md](../assets/pool/jiangnan/POOL.md)；换素材只改 `assets/brand/opening.json`，不改任何分集。
 - `montage_s: auto`；设 0 关闭开场。
 - 底部字幕抑制窗 = 栏目语 cue 起点 → 书名 cue 结束 +0.3s（`subtitleSuppressWindows`）；机检校验书名 cue 落在识别段窗口内。
-- 快闪使用 `assets/covers` 书封，**12 张**（`visual.flash_covers`，对齐对标账号A实测的 12–16 切点；原 9 张/0.22s 是 ep005 时代口径），末张必须是本集书目；**书封全屏出血**（scale 填满 + 居中裁边）——旧「居中卡片+虚化底」为对标账号E形态，已废弃。
+- **顶栏书名卡版式（2026-10-29 起）**：`visual.bookplate_mode` 默认 `book3d`（3D 书封 + 书名 + 作者，按参考图对齐：卡片 93.1%×32.7%W、书名字高 77–99px、作者随书名 0.58、文字在书封右侧居中）。`vinyl` 黑胶卡保留为可选。**声明 book3d 但 `assets/covers` 没有本集书封时会回退 vinyl 并告警**，不静默降级。
+- 快闪书封 = **公共池 `assets/bookplates/`（全作品共用，N-1 张）+ 本集 `assets/covers/` 里的本集书封（最后一张）**；分集自带 ≥2 张时改用它自己那套（存量兼容）。共 **12 张**（`visual.flash_covers`，对齐对标账号A实测的 12–16 切点；原 9 张/0.22s 是 ep005 时代口径），末张必须是本集书目；**书封全屏出血**（scale 填满 + 居中裁边）——旧「居中卡片+虚化底」为对标账号E形态，已废弃。
 - 每刀 **0.10 秒硬切**（30fps = 3 帧整）、`flash_xfade_s: 0`、`flash_black_s: 0.2`；识别段 `flash_hold_s: 1.8`，其中 `intro_card_fade_s: 1.05` 从黑缓升。
 - **快闪音效 = 连续棘轮「慢90」**（`candidates/mixkit-1434-ratchet90.wav`，90ms 网格 ≈11 次/秒，`cover_volume 0.6`）。对标账号A原片是 ~1.6s 的「起转→减速→刹停」连拍；用户人耳终选匀速慢网格（有意偏离，记录在 `assets/sfx/LICENSE.md`）。逐刀 tick / 落地 card 随旧三声部范式退役；书名落点不再靠 BGM 顶起（2026-10-26 起默认 0）。
 - **BGM 从 0s 铺满仪式段**：混音链对每条 BGM 段先做头部静音切除（曲库轨可能自带 2~3s 静音头），快闪/识别段的 ritual 提升默认关闭（2026-10-26 用户裁决：BGM 全程平稳）；旧集显式非零时才生成包络。

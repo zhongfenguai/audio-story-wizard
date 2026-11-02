@@ -157,7 +157,7 @@ test('coverFramePixelDiff: 同源同参重抽差 ≈0,换图后超 8/255 阈值'
  * 书名(3.25–4.19) → 钩子(4.77+),无平移。
  * signupShift = 报名段整体后移秒数(造 C3/C4 违规);covers 造 C1 缺段。
  */
-function writeEpisode(root, { episode, covers = 12, signupShift = 0, colorWindow = false, palette = 'warm' } = {}) {
+function writeEpisode(root, { episode, covers = 12, signupShift = 0, colorWindow = false, palette = 'warm', flashHold = 1.8, flashSlot = 0.10, flashCovers = 12, audioS = null, coldOpenS = 0 } = {}) {
   for (const d of ['renders', 'audio', 'subtitles', 'visual/images', 'assets/covers']) {
     fs.mkdirSync(path.join(root, d), { recursive: true });
   }
@@ -179,11 +179,11 @@ visual:
   intro_slogan: 今天分享的是
   intro_slogan_s: auto
   intro_word_s: 0
-  flash_slot_s: 0.10
-  flash_covers: 12
+  flash_slot_s: ${flashSlot.toFixed(2)}
+  flash_covers: ${flashCovers}
   flash_xfade_s: 0
   flash_black_s: 0.2
-  flash_hold_s: 1.8
+  flash_hold_s: ${flashHold.toFixed(2)}
   montage_s: auto
 subtitle:
   bilingual: false
@@ -192,8 +192,10 @@ audio:
   tail_s: 0
 `);
   // 报名段(栏目语+书名)在轴上 = legacy 路径;每句 ≤12 字(字幕容量)
-  const s = signupShift;
+  // coldOpenS: 报名段之前的前置钩子(2026-10-30 裁决 B)。钩子句先念,报名整体后移。
+  const s = signupShift + coldOpenS;
   const cues = [
+    ...(coldOpenS > 0 ? [{ zh: '有一种累，叫记账单', start: 0, end: coldOpenS - 0.1 }] : []),
     { zh: '今天分享的是', start: 0 + s, end: 1.0 + s },
     { zh: '自在独行', start: 3.25 + s, end: 4.19 + s },
     { zh: '不合群的人', start: 4.77 + s, end: 6.0 + s },
@@ -202,7 +204,7 @@ audio:
     { zh: '独处是自己的清欢', start: 9.3 + s, end: 11.2 + s },
     { zh: '不是孤僻', start: 11.3 + s, end: 12.2 + s },
   ].map((c) => ({ ...c, text: c.zh }));
-  const audioS = s > 0 ? 14.5 : 12.3;
+  const audioSeconds = audioS ?? (s > 0 ? 14.5 + coldOpenS : 12.3);
   fs.writeFileSync(path.join(root, 'audio', `${episode}.timing.json`), JSON.stringify(cues));
   fs.writeFileSync(path.join(root, 'subtitles', `${episode}.timing.json`),
     JSON.stringify(cues.map(({ zh, start, end }) => ({ zh, start, end }))));
@@ -248,12 +250,12 @@ audio:
     const name = i === covers ? `${String(i).padStart(2, '0')}_自在独行.jpg` : `${String(i).padStart(2, '0')}_别的书.jpg`;
     fs.writeFileSync(path.join(root, 'assets', 'covers', name), 'fake-cover');
   }
-  run(ffmpegBin(), ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', String(audioS),
+  run(ffmpegBin(), ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', String(audioSeconds),
     path.join(root, 'audio', `${episode}.mp3`)]); // introPresentation 用它判开场是否启用
   run(ffmpegBin(), ['-y',
     '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=10',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
-    '-t', String(audioS + 0.1), '-c:v', 'libx264', '-c:a', 'aac', '-pix_fmt', 'yuv420p',
+    '-t', String(audioSeconds + 0.1), '-c:v', 'libx264', '-c:a', 'aac', '-pix_fmt', 'yuv420p',
     path.join(root, 'renders', 'preview.mp4')]);
   recordPreviewBuild(root, previewInputs(root));
 }
@@ -298,13 +300,50 @@ test('cmdCheck: 快闪缺本→C1、报名段后移→C3/C4、参数分叉→C5'
     assert.ok(sinkA.errors.some((e) => e.includes('C5') && e.includes('flash_slot_s')), `C5 应报分叉: ${sinkA.errors.join(' | ')}`);
     assert.ok(!sinkA.errors.some((e) => e.includes('C3')), '书封 6 本时快闪缩短,书名卡仍早进,C3 不应报');
 
+    // 2026-10-30 裁决 B(钩子前置):报名段后移不再算违规 —— 它就是"前置钩子"的形态。
     const ep034b = path.join(base, 'b');
     writeEpisode(ep034b, { episode: 'ep034', signupShift: 3.0 });
     const sinkB = { errors: [], warnings: [] };
     cmdCheck(ep034b, { flags: {} }, mockLog(sinkB));
-    // 报名段 +3.0s:书名卡 6.07s 进场(>4.5)、钩子 7.77s 起声(>6.0)
-    assert.ok(sinkB.errors.some((e) => e.includes('C3')), `C3 应报进场迟: ${sinkB.errors.join(' | ')}`);
-    assert.ok(sinkB.warnings.some((w) => w.includes('C4')), `C4 应警告出带: ${sinkB.warnings.join(' | ')}`);
+    assert.ok(!sinkB.errors.some((e) => e.includes('C3')), `报名段后移不该报 C3: ${sinkB.errors.join(' | ')}`);
+    assert.ok(!sinkB.warnings.some((w) => w.includes('C4')), `C4 应按相对报名起点判,不该出带: ${sinkB.warnings.join(' | ')}`);
+    // 但这一段没有任何人声 → A2 必须报"静默铺垫"
+    assert.ok(sinkB.warnings.some((w) => w.includes('A2')), `A2 应报静默铺垫: ${sinkB.warnings.join(' | ')}`);
+
+    // C3 仍然要能抓到"识别段被拖长":flash_hold_s 4.6s → 书名卡相对报名起点 > 4.5s
+    const ep034c = path.join(base, 'c');
+    writeEpisode(ep034c, { episode: 'ep034', covers: 16, flashCovers: 16, flashSlot: 0.22, audioS: 20 });
+    const sinkC = { errors: [], warnings: [] };
+    cmdCheck(ep034c, { flags: {} }, mockLog(sinkC));
+    assert.ok(sinkC.errors.some((e) => e.includes('C3')), `识别段拖长应报 C3: ${sinkC.errors.join(' | ')}`);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('cmdCheck: 钩子前置(2026-10-30 裁决 B) —— 报名段后移仍全绿,A1 记录冷开时长', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'alignment-cold-'));
+  try {
+    const dir = path.join(base, 'ep034');
+    writeEpisode(dir, { episode: 'ep034', coldOpenS: 2.8 });
+    copyAlignedYaml(dir, path.join(base, 'ep033'));
+    const sink = { errors: [], warnings: [] };
+    const code = cmdCheck(dir, { flags: {} }, mockLog(sink));
+    assert.equal(code, 0, `钩子前置应通过,实际: ${sink.errors.join(' | ')}`);
+    assert.ok(!sink.errors.some((e) => e.includes('C3')), `C3 应按相对报名起点判: ${sink.errors.join(' | ')}`);
+    assert.ok(!sink.warnings.some((w) => w.includes('C4')), `C4 应按相对报名起点判: ${sink.warnings.join(' | ')}`);
+    assert.ok(!sink.warnings.some((w) => w.includes('A2')), `冷开有人声,不该报 A2: ${sink.warnings.join(' | ')}`);
+    assert.ok(!sink.warnings.some((w) => w.includes('A1 前置钩子') && w.includes('上限')), '2.8s 未超 5s 上限');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('cmdCheck: 前置钩子超过 5s 要报 A1', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'alignment-cold-long-'));
+  try {
+    const dir = path.join(base, 'ep034');
+    writeEpisode(dir, { episode: 'ep034', coldOpenS: 6.0, audioS: 24 });
+    copyAlignedYaml(dir, path.join(base, 'ep033'));
+    const sink = { errors: [], warnings: [] };
+    cmdCheck(dir, { flags: {} }, mockLog(sink));
+    assert.ok(sink.warnings.some((w) => w.includes('A1') && w.includes('上限')), `应报 A1 超长: ${sink.warnings.join(' | ')}`);
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 

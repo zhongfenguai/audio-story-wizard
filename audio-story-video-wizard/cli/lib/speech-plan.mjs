@@ -28,6 +28,7 @@ export function buildSpeechPlan(narration, voice = {}) {
   const sentenceGap = Math.max(minimum, baseGap + pad);
   const sentences = [];
   let pending = '', explicit = null;
+  // 破折号仍是句界(2026-10-12 实案:模型会一口气读完、破折号处不停顿)。
   for (const piece of source.split(/(?<=[。！？!?…；;—–―])|(?=\[\+\d+(?:\.\d+)?\])/u)) {
     let text = pending + piece;
     const mark = text.match(/^([」』”]*)\[\+(\d+(?:\.\d+)?)\]/u);
@@ -65,17 +66,24 @@ export function buildSpeechPlan(narration, voice = {}) {
     rules.set(hits[0].id, { pace: localPace, preserve_pauses: rule.preserve_pauses ?? false });
   }
 
+  // 2026-10-30 根因修复:合成单元从"分句"改成"整句"。
+  // 分句切会让每 7 个字就单独合成一次 —— 每段重新起调、各带首尾静音,拼起来就是"断断续续"。
+  // 现在一句一单元(超过 maxUnit 字才按逗号打包),句内停顿交给 TTS 自己处理。
+  const maxUnit = Math.max(12, Number(voice.max_unit_chars ?? defaults.max_unit_chars ?? 40));
+  const packSentence = (text) => {
+    if (Array.from(text).length <= maxUnit) return [text];
+    const clauses = text.split(/(?<=[，：；、])/u).filter(Boolean);
+    const out = []; let cur = '';
+    for (const clause of clauses) {
+      if (cur && Array.from(cur + clause).length > maxUnit) { out.push(cur); cur = clause; }
+      else cur += clause;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [text];
+  };
   const units = [];
   for (const sentence of sentences) {
-    const parts = [];
-    let prefix = '';
-    for (const piece of sentence.text.split(/(?<=[，：。！？!?…；;—–―])|(?<=[,:])(?!\d)|(?<=\D[,:])|(?=[「『“])/u)) {
-      const text = prefix + piece;
-      if (!SPOKEN.test(text)) { prefix = text; continue; }
-      parts.push(text);
-      prefix = '';
-    }
-    if (prefix) parts[parts.length - 1] += prefix;
+    const parts = packSentence(sentence.text);
     for (const [index, text] of parts.entries()) {
       const boundary = units.length === 0 ? 'start'
         : index > 0 ? 'clause' : sentence.explicit !== null ? 'explicit' : 'sentence';

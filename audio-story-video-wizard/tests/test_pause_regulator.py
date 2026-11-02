@@ -45,6 +45,52 @@ def _max_abs(x, t0, t1):
     return int(np.abs(seg).max()) if seg.size else 0
 
 
+class TestHardBreaks(unittest.TestCase):
+    """词组内硬断判据(2026-10-31 ep041 立):深×短×离标点远,三者缺一不可。"""
+
+    def test_mid_phrase_flagged_comma_and_window_edges_exempt(self):
+        # 文本 15 个可读字 + 1 逗号 → 逗点估在 7/15 × 2.0s ≈ 0.93s
+        text = '我们好像都习惯了，把自己往更高处赶。'
+        x = np.concatenate([
+            _tone(0.30),    # 0.00-0.30
+            _sil(0.12),     # 0.30-0.42 ← 词组中段硬断(0.12s,深) → 必须命中
+            _tone(0.48),    # 0.42-0.90
+            _sil(0.17),     # 0.90-1.07 ← 贴着估测逗点位(0.93±0.25) → 豁免
+            _tone(0.13),    # 1.07-1.20
+            _sil(0.03),     # 1.20-1.23 ← 太短(<0.05s,音素过渡) → 不命中
+            _tone(0.27),    # 1.23-1.50
+            _sil(0.40),     # 1.50-1.90 ← 太长(>0.25s,合法停顿) → 不命中
+            _tone(0.10),    # 1.90-2.00
+        ])
+        hits = R.scan_hard_breaks(x.tobytes(), SR, text=text)
+        self.assertEqual([round(h['at_s'], 2) for h in hits], [0.30],
+                         f'只该命中词组中段那处硬断,实际:{hits}')
+        self.assertLessEqual(hits[0]['min_db'], -45)
+        self.assertEqual(hits[0]['band'], 'short')
+        # 没有文本就无法豁免标点位,且无标点窗宽 0.02~0.6s → 四处深谷全部进窗
+        hits_no_text = R.scan_hard_breaks(x.tobytes(), SR, text='')
+        self.assertEqual([round(h['at_s'], 2) for h in hits_no_text], [0.30, 0.90, 1.20, 1.50])
+
+    def test_no_punct_unit_extends_window(self):
+        """书名/短句(无标点)没有"合法停顿"的位置:0.27s 深谷必报且换 take;
+        同样 0.27s 的谷在有标点单元里超出 short 窗(那是合法停顿的量级)。"""
+        x = np.concatenate([_tone(0.30), _sil(0.27), _tone(0.30)])
+        hits = R.scan_hard_breaks(x.tobytes(), SR, text='允许一切发生。')
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]['band'], 'no-punct')
+        self.assertEqual(len(R.scan_hard_breaks(
+            x.tobytes(), SR, text='我们好像都习惯了，把自己往更高处赶。')), 0)
+
+    def test_window_scales_with_pace(self):
+        """配音侧传入的是**变速前**音频:0.85 变速后可听 0.12s = 变速前 0.102s,窗口随之收窄。"""
+        x = np.concatenate([_tone(0.30), _sil(0.102), _tone(0.30)])
+        self.assertEqual(len(R.scan_hard_breaks(x.tobytes(), SR, pace=1.0)), 1)
+        self.assertEqual(len(R.scan_hard_breaks(x.tobytes(), SR, pace=0.85)), 1)
+        # 变速前只有 0.015s(可听 0.018s)→ 低于无标点带下限 0.02s(变速前),不该报
+        x2 = np.concatenate([_tone(0.30), _sil(0.015), _tone(0.30)])
+        self.assertEqual(len(R.scan_hard_breaks(x2.tobytes(), SR, pace=0.85)), 0)
+
+
 class TestRegulatePauses(unittest.TestCase):
 
     def _fixture(self):

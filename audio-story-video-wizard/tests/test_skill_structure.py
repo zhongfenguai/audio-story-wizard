@@ -434,7 +434,7 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
     def test_selection_doc_has_tiers_label_and_candidates(self):
         t = self._text("references/selection.md")
         for phrase in ("先定伤口题", "书型分层", "语录稿", "book-label",
-                       "至少 3 个候选", "原句钉", "重新定义", "许可"):
+                       "至少 3 个候选", "重新定义", "许可"):
             self.assertIn(phrase, t, f"selection.md 缺选题口径：{phrase}")
 
     def test_skill_routes_to_selection(self):
@@ -443,7 +443,7 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
 
     def test_brief_has_the_selection_card(self):
         t = self._text("assets/brief-template.md")
-        for phrase in ("选题卡", "书型分层", "语录稿", "伤口题", "原句钉",
+        for phrase in ("选题卡", "书型分层", "语录稿", "伤口题",
                        "备选书目", "失败条件", "书名标签测试"):
             self.assertIn(phrase, t, f"brief-template.md 缺立项卡字段：{phrase}")
 

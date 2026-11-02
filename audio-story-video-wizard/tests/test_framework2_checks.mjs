@@ -69,12 +69,12 @@ test('新集默认 book-label，起稿为语录稿五功能结构', () => {
   assert.equal(parsed.beats.length, 5);
   assert.match(md, /断言钩/);
   assert.match(md, /误解三连/);
-  assert.match(md, /原句钉/);
+  assert.doesNotMatch(md, /原句钉/);
   assert.match(md, /重新定义/);
   assert.match(md, /许可收尾/);
 });
 
-test('语录稿报名降级为提示，原句钉是阻塞；句长/末句是提示', () => {
+test('语录稿报名降级为提示；句长/末句是提示', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名', author: '作者' },
@@ -175,10 +175,10 @@ test('book-label 跨节拍找钩子，且不把“其他”和引文里的“你
     '### 第4段', '不必现在就赢。先对得起自己。',
   ].join('\n'));
   const ratioResult = validateScript(ratioScript, ep, b);
-  assert.ok(!ratioResult.warnings.some((m) => m.includes('原文摘抄占比')), '语录稿不追原文比例，原句钉按处数计');
+  assert.ok(!ratioResult.warnings.some((m) => m.includes('原文摘抄占比')), '语录稿不追原文比例');
 });
 
-test('语录稿必须有 1–2 句原句钉：缺钉阻塞，钉多提示', () => {
+test('2026-10-29 全面对齐对标账号A：语录稿为纯语录体，不再要求原句钉', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名' },
@@ -193,27 +193,10 @@ test('语录稿必须有 1–2 句原句钉：缺钉阻塞，钉多提示', () =
     '不用向谁解释。把自己还给自己。',
   ]);
   const noPinResult = validateScript(noPin, ep, b);
-  assert.ok(noPinResult.errors.some((m) => m.includes('没有原句钉')),
-    '语录稿缺原句钉必须是阻塞错误，没有钉就成纯鸡汤号');
-
-  const onePin = script([
-    '别人说你孤僻，说你清高。',
-    '书里说：「好多人在说自己孤独，说自己孤独的人其实并不孤独。」',
-    '你不是不合群，是不想陪笑。不用向谁解释。',
-  ]);
-  const onePinResult = validateScript(onePin, ep, b);
-  assert.ok(!onePinResult.errors.some((m) => m.includes('原句钉')), '1 句原句钉即可');
-  assert.ok(!onePinResult.warnings.some((m) => m.includes('超过 2 处')));
-
-  const threePins = script([
-    '别人说你孤僻，说你清高。',
-    '「第一句原句。」「第二句原句。」「第三句原句。」',
-    '你不是不合群，是不想陪笑。不用向谁解释。',
-  ]);
-  const threePinsResult = validateScript(threePins, ep, b);
-  assert.ok(!threePinsResult.errors.some((m) => m.includes('原句钉')), '钉多是提示不是阻塞');
-  assert.ok(threePinsResult.warnings.some((m) => m.includes('超过 2 处')));
+  assert.ok(!noPinResult.errors.some((m) => m.includes('原句钉')),
+    '纯语录体不引书也应通过（对齐对标账号A 0 书中引文）');
 });
+
 
 test('语录稿重新定义与许可收尾的机检', () => {
   const ep = {
@@ -276,7 +259,7 @@ test('所有旧模板与写作包只给组织参考，保留六拍起稿入口',
     const pack = renderPackManifest(ep, budget);
     assert.match(pack, /不规定引文处数/);
     assert.match(pack, /不要求槽位齐全/);
-    assert.match(pack, /QUOTE_CHECK/);
+    assert.match(pack, /BRIEF/);
   }
 });
 

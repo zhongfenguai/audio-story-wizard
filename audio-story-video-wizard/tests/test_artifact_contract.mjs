@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { defaultEpisode, saveEpisode, stateCommand, statePath } from '../cli/lib/project.mjs';
 import { previewInputs, recordPreviewBuild, previewBuildVersion, checkedPreviewVersion,
-  previouslyApprovedPreviewVersion, previewRecordPath, writeArtifactRecord,
+  previouslyApprovedPreviewVersion, previewInputDrift, previewRecordPath, writeArtifactRecord,
   isLinkedFile, isSameFile } from '../cli/lib/artifact-contract.mjs';
 import { hashFile } from '../cli/lib/cache.mjs';
 import { cmdRender } from '../cli/lib/commands.mjs';
@@ -72,25 +72,34 @@ test('人工确认绑定版本，重建通过机检后仍需要重新确认', ()
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('配置、配音、字幕、素材增删和预览替换都会使证据过期', () => {
-  const mutations = [
+test('输入变化不再作废验收，只记成漂移提示；成片被替换才拦截', () => {
+  // 2026-10-27 裁决：版本只绑成片字节。改配置/配音/字幕/素材 → 只提示；
+  // 换掉 preview.mp4 本身 → 必须重新 check 并验收。
+  const inputMutations = [
     (root) => { const ep=defaultEpisode('sample','示例'); ep.visual.canvas='720x1280'; saveEpisode(root,ep); },
     (root) => fs.writeFileSync(path.join(root, 'audio', 'sample.mp3'), 'new voice'),
     (root) => fs.writeFileSync(path.join(root, 'subtitles', 'sample.ass'), 'new subtitle'),
     (root) => fs.writeFileSync(path.join(root, 'visual', 'new.mp4'), 'new clip'),
     (root) => fs.unlinkSync(path.join(root, 'visual', 'old.mp4')),
-    (root) => fs.writeFileSync(path.join(root, 'renders', 'preview.mp4'), 'different preview'),
   ];
-  for (const mutate of mutations) {
+  for (const mutate of inputMutations) {
     const root = fixture();
     try {
       fs.writeFileSync(path.join(root, 'visual', 'old.mp4'), 'old clip');
       machineProof(root);
-      assert.ok(checkedPreviewVersion(root));
+      const before = checkedPreviewVersion(root);
       mutate(root);
-      assert.throws(() => checkedPreviewVersion(root), /已变化/);
+      assert.equal(checkedPreviewVersion(root), before, '输入漂移不得作废已机检的验收对象');
+      assert.equal(previewInputDrift(root).stale, true, '漂移必须被记下来，供人判断要不要重出');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
+  const root = fixture();
+  try {
+    machineProof(root);
+    assert.ok(checkedPreviewVersion(root));
+    fs.writeFileSync(path.join(root, 'renders', 'preview.mp4'), 'different preview');
+    assert.throws(() => checkedPreviewVersion(root), /成片已替换/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('构建期间变更输入不能提交版本记录', () => {
@@ -103,7 +112,7 @@ test('构建期间变更输入不能提交版本记录', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('共享音轨与目录软链中的素材内容也绑定预览版本', () => {
+test('共享音轨与目录软链中的素材变化记为漂移，不直接作废验收', () => {
   const root = fixture();
   const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'glm-shared-'));
   try {
@@ -114,19 +123,19 @@ test('共享音轨与目录软链中的素材内容也绑定预览版本', () =>
     const ep = defaultEpisode('sample', '示例');
     ep.audio.bgm = { track };
     saveEpisode(root, ep);
-    machineProof(root);
+    const version = machineProof(root);
     fs.writeFileSync(track, 'changed track');
-    assert.throws(() => checkedPreviewVersion(root), /已变化/);
-    machineProof(root);
+    assert.equal(checkedPreviewVersion(root), version, '换曲只提示，不动已验收的成片版本');
+    assert.ok(previewInputDrift(root).changed.some((key) => key.endsWith('track.wav')), '漂移清单要点出共享音轨');
     fs.writeFileSync(path.join(shared, 'clip.mp4'), 'changed clip');
-    assert.throws(() => checkedPreviewVersion(root), /已变化/);
+    assert.ok(previewInputDrift(root).changed.some((key) => key.endsWith('clip.mp4')), '漂移清单要点出软链素材');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(shared, { recursive: true, force: true });
   }
 });
 
-test('仅修改封面选帧与版式不使预览机检失效，修改实际源媒体仍会失效', () => {
+test('仅修改封面选帧与版式不使预览机检失效，改源媒体只记漂移', () => {
   const root=fixture();
   try {
     const version=machineProof(root);
@@ -137,31 +146,32 @@ test('仅修改封面选帧与版式不使预览机检失效，修改实际源�
     saveEpisode(root,ep);
     assert.equal(checkedPreviewVersion(root),version);
     fs.appendFileSync(path.join(root,'SCRIPT.md'),'新旁白');
-    assert.throws(()=>checkedPreviewVersion(root),/已变化/);
+    assert.equal(checkedPreviewVersion(root),version);
+    assert.ok(previewInputDrift(root).changed.some((key)=>key.endsWith('SCRIPT.md')),'改稿要出现在漂移清单');
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('过期放行只认曾经机检并人工确认过的那版预览', () => {
+test('验收凭据认旧口径版本号，只要它指向同一份成片字节', () => {
   const root = fixture();
   const readState = () => JSON.parse(fs.readFileSync(statePath(root)));
   try {
     assert.ok(advance(root, 'VISUAL').ok);
     assert.ok(advance(root, 'VISUAL', '--closing-status', '已确认').ok);
     assert.ok(advance(root, 'PREVIEW').ok);
-    // 已构建但未机检、未验收：不能当作「过期」放行。
+    // 已构建但未机检、未验收：不能放行。
     recordPreviewBuild(root, previewInputs(root));
     assert.throws(() => previouslyApprovedPreviewVersion(root, readState()), /未通过机检/);
     // 机检通过但未人工确认：同样拦截。
     const version = machineProof(root);
     assert.throws(() => previouslyApprovedPreviewVersion(root, readState()), /尚未人工验收/);
     assert.ok(advance(root, 'PREVIEW', '--closing-status', '已确认').ok);
-    // 构建输入变化后，正式门控失效，但已验收的那版仍可被显式放行。
+    // 输入漂移不再影响门控，验收仍然成立。
     fs.writeFileSync(path.join(root, 'SCRIPT.md'), '改过的文稿');
-    assert.throws(() => checkedPreviewVersion(root), /构建输入已变化/);
+    assert.equal(checkedPreviewVersion(root), version);
     assert.equal(previouslyApprovedPreviewVersion(root, readState()), version);
     // 预览文件本身被替换：不再是验收过的那一版。
     fs.writeFileSync(path.join(root, 'renders', 'preview.mp4'), 'preview B');
-    assert.throws(() => previouslyApprovedPreviewVersion(root, readState()), /构建输入已变化/);
+    assert.throws(() => previouslyApprovedPreviewVersion(root, readState()), /成片已替换/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

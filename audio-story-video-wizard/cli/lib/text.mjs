@@ -7,6 +7,7 @@
 
 import { splitChineseCue, bookLabelHookCues } from './media.mjs';
 import { buildTags, EPISODE_DEFAULTS } from './project.mjs';
+import { assignHookFamily, HOOK_FAMILIES } from './hook-family.mjs';
 
 export function cjkCount(text) {
   return (String(text).match(/[\u4e00-\u9fff]/g) || []).length;
@@ -303,7 +304,7 @@ const CAPTION_PLACEHOLDER_PREFIX = '（待摘';
 // 文案只用逗号句号;作者名/《》/「」/CTA/报名句不进文案。
 const CAPTION_FORBIDDEN_CHECKS = [
   { test: (t) => /《[^》]*》/.test(t), why: '《》书名号(书名识别靠封面书卡与压轴话题)' },
-  { test: (t) => /[「」]/.test(t), why: '「」引文(原句钉不进文案)' },
+  { test: (t) => /[「」]/.test(t), why: '「」引文（不进文案）' },
   { test: (t) => CTA_PATTERNS.some(({ re }) => re.test(t)), why: 'CTA' },
   { test: (t) => /今天分享的是/.test(t), why: '报名句' },
 ];
@@ -338,7 +339,7 @@ function splitNarrationSentences(text) {
 
 /** book-label 的正文钩子：报名句之后的第一句；报名/钩子解析与合成层共用同一函数。 */
 function bookLabelHookSentence(script, episode) {
-  // 先把「」原句钉整段摘掉：引文不是钩子，带引文切句还会把引出行切成碎 cue。
+  // 先把「」引文整段摘掉：引文不是钩子，带引文切句会切碎。
   const sentences = script.beats
     .flatMap((beat) => splitNarrationSentences(beat.text.replace(/「[^」]*」/g, '。')));
   const cues = sentences.map((text, index) => ({ start: index, end: index + 1, text, zh: text }));
@@ -549,26 +550,24 @@ export function validateScript(script, episode, budget) {
     warnings.push(`原文摘抄占比 ${(excerpt.ratio * 100).toFixed(1)}%(「」内 ${excerpt.chars}/${script.chars} 字)`
       + `，写作目标为 ${EXCERPT_TARGET_RATIO * 100}% 以上，仅作编辑建议；不为凑比例拆引文或删必要背景`);
   }
-  if (isBookLabel && excerpt.count === 0) {
-    errors.push('语录稿没有原句钉 —— 必须有 1–2 句「」标记的可核书中原句(放中段，不当钩子或收尾)');
-  }
-  if (isBookLabel && excerpt.count > 2) {
-    warnings.push(`语录稿原句钉 ${excerpt.count} 处，超过 2 处 —— 钉多了就成讲书稿，删到 1–2 句`);
-  }
+  // 2026-10-29 全面对齐对标账号A：语录稿为纯语录体，不再要求原句钉 / 书中引文；书只做封面、tag、报名书名。
+  // 若作者仍想引书，须逐字可核（自己负责），系统不再把它当必填项或产物。
 
   if (isBookLabel) {
-    // 现行开场(ep033/ep034 定版):节拍 1 = 报名段(栏目语+书名,念但不给字幕),正文钩子在报名段之后。
-    // 节拍 1 缺报名段才提示;作者名仍不念(对标账号A两句开场都无作者)。
-    const firstBeatSentences = splitNarrationSentences(String(script.beats[0]?.text || '').replace(/「[^」]*」/g, '。'));
+    // 2026-10-30 用户裁决 B：开场 = 前置钩子(节拍1) → 报名段(节拍2) → 正文。
+    // 报名段(栏目语+书名,念但不给字幕)可能落在前两拍的任一拍(旧口径"节拍1=报名段"已于 2026-10-30 废止)。
+    // 作者名仍不念。此前只查 beats[0] 会把"前置钩子→节拍2报名段"误判为缺报名段(本次 ep041 事故诱因)。
+    const introSentences = script.beats.slice(0, 2)
+      .flatMap((b) => splitNarrationSentences(String(b?.text || '').replace(/「[^」]*」/g, '。')));
     const slogan = String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
     const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
-    const hasSloganLine = firstBeatSentences.some((s) => slogan && s.includes(slogan));
-    const hasBookLine = firstBeatSentences.some((s) => bookName && s.includes(bookName));
+    const hasSloganLine = introSentences.some((s) => slogan && s.includes(slogan));
+    const hasBookLine = introSentences.some((s) => bookName && s.includes(bookName));
     if (!hasSloganLine || !hasBookLine) {
-      warnings.push('开场节拍缺报名段(栏目语「今天分享的是」+书名,无作者名) —— '
-        + '对标账号A开场仪式实测为念出(0-1.1s 栏目语/2.9-4.4s 书名)且不给字幕,补进节拍 1');
+      warnings.push('开场前两拍缺报名段(栏目语「今天分享的是」+书名,无作者名) —— '
+        + '按 2026-10-30 裁决B:节拍1 前置钩子、节拍2 报名段(栏目语+书名,念但不给字幕)');
     }
-    if (firstBeatSentences.some((s) => {
+    if (introSentences.some((s) => {
       const author = String(episode?.book?.author || '').trim();
       return author && s.includes(author);
     })) {
@@ -690,7 +689,7 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
     'book-label': [
       ['报名', '固定「今天分享的是。[+1.9]书名。[+0.5]」；栏目语+书名照念、不念作者、报名段不给字幕'],
       ['钩子与误解', '报名段之后正文第一句=断言钩（≤20 字）；可接「见你 X，就觉得你 Y」误解三连'],
-      ['原文', '原句钉 1–2 句可核书中原句，「」标记，放中段；作者姓名全稿只出现这一次'],
+      ['展开', '用排比 / 处境推进；不引书中原句、不写书中情节、不出现作者生平'],
       ['认知', '重新定义「不是 A，是 B」2–3 次，禁三连同形连排'],
       ['许可收尾', '许可或身份确认；不派行为指令，不写 CTA；最后一句 ≤15 字'],
     ],
@@ -726,7 +725,7 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
     '', '## 旁白', '',
     `<!-- 字数参考:${budget.char_budget} 字，计划 ${budget.duration_s}s @ ${episode.wpm} 字/分；不为凑预算增删内容 -->`,
     isBookLabel
-      ? '<!-- 语录稿：书做封面/tag/原句钉；正文是替“你”说话的判断句链，不叙事、不出现作者生平(引出钉子的一次除外) -->'
+      ? '<!-- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，纯语录体，不引书中原句、不叙事、不出现作者生平 -->'
       : '<!-- 原文占比目标50%以上，仅作建议；段数可调整，认知、对举按需，原句优先收尾 -->',
     '<!-- 如引用原书原句，用「」标记；改写与自撰不加；引文及事实逐条核对出处 -->',
     benchmarkNotes ? `<!-- 对标侧重:${benchmarkNotes} -->` : null,
@@ -737,8 +736,27 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   ].filter((line) => line !== null).join('\n');
 }
 
+/**
+ * 从 BRIEF.md 的选题卡解析本集种子（种子ID / 欲望 / 冲突 / 规律）。
+ * 返回 null 表示未登记、或还是模板占位（{...}）—— 都按"没取种子"处理。
+ */
+export function parseBriefSeed(md) {
+  if (!md) return null;
+  const cell = (label) => {
+    const m = md.match(new RegExp(`\\|\\s*${label}\\s*\\|([^\\n]*)\\|`));
+    return m ? m[1].trim() : '';
+  };
+  const clean = (s) => (s && !/^\{.*\}$/.test(s) ? s : '');
+  const id = clean(cell('种子ID'));
+  const desire = clean(cell('欲望'));
+  const conflict = clean(cell('冲突'));
+  const law = clean(cell('规律'));
+  if (!id || !desire || !conflict || !law) return null;
+  return { id, desire, conflict, law };
+}
+
 /** 写作包清单 —— 让写手不接触原始对话也能开工。 */
-export function renderPackManifest(episode, budget, benchmark) {
+export function renderPackManifest(episode, budget, benchmark, seed = null) {
   const isBookLabel = resolveScriptTemplate(episode) === 'book-label';
   return [
     `# 写作包 — ${episode.title || episode.episode}`,
@@ -746,12 +764,36 @@ export function renderPackManifest(episode, budget, benchmark) {
     `- pack_version: v4`,
     `- 生成时间:${new Date().toISOString()}`,
     '',
+    '## 0. 本集种子（必须用它写稿）',
+    '',
+    seed
+      ? [
+          `- 种子ID：${seed.id}`,
+          `- 欲望：${seed.desire}`,
+          `- 冲突：${seed.conflict}`,
+          `- 规律：${seed.law}`,
+          '',
+          '> 正文必须由这颗种子长出来；禁止把某条对标的结论 / 案例 / 金句换词搬进来（写手规则 §〇.5）。种子库见 [seed-bank.md](seed-bank.md)。',
+        ].join('\n')
+      : (isBookLabel
+          ? '> ⚠️ 本集 BRIEF 未登记种子（种子ID / 欲望 / 冲突 / 规律）。2026-10-29 起每集必须先取种子再写稿——去 `seeds/seed-bank.md` 取一颗并填回 BRIEF，再来打包。'
+          : ''),
+    '',
+    '## 0.5 本集钩子族（A→B→C 轮换，机检会核对）',
+    '',
+    (() => {
+      const epNumber = Number(String(episode.episode || '').replace(/[^0-9]/g, '')) || 0;
+      const id = assignHookFamily(epNumber, episode.visual?.hook_family);
+      const fam = HOOK_FAMILIES[id];
+      return `- 本集：**${id} ${fam.name}** —— 起手模板「${fam.template}」\n- 说明：${fam.note}\n- 三族轮换顺序 A→B→C，按集数自动分配；glm check 的 H1 会核对正文第一句是否本族。`;
+    })(),
+    '',
     '## 1. 写手规则',
     '',
     isBookLabel
       ? '见 [写手规则](writer-rules.md)、[写稿审稿清单](script-review-checklist.md) 与 [选题与选书](selection.md)：书做标签、“你”做主语；本文件为生成时快照，规则修改后重新打包'
       : '见 [写手规则](writer-rules.md)，以原文为主线，先读选句与审核要求；本文件为生成时快照，规则修改后重新打包',
-    '本集方向见 [BRIEF](../BRIEF.md)，引用与事实见 [QUOTE_CHECK](../review/QUOTE_CHECK.md)',
+    '本集方向见 [BRIEF](../BRIEF.md)',
     '',
     '## 2. 本集任务',
     '',
@@ -759,7 +801,7 @@ export function renderPackManifest(episode, budget, benchmark) {
     `- 语速预算:${episode.wpm} 字/分；成片以音频实测为准`,
     `- 中文字数预算:${budget.char_budget} 字(±10%)`,
     `- 起稿段数参考:${budget.beats}；允许合并、删减和重排，不要求槽位齐全`,
-    ...(isBookLabel ? ['- 结构：报名段(今天分享的是+书名) → 断言钩 → 误解三连(可选) → 原句钉 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数'] : []),
+    ...(isBookLabel ? ['- 结构：报名段(今天分享的是+书名) → 断言钩 → 误解三连(可选) → 排比/处境 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数（2026-10-29 起纯语录体，不引书中原句）'] : []),
     `- 画面预算:${budget.images} 张或段；独立于最终文稿段数，以素材模式和音频实测安排`,
     `- 挂靠:${episode.book?.name ? `《${episode.book.name}》 ${episode.book.author || ''}` : '(待定)'}`,
     '',
@@ -774,12 +816,12 @@ export function renderPackManifest(episode, budget, benchmark) {
     '- 返回完整一稿，写进 `SCRIPT.md` 的 `## 旁白` 下，用三级标题分段；标题名称和段数按内容决定',
     '- 存疑事实标注,不编造引文',
     isBookLabel
-      ? '- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，不写书中情节；必须有 1–2 句可核原句钉'
+      ? '- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，纯语录体，不写书中情节、不引书中原句'
       : '- 原文占比目标50%以上，仅作编辑建议；不规定引文处数，不为凑比例拆引文',
     isBookLabel
       ? '- 结尾用许可/身份确认；不派行为指令；最后一句 ≤15 字'
       : '- 优先用承接全文的原书原句收尾；认知、对举按需，不强加人称和回问',
-    '- 如引用原书原句，用「」标记，逐条写入 review/QUOTE_CHECK.md；语录稿的原句钉是必需项，待核内容不进旁白',
+    '- 引用原书原句不是必需项（2026-10-29 起默认不引书）；如确要引用，自行用「」标记并逐字核对、写入 review/QUOTE_CHECK.md，待核内容不进旁白',
     '- 选句同时检查单句是否有力量、上下文是否连贯；删掉某段更顺，就删除该段',
     '',
   ].join('\n');

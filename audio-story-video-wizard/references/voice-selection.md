@@ -50,7 +50,7 @@ pace 使用 atempo 做变速不变调，并同步缩放 SRT 和 timing。只对�
 - group_gap_pad 对组间接缝的补量。
 - min_sentence_gap 对组内可听停顿的下限。
 - 文稿中的显式留白。
-- pause_threshold 和 pause_target 对过长句内静音的规整。
+- pause_threshold 和 pause_target 对过长句内静音的规整（阈值以成片可听秒为准，规整在变速之后执行）。
 
 测“可听停顿”使用跨边界的实际静音段，不只计算 cue.start 与上一条 cue.end 的差。后者可能只反映插入的 gap，不能反映模型呼吸。
 

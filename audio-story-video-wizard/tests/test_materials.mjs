@@ -14,6 +14,8 @@ function fixture(t, { images = 2 } = {}) {
   fs.mkdirSync(path.join(root, 'assets', 'covers'), { recursive: true });
   for (const n of [1, 2]) fs.writeFileSync(path.join(root, 'assets', 'covers', `${n}.jpg`), `cover-${n}`);
   const episode = defaultEpisode('example', '测试');
+  // 这些用例专测 hybrid(实拍+图) 的取料语义;默认已改 static,这里显式开 hybrid。
+  episode.visual.mode = 'hybrid';
   episode.visual.material_source = 'quark';
   episode.visual.min_image_count = images;
   episode.visual.images = images;

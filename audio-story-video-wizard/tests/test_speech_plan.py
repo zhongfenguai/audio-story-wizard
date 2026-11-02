@@ -26,8 +26,82 @@ def audio(seconds):
     return buffer.getvalue()
 
 
+def audio_with_gap(lead, gap, tail):
+    """[浊音 lead][静音 gap][浊音 tail] —— 词组中段硬断的最小复现(文本无标点)。"""
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as target:
+        target.setnchannels(1); target.setsampwidth(2); target.setframerate(24000)
+        for frames in (array.array('h', [int(12000 * math.sin(2 * math.pi * 220 * i / 24000))
+                                         for i in range(round(lead * 24000))]),
+                       array.array('h', [0] * round(gap * 24000)),
+                       array.array('h', [int(12000 * math.sin(2 * math.pi * 220 * i / 24000))
+                                         for i in range(round(tail * 24000))])):
+            target.writeframes(frames.tobytes())
+    return buffer.getvalue()
+
+
 @unittest.skipUnless(shutil.which('ffmpeg'), '需要 ffmpeg')
 class TestSpeechPlan(unittest.TestCase):
+    def test_prefers_break_free_candidate_when_content_passes(self):
+        """🔴 2026-10-31(ep041)起候选按「内容通过且无硬断」优先:seed 3 有词组内硬断
+        挂起,seed 4 干净 → 必须取 seed 4,不能因为内容过了就止步。"""
+        import regulate_pauses as rp
+        with tempfile.TemporaryDirectory() as temp:
+            args = SimpleNamespace(profile_id='fixture', speed=0.9, guidance=2, seed=3,
+                num_step=32, out='unused.mp3', srt=None, timing=None,
+                pause_threshold=0.45, pause_target=0.3, quality_reports={})
+            flagged = audio_with_gap(0.25, 0.12, 0.25)
+            clean = audio(0.6)
+            text = '五个字的句子啊。'
+            with mock.patch.object(vt, 'synth', side_effect=[flagged, clean]) as synth:
+                wav, cached, seed = vt.obtain_unit_wav(text, 'u1', args, 'ffmpeg', temp, None, pace=1.0)
+            self.assertEqual(seed, 4)
+            self.assertFalse(cached)
+            self.assertEqual([c.args[0] for c in synth.call_args_list], [text, text])
+            with wave.open(wav) as w:
+                pcm, sr = w.readframes(w.getnframes()), w.getframerate()
+            self.assertEqual(rp.scan_hard_breaks(pcm, sr, text=text), [])
+
+    def test_all_flagged_candidates_fall_back_to_the_lightest_with_report(self):
+        """三个候选都有硬断:取断点最轻的(不阻塞装配),断点写入质量报告供听审与机检。"""
+        import regulate_pauses as rp
+        with tempfile.TemporaryDirectory() as temp:
+            args = SimpleNamespace(profile_id='fixture', speed=0.9, guidance=2, seed=3,
+                num_step=32, out='unused.mp3', srt=None, timing=None,
+                pause_threshold=0.45, pause_target=0.3, quality_reports={})
+            flagged = audio_with_gap(0.25, 0.12, 0.25)
+            text = '五个字的句子啊。'
+            with mock.patch.object(vt, 'synth', side_effect=[flagged, flagged, flagged]):
+                wav, cached, seed = vt.obtain_unit_wav(text, 'u1', args, 'ffmpeg', temp, None, pace=1.0)
+            self.assertEqual(seed, 3)
+            breaks = args.quality_reports['u1']['prosody_breaks']
+            self.assertEqual([round(b['at_s'], 2) for b in breaks], [0.25])
+            self.assertEqual(breaks[0]['band'], 'no-punct',
+                             '五个字的句子啊。无标点 → 走 no-punct 带才触发换 take')
+
+    def test_fallback_picks_the_lightest_by_longest_break(self):
+        """同断点数的候选之间,取**最长断更短**的那个(2026-10-31 修:符号写反曾取最重的)。"""
+        with tempfile.TemporaryDirectory() as temp:
+            args = SimpleNamespace(profile_id='fixture', speed=0.9, guidance=2, seed=3,
+                num_step=32, out='unused.mp3', srt=None, timing=None,
+                pause_threshold=0.45, pause_target=0.3, quality_reports={})
+            heavy = audio_with_gap(0.25, 0.20, 0.25)   # 0.20s 断
+            light = audio_with_gap(0.25, 0.08, 0.25)   # 0.08s 断,更轻
+            text = '五个字的句子啊。'
+            # seed3 是重断版,seed4 是轻断版,seed5 也是轻断版 → 回退取断更短的 seed4
+            with mock.patch.object(vt, 'synth', side_effect=[heavy, light, light]):
+                wav, cached, seed = vt.obtain_unit_wav(text, 'u1', args, 'ffmpeg', temp, None, pace=1.0)
+            self.assertEqual(seed, 4)
+            import regulate_pauses as rp
+            with wave.open(wav) as w:
+                pcm, sr = w.readframes(w.getnframes()), w.getframerate()
+            breaks = rp.scan_hard_breaks(pcm, sr, text=text, edge_margin_s=0.0)
+            self.assertEqual(max(b['dur_s'] for b in breaks), 0.08,
+                             '回退取的应是最长断 0.08s 的轻断版,而不是 0.20s 的重断版')
+            with wave.open(wav) as w:
+                pcm, sr = w.readframes(w.getnframes()), w.getframerate()
+            self.assertEqual(rp.scan_hard_breaks(pcm, sr, text=text), breaks)
+
     def test_local_model_controls_do_not_leak_into_the_following_unit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -128,12 +128,13 @@ console.log('存量真数据:');
     });
     return errs.length;
   };
-  for (const e of ['ep017', 'ep019', 'ep020']) {
-    check(`${e} 只烧了中文 → 判据必须红`, verdict(e) === 1, `实际 ${verdict(e)}`);
-  }
-  for (const e of ['ep016', 'ep018', 'ep021']) {
-    check(`${e} 双语齐全 → 判据必须绿`, verdict(e) === 0, `实际 ${verdict(e)}`);
-  }
+  // 2026-10-30 ep011–ep040 已删除(存量作品目录清理),真数据用例改为"有目录才跑"。
+  const has = (e) => fs.existsSync(path.join(EPISODES, e, 'subtitles'));
+  const red = ['ep017', 'ep019', 'ep020'].filter(has);
+  const green = ['ep016', 'ep018', 'ep021'].filter(has);
+  for (const e of red) check(`${e} 只烧了中文 → 判据必须红`, verdict(e) === 1, `实际 ${verdict(e)}`);
+  for (const e of green) check(`${e} 双语齐全 → 判据必须绿`, verdict(e) === 0, `实际 ${verdict(e)}`);
+  if (!red.length && !green.length) console.log('  · 存量双语实案目录已清理,本用例仅保留合成夹具部分');
 }
 
 console.log(failed ? `\n✗ ${failed} 项失败` : '\n✓ 全部通过');

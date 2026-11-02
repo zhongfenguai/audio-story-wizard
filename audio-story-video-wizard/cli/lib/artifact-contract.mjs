@@ -136,76 +136,123 @@ export function previewRecordPath(root, kind) {
   return path.join(root, '.cache', `preview-${kind}.json`);
 }
 
-/** 版本绑定构建输入和预览内容，单纯替换同名文件不能沿用旧证据。 */
+/**
+ * 预览版本的**唯一身份**是成片字节，不是构建输入。
+ *
+ * 2026-10-27 用户裁决：旧口径把 `cli/lib` 下所有代码和 `audio/`、`visual/` 的每个文件
+ * 都算进版本指纹，于是改一次线程默认值、套一层渲染锁、重构一句日志，全部历史集的
+ * 「已验收」同时作废（实测一次提交判 5 集过期，而这 5 集的 preview.mp4 字节一个没变）。
+ * 那套指纹量的是「哪些文件恰好在这个目录里」，不是「像素变没变」，只能靠不断往排除
+ * 名单里加文件来止血，永远追不上。
+ *
+ * 现在分两层，各管各的：
+ * - **版本/机检/人工验收** 只绑 `preview_sha256`。成片没变，验收就还算数。
+ * - **构建输入漂移** 降为警告（`previewInputDrift`）：输入改了但成片没重建，提示人
+ *   去看一眼要不要重新出片 —— 但**不拦发布**，因为真发出去的仍然是验收过的那一版字节。
+ *
+ * 真正需要拦的四种情况一条没少：成片被替换、记录损坏、机检没过、没人确认过。
+ */
+function contentVersion(previewSha256) {
+  return fingerprint({ schema_version: 2, preview_sha256: previewSha256 });
+}
+
+/** 记录自洽且仍指向当前预览文件；输入是否漂移不在这一层判断。 */
+function recordedPreview(root) {
+  const record = readArtifactRecord(previewRecordPath(root, 'build'));
+  if (!record || ![1, 2].includes(record.schema_version)) throw new Error('预览缺少构建版本，请先 assemble');
+  const previewSha256 = hashFile(path.join(root, 'renders', 'preview.mp4'));
+  if (record.schema_version === 2) {
+    // schema 2：版本号只由成片字节决定，inputs 仅作漂移提示
+    const expected = contentVersion(previewSha256);
+    if (record.version !== expected) {
+      if (record.preview_sha256 !== previewSha256) throw new Error('成片已替换，请重新 check 并验收');
+      throw new Error('预览构建记录已损坏，请重新 assemble');
+    }
+    return { storedVersion: record.version, contentVersion: expected, record };
+  }
+  // schema 1（旧口径）：版本号含构建输入；只要求记录自洽，不拿它判过期
+  const { version, ...payload } = record;
+  if (version !== fingerprint(payload)) throw new Error('预览构建记录已损坏，请重新 assemble');
+  if (record.preview_sha256 !== previewSha256) throw new Error('成片已替换，请重新 check 并验收');
+  return { storedVersion: version, contentVersion: contentVersion(previewSha256), record };
+}
+
+/** 版本绑定预览内容，单纯替换同名文件不能沿用旧证据。 */
 export function recordPreviewBuild(root, inputs) {
   if (fingerprint(inputs) !== fingerprint(previewInputs(root))) {
     throw new Error('合成期间输入发生变化，请重新 assemble');
   }
-  const record = { schema_version: 1, inputs,
+  const record = { schema_version: 2, inputs,
     preview_sha256: hashFile(path.join(root, 'renders', 'preview.mp4')) };
-  record.version = fingerprint(record);
+  record.version = contentVersion(record.preview_sha256);
   writeArtifactRecord(previewRecordPath(root, 'build'), record);
   return record.version;
 }
 
-/** 记录自洽且仍指向当前预览文件；不比较构建输入是否变化。 */
-function recordedPreviewVersion(root) {
-  const record = readArtifactRecord(previewRecordPath(root, 'build'));
-  if (!record || record.schema_version !== 1) throw new Error('预览缺少构建版本，请先 assemble');
-  const { version, ...payload } = record;
-  if (version !== fingerprint(payload)
-      || record.preview_sha256 !== hashFile(path.join(root, 'renders', 'preview.mp4'))) {
-    throw new Error('预览或构建输入已变化，请重新 assemble、check 并验收');
-  }
-  return { version, inputs: record.inputs };
-}
-
 export function previewBuildVersion(root) {
-  const { version, inputs } = recordedPreviewVersion(root);
-  if (fingerprint(inputs) !== fingerprint(previewInputs(root))) {
-    throw new Error('预览或构建输入已变化，请重新 assemble、check 并验收');
-  }
-  return version;
+  return recordedPreview(root).contentVersion;
 }
 
-function assertChecked(root, version) {
+/**
+ * 构建输入与记录不一致时返回漂移清单（**只用于提示，不参与门控**）。
+ * 记录里的 `inputs` 仍然保留，用途从「判过期」改成「告诉人哪几个文件动过」。
+ *
+ * 分两类，因为处置完全不同：
+ * - `content`：本集自己的稿子/配音/素材/字幕/配置 —— 改了才真该重出片。
+ * - `code`：技能目录下的实现文件 —— 改它多半是工具升级，成片照旧。
+ */
+export function previewInputDrift(root) {
+  const record = readArtifactRecord(previewRecordPath(root, 'build'));
+  if (!record?.inputs) return { stale: false, changed: [], content: [], code: [] };
+  const now = previewInputs(root);
+  const changed = [...new Set([...Object.keys(record.inputs), ...Object.keys(now)])]
+    .filter((key) => record.inputs[key] !== now[key])
+    .sort();
+  const skillRoot = fs.realpathSync(SKILL_ROOT);
+  const code = changed.filter((key) => key.startsWith(skillRoot + path.sep));
+  const content = changed.filter((key) => !code.includes(key));
+  return { stale: changed.length > 0, changed, content, code };
+}
+
+/**
+ * 机检与人工确认的凭据可能是旧口径（schema 1）写下的版本号，与字节版本不同。
+ * 两种都接受：只要它们指向同一份成片字节，就是同一个验收对象。
+ */
+function assertChecked(root, accepted) {
   const check = readArtifactRecord(previewRecordPath(root, 'check'));
-  if (check?.schema_version !== 1 || check.version !== version || check.result !== 'pass') {
-    throw new Error('当前预览未通过机检，请先 check');
-  }
+  const hit = check?.schema_version === 1 && check.result === 'pass' && accepted.includes(check.version);
+  if (!hit) throw new Error('当前预览未通过机检，请先 check');
 }
 
 export function checkedPreviewVersion(root) {
-  const version = previewBuildVersion(root);
-  assertChecked(root, version);
+  const { storedVersion, contentVersion: version } = recordedPreview(root);
+  assertChecked(root, [version, storedVersion]);
   return version;
 }
 
-function assertApproved(state, version) {
+function assertApproved(state, accepted) {
   const confirmation = state.stage_history.filter((entry) => entry.stage === 'PREVIEW').at(-1);
   if (!['已确认', '已跳过'].includes(confirmation?.status)
       || (state.current_stage === 'PREVIEW' && state.stage_status === '需要返工')
-      || confirmation.artifact_version !== version) {
+      || !accepted.includes(confirmation.artifact_version)) {
     throw new Error('当前预览尚未人工验收，请在 PREVIEW 重新确认');
   }
 }
 
 /** 人工确认只对当前通过机检的预览有效，流程推进不得替新版本补确认。 */
 export function approvedPreviewVersion(root, state) {
-  const version = checkedPreviewVersion(root);
-  assertApproved(state, version);
+  const { storedVersion, contentVersion: version } = recordedPreview(root);
+  assertChecked(root, [version, storedVersion]);
+  assertApproved(state, [version, storedVersion]);
   return version;
 }
 
 /**
- * 发布端显式放行「已验收预览的构建输入后来变化」时使用：预览文件仍是记录中的那一版，
- * 且那一版曾通过机检与人工确认。未机检、未验收或预览被替换照旧拦截。
+ * 保留给发布端 `--accept-stale-preview` 的入口。
+ * 输入漂移已不再阻塞发布，本函数与 `approvedPreviewVersion` 等价，只为不改调用方签名。
  */
 export function previouslyApprovedPreviewVersion(root, state) {
-  const { version } = recordedPreviewVersion(root);
-  assertChecked(root, version);
-  assertApproved(state, version);
-  return version;
+  return approvedPreviewVersion(root, state);
 }
 
 // 状态机复用同一验证入口；Python 仍是阶段历史的唯一写入者。

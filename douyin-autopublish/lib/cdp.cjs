@@ -96,11 +96,33 @@ async function getCreatorPage(browser, url) {
   return page;
 }
 
+/**
+ * 读取全部 Cookie。
+ * Chrome 156 起，连上 CDP 后 `browser.cookies()`（browser 级 Storage.getCookies）
+ * 会报 "Browser context management is not supported"；改为退到页面级 `page.cookies()`，
+ * 它走页面 target 的 Network.getCookies，能拿到 httpOnly 的 sessionid。
+ * 常驻浏览器可能一个标签页都没有，这里会按需新建一个 douyin 页面。
+ */
+async function getSafeCookies(browser) {
+  try {
+    return await browser.cookies();
+  } catch (e) {
+    let pages = [];
+    try { pages = await browser.pages(); } catch { pages = []; }
+    let page = pages.find((p) => /douyin\.com/.test(p.url()));
+    if (!page) page = await browser.newPage();
+    if (!/douyin\.com/.test(page.url())) {
+      await page.goto('https://www.douyin.com', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    }
+    return await page.cookies('https://www.douyin.com');
+  }
+}
+
 /** 读取登录态 */
 async function getAuthCookies(browser) {
   const { AUTH_COOKIES } = require('./config.cjs');
-  const cookies = await browser.cookies();
+  const cookies = await getSafeCookies(browser);
   return cookies.filter((c) => AUTH_COOKIES.includes(c.name) && /douyin\.com$/.test(c.domain.replace(/^\./, '')));
 }
 
-module.exports = { connect, getCreatorPage, getAuthCookies, installDomClick };
+module.exports = { connect, getCreatorPage, getAuthCookies, getSafeCookies, installDomClick };

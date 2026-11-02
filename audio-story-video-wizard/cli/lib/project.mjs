@@ -173,7 +173,7 @@ export const EPISODE_DEFAULTS = {
   duration_s: 65,
   wpm: 248,
   beats: 5,
-  // 语录稿：书做封面/tag/原句钉，“你”的判断句链做正文；旧模板只读兼容。
+  // 语录稿：书做封面/tag/报名书名（不引书中原句），“你”的判断句链做正文；旧模板只读兼容。
   script: { framework: 2, template: 'book-label', enforce_budget: true },
   // 停顿在单元处理后插入，时间轴以实际PCM样本装配。
   voice: {
@@ -181,27 +181,30 @@ export const EPISODE_DEFAULTS = {
     engine: 'voicestudio',
     profile_id: 'a7d55d25',
     mode: 'semantic',
-    clause_gap: 0.30,
+    // 合成单元粒度:整句一单元(≤max_unit_chars 字);过长才按逗号打包
+    max_unit_chars: 40,
+    clause_gap: 0.18,
     speed: 0.9,
     guidance: 2.0,
     seed: 3,
     num_step: 32,
-    gap: 0.18,
+    gap: 0.12,
     tone: 'radio',
-    pause_threshold: 0.5,
-    pause_target: 0.30,
+    pause_threshold: 0.45,
+    pause_target: 0.25,
     pace: 0.85,
     sentence_overrides: [],
     pronunciation_overrides: [],
     unit_overrides: [],
-    group_gap_pad: 0.34,
-    min_sentence_gap: 0.45,
+    group_gap_pad: 0.20,
+    min_sentence_gap: 0.30,
     max_per_group: 3,
     isolate_quotes: true,
   },
   // 模式与图片预算独立于文稿段数，候选不能触发自动切换。
   visual: {
-    mode: 'hybrid',
+    // 2026-10-30 用户口径:一个作品 = 1 条品牌开场视频 + 多张图 -> 正文默认纯图(static),不再掺实拍段
+    mode: 'static',
     // ep033/ep034 定版:10 张正文摄影图 → 单镜停留 ≈5.8s,进对标账号A 4–8s 带。
     images: 10,
     min_image_count: 10,
@@ -251,7 +254,13 @@ export const EPISODE_DEFAULTS = {
     particles: true,
     particles_opacity: 0.38,
     bookplate: true,
-    bookplate_mode: 'vinyl',
+    // 固定开场**不在分集配置里**:它由 assets/brand/opening.json 统一规定(见 cli/lib/brand.mjs)。
+    // 分集要覆盖品牌开场,必须显式 brand_override: true,否则管线忽略并告警。
+    brand_override: false,
+    // 2026-10-29 起默认「书封卡」(3D 书封 + 书名/作者),与参考图对齐;vinyl 黑胶保留为可选
+    bookplate_mode: 'book3d',
+    // 开场钩子族:A 评价式 / B 假设式 / C 断言式;auto = 按集数 A→B→C 轮换(2026-10-29 用户裁决)
+    hook_family: 'auto',
     grain: 3,
     vignette: 'PI/9',
     intro_cover: true,

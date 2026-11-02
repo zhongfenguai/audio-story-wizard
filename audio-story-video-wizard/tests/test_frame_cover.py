@@ -41,11 +41,17 @@ class TestFrameCover(unittest.TestCase):
             self.assertEqual(record['frames']['horizontal']['at'],2.5)
             self.assertEqual(record['frames']['vertical']['crop'],{'x':0,'y':40,'w':180,'h':240})
             self.assertEqual(run_glm(['cover','--check'],p).returncode,0)
-            # 更改输入文稿，旧视频仍同名同尺寸也不能继续沿用封面。
+            # 2026-10-27 裁决：封面绑的是成片字节，不是文稿。改了 SCRIPT.md 但视频没重出，
+            # 像素一点没变，封面照旧成立（旧口径在这里判失效，正是今天误伤 5 集的那条）。
             (p/'SCRIPT.md').write_text('## 旁白\n### 正文\n换了一份文稿。\n')
+            self.assertEqual(run_glm(['cover','--check'],p).returncode,0)
+            # 真正该失效的是「成片被换掉」：换一段内容不同的视频，旧封面必须重出。
+            subprocess.run([FFMPEG,'-v','error','-y','-f','lavfi','-i','smptebars=size=180x320:rate=10',
+                            '-t','4','-c:v','libx264','-pix_fmt','yuv420p',str(p/'renders/preview.mp4')],
+                           check=True,capture_output=True)
             failed=run_glm(['cover','--check'],p)
             self.assertEqual(failed.returncode,1)
-            self.assertIn('已变化',failed.stdout+failed.stderr)
+            self.assertIn('成片已替换',failed.stdout+failed.stderr)
 
     def test_candidates_do_not_overwrite_selected_covers_and_stale_video_cannot_generate(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -57,7 +63,12 @@ class TestFrameCover(unittest.TestCase):
             self.assertEqual(self.hashes(p),before)
             self.assertEqual(len(list((p/'review/cover-candidates').glob('*/*/thumb_vertical.jpg'))),2)
             self.assertEqual(len(list((p/'review/cover-candidates').glob('*/*/thumb_horizontal.jpg'))),2)
+            # 改文稿不再作废封面（封面只认成片字节）；换掉成片才必须重出，且不得覆盖已选封面。
             (p/'SCRIPT.md').write_text('## 旁白\n### 新稿\n新的内容。\n')
+            self.assertEqual(run_glm(['cover','--at','1'],p).returncode,0)
+            subprocess.run([FFMPEG,'-v','error','-y','-f','lavfi','-i','smptebars=size=180x320:rate=10',
+                            '-t','4','-c:v','libx264','-pix_fmt','yuv420p',str(p/'renders/preview.mp4')],
+                           check=True,capture_output=True)
             self.assertNotEqual(run_glm(['cover','--at','1'],p).returncode,0)
             self.assertEqual(self.hashes(p),before)
 
