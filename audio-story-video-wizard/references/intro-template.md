@@ -15,8 +15,8 @@
 - 报名段由旁白锚定（`leadS = 栏目语 cue`），不整体平移；`intro_lead_s` 仅在旁白**无报名段**的裸开场形态下当无声栏目卡时长（当前脚本不触发）。
 - **固定开场 = 品牌资产，不在分集配置里**：唯一真源是 `assets/brand/opening.json`（`clip` / `in` / `out` / `crop`），由 `cli/lib/brand.mjs` 读取，`glm assemble` 只认它。改这一个文件 = 改所有集。
 - 分集想覆盖品牌开场，必须显式写 `visual.brand_override: true`；否则 episode.yaml 里的 `intro_clip` 会被**忽略并告警**（`本集写了 intro_clip=…，但品牌开场由 … 统一规定 —— 已忽略`）。
-- 当前品牌开场：`jiangnan/江南开场-循环-7.4s.mp4`，窗口 0–7.4s。
-  做法：源片第 4 个镜头（9.1–12.1s，竹叶+雨滴+青瓦）取 3s → 复制 3 段、段间 0.8s 交叉溶解 → 7.4s **单镜头连续**（不慢放、无硬切）。开场（钩子+报名，≤5.5s）全程落在这一条上。
+- 当前品牌开场（2026-11-03 用户裁定全面切换）：`jiangnan/opening-1080x1920.mp4`，窗口 0–7.1s。
+  来源 douyin:<video_id> 登录态 1080 档，**单镜连续整条直用**（无循环、无叠化），画面为屋内茶席望雨中庭院+油纸伞。品牌素材在成片里实取约 4.8s（铺垫+栏目语+停留，由旁白 cue 锚定），余量约 2.3s。旧循环版（源片第 4 镜 3 段+0.8s 叠化）已退役，改造方法留档在 POOL.md。
 - 素材来源与改造命令记录在该包台账 [pool/jiangnan/POOL.md](../assets/pool/jiangnan/POOL.md)；换素材只改 `assets/brand/opening.json`，不改任何分集。
 - `montage_s: auto`；设 0 关闭开场。
 - 底部字幕抑制窗 = 栏目语 cue 起点 → 书名 cue 结束 +0.3s（`subtitleSuppressWindows`）；机检校验书名 cue 落在识别段窗口内。
@@ -25,6 +25,41 @@
 - 每刀 **0.10 秒硬切**（30fps = 3 帧整）、`flash_xfade_s: 0`、`flash_black_s: 0.2`；识别段 `flash_hold_s: 1.8`，其中 `intro_card_fade_s: 1.05` 从黑缓升。
 - **快闪音效 = 连续棘轮「慢90」**（`candidates/mixkit-1434-ratchet90.wav`，90ms 网格 ≈11 次/秒，`cover_volume 0.6`）。对标账号A原片是 ~1.6s 的「起转→减速→刹停」连拍；用户人耳终选匀速慢网格（有意偏离，记录在 `assets/sfx/LICENSE.md`）。逐刀 tick / 落地 card 随旧三声部范式退役；书名落点不再靠 BGM 顶起（2026-10-26 起默认 0）。
 - **BGM 从 0s 铺满仪式段**：混音链对每条 BGM 段先做头部静音切除（曲库轨可能自带 2~3s 静音头），快闪/识别段的 ritual 提升默认关闭（2026-10-26 用户裁决：BGM 全程平稳）；旧集显式非零时才生成包络。
+
+## drop 范式：8+1 减速 + 水墨落版（2026-11-03 对齐对标账号A）
+
+`visual.intro_style: drop` 是**可选开场范式**；不写 = `classic`，旧集行为不变。
+
+- **8 张别人的书**（`assets/bookplates/`，`flash_covers: 8`）+ **本集书单独落版**；本集书不进轮盘。
+- 每张时长走 `visual.flash_slots` 数组，默认 `0.13/0.13/0.13/0.17/0.17/0.16/0.20/0.24`（减速）；`flash_black_s` 固定 0，硬切无黑场。
+- 栏目语「今天分享的是」**压在轮盘上**（`flashAt = leadS`，不单独出栏目卡）；`intro_card_linger_s`/`intro_word_s`/`intro_card_fade_s` 在 drop 模式不参与。
+- 落版用**两段式毛刷水墨**（2026-11-03 定稿，取代同日早先的单段溅墨与 11-02 的 gl_WaterDrop xfade）：白毛刷先**擦除**旧封面成黑（`flash_land_s`）→ **黑场**（`flash_land_delay`）出书名胶囊 —— 对标账号A"黑底先出书名"→ 同一刀刷子再扫过，本集书封**从墨迹缝隙里浮现**（再一个 `flash_land_s`）。matte 资产与封面无关（`assets/ink/brush-sweep.mp4`，Pixabay 23325 竖切，推导链见该目录 README）。停住音（`sfx.card`）打在浮现完成刻，胶囊淡入打在黑场起点。merge 全程在 gbrp 全范围做，yuv420p limited 白(235) 会留 8% 鬼影。
+- 识别段 `flash_hold_s` 要覆盖书名念白；ep043 实测 2.7s（书名 cue 6.6–7.3s、落版起点 4.67s）。`glm check` 的「书名念白没压在识别段」会提示。
+- 音效：`sfx.cover: null` + `cover_mode: per-slot` + `sfx.tick: camera-click-1434.mp3`（逐刀咔哒）+ `sfx.card: landing-water.wav`（落版水滴/水花）。
+- C5：`classic→drop` 被视为**范式切换**，首条 drop 集自动建立新基线（`packagingDiffWithPrevious` 检测 `intro_style` 变化后跳过比对）；之后 drop 集之间照常锁死。
+
+示例（ep043 测试集实测）：
+
+```yaml
+visual:
+  intro_style: drop
+  flash_covers: 8
+  flash_slots: [0.13, 0.13, 0.13, 0.17, 0.17, 0.16, 0.20, 0.24]
+  flash_black_s: 0
+  intro_card_fade_s: 0
+  intro_card_linger_s: 0
+  flash_hold_s: 2.7
+  flash_land_s: 0.40
+  flash_land_delay: 0.12
+audio:
+  sfx:
+    cover: null
+    cover_mode: per-slot
+    tick: camera-click-1434.mp3
+    tick_volume: 0.8
+    card: landing-water.wav
+    card_volume: 1.0
+```
 
 ## 灵活快闪时机（`visual.intro_flash`）
 

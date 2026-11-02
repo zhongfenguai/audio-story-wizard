@@ -108,19 +108,39 @@ export function pickForEpisode({ pack, need, ledgerText = '', episode = '', kind
   }
   const picked = enforcePeopleQuota({
     picked: chooseFromPool({ fresh, reused, need, hueOf, maxSpread, fixedHues }),
-    eligible, peopleOf, minPeople,
+    // 必须传**带 reusedIn 的**两部分，不能传原始 eligible：
+    //  ① quota 注入的复用图要能被 `cmdPool` 的复用警告认出来（raw eligible 没有 reusedIn）；
+    //  ② 候选顺序按「新鲜 → 最久未用」排，避免每集都从池头抓同一批人物图。
+    eligible: [...fresh, ...reused], peopleOf, minPeople,
   });
   return {
     picked,
     poolSize: entries.length,
     freshCount: fresh.length,
     reusedCount: reused.length,
+    // 人物配额是静图取料的硬瓶颈：新鲜人物图不够 minPeople 时，本集必然复用旧图。
+    freshPeopleCount: typeof peopleOf === 'function'
+      ? fresh.filter((e) => (Number(peopleOf(e)) || 0) >= 1).length
+      : 0,
     outOfWindow: dropped,
     tooShort: inWindow.length - eligible.length,
     shortfall: Math.max(0, need - picked.length),
     missingLedger,
     files,
   };
+}
+
+/** 复用素材的「最久未用」排序：上次用的集数早 → 复用次数少 → 文件名。 */
+function reusedPreference(a, b) {
+  const lastUsed = (entry) => {
+    const eps = Array.isArray(entry.reusedIn) ? entry.reusedIn : [];
+    const nums = eps.map((ep) => Number(String(ep).replace(/^ep/i, ''))).filter(Number.isFinite);
+    return nums.length ? Math.max(...nums) : Number.POSITIVE_INFINITY;
+  };
+  return lastUsed(a) - lastUsed(b)
+    || (Array.isArray(a.reusedIn) ? a.reusedIn.length : 0)
+      - (Array.isArray(b.reusedIn) ? b.reusedIn.length : 0)
+    || String(a.file).localeCompare(String(b.file));
 }
 
 /**
@@ -160,7 +180,8 @@ export function chooseFromPool({ fresh = [], reused = [], need = 0, hueOf, maxSp
   }
   const picked = fresh.slice(0, need);
   const shortfall = Math.max(0, need - picked.length);
-  if (shortfall) picked.push(...reused.slice(0, shortfall));
+  // reused 兜底也不能按池子文件名顺序抓：那会永远抓同一批池头旧图（ep041/042 撞图实案）。
+  if (shortfall) picked.push(...[...reused].sort(reusedPreference).slice(0, shortfall));
   return picked;
 }
 
@@ -261,7 +282,13 @@ export function peopleIndex(root = POOL_ROOT) {
  * 人物配额执行（纯函数）—— 从已选集合出发,用同窗口合格池里的人物素材**原位替换**尾部非人物项,
  * 直到配额满足或无人选。替换保持 picked 顺序（picked 顺序即成片出场顺序）。
  *
+ * 候选顺序(2026-11-02 修):**新鲜图优先 → 最久未用 → 复用次数少 → 文件名**。
+ * 旧实现直接按池子文件名顺序取,而 `eligible` 里混着已被别的集用过的图 ——
+ * 人物图快用完时,每集都会抓同一批池头图(ep041/042 实案:n06_13/n08_13/n09_34 连续撞图),
+ * 且注入项来自原始 eligible、没有 `reusedIn`,上层复用警告完全看不见。
+ *
  * @param {{picked: Array, eligible: Array, peopleOf?: (entry) => number, minPeople?: number}} o
+ *   eligible 应带 `reusedIn`：`null` = 新鲜，非空数组 = 已在这些集用过。
  */
 export function enforcePeopleQuota({ picked = [], eligible = [], peopleOf, minPeople = 0 }) {
   if (typeof peopleOf !== 'function' || !(minPeople > 0)) return picked;
@@ -270,7 +297,13 @@ export function enforcePeopleQuota({ picked = [], eligible = [], peopleOf, minPe
   const chosen = new Set(result);
   let have = result.filter(hasPeople).length;
   if (have >= minPeople) return result;
-  const candidates = eligible.filter((e) => hasPeople(e) && !chosen.has(e));
+
+  // 新鲜(null)在前；未知(undefined，直接调用方传原始条目)排最后，不假装新鲜。
+  const freshness = (entry) => (entry.reusedIn === null ? 0 : 1);
+  const candidates = eligible
+    .filter((e) => hasPeople(e) && !chosen.has(e))
+    .sort((a, b) => freshness(a) - freshness(b) || reusedPreference(a, b));
+
   // 从尾往前换：chooseFromPool 的头部是色域滑窗的最优解,牺牲尾部最少伤整集观感。
   for (let i = result.length - 1; i >= 0 && have < minPeople && candidates.length; i -= 1) {
     if (hasPeople(result[i])) continue;

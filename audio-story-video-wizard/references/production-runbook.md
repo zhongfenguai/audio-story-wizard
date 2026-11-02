@@ -8,7 +8,7 @@
 
 **作品构成（2026-10-30 口径）**：1 条品牌开场视频 + 多张图。正文默认 `visual.mode: static`（纯图，10 张起）；`hybrid` 会额外掺 1 段实拍——只有明确需要时才开，否则会出现"第二条视频"。
 
-**开场画面来自品牌资产**：`assets/brand/opening.json` 是唯一真源（`clip`/`in`/`out`/`crop`），由 `cli/lib/brand.mjs` 读取，`glm assemble` 只认它；分集要覆盖必须显式 `visual.brand_override: true`，否则忽略并告警。当前品牌开场是 `jiangnan/江南开场-循环-7.4s.mp4`（第 4 镜循环 3 段 + 0.8s 叠化，单镜头连续），换素材只改这一个文件。
+**开场画面来自品牌资产**：`assets/brand/opening.json` 是唯一真源（`clip`/`in`/`out`/`crop`），由 `cli/lib/brand.mjs` 读取，`glm assemble` 只认它；分集要覆盖必须显式 `visual.brand_override: true`，否则忽略并告警。当前品牌开场（2026-11-03 用户裁定全面切换）是 `jiangnan/opening-1080x1920.mp4`（7.07s 单镜连续整条直用，无循环无叠化），换素材只改这一个文件。
 
 完成前需要文稿门 `glm script --check`、成片门 `glm check`（含 C1–C6 对标账号A对照判据）、关键帧检查和完整试听。响度、峰值、静止比例与字幕同步都看成片实测；`glm check` 不替代文稿自检。
 

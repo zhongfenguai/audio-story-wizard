@@ -574,6 +574,10 @@ export function validateScript(script, episode, budget) {
       warnings.push('报名段出现作者名 —— 对标账号A两句开场实测都只念书名不念作者,删掉「X的」');
     }
 
+    // 首句兜底:节拍1 的前置钩子。2026-11-02 补上缺失定义 ——
+    // 此前只有 voiceHook 引用它,validateScript 一跑到声口层就 ReferenceError。
+    const firstBeatSentences = splitNarrationSentences(
+      String(script.beats[0]?.text || '').replace(/「[^」]*」/g, '。'));
     const hookSentence = bookLabelHookSentence(script, episode);
     const hookChars = cjkCount(hookSentence);
     if (hookChars > 20) {

@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chooseFromPool, listPool, pickForEpisode, poolColorCache, poolDir } from '../cli/lib/pool.mjs';
+import { chooseFromPool, enforcePeopleQuota, listPool, pickForEpisode, poolColorCache, poolDir } from '../cli/lib/pool.mjs';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -37,6 +37,9 @@ console.log('chooseFromPool:');
   check('够用时只取 fresh', JSON.stringify(chooseFromPool({ fresh, reused, need: 2 }).map((p) => p.file)) === '["f1","f2"]');
   check('不够才退 reused', JSON.stringify(chooseFromPool({ fresh, reused, need: 3 }).map((p) => p.file)) === '["f1","f2","r1"]');
   check('need=0 取空', chooseFromPool({ fresh, reused, need: 0 }).length === 0);
+  const aged = [{ file: 'r_late.jpg', reusedIn: ['ep010'] }, { file: 'r_early.jpg', reusedIn: ['ep003'] }];
+  check('reused 兜底按最久未用取（不许按池子文件名抓池头）',
+    chooseFromPool({ fresh: [], reused: aged, need: 1 })[0]?.file === 'r_early.jpg');
   const colors = [
     { file: 'fresh_a', hue: 176 }, { file: 'fresh_b', hue: 186 },
   ];
@@ -49,6 +52,89 @@ console.log('chooseFromPool:');
   const refill = chooseFromPool({ fresh: [old[0]], reused: [old[1]], need: 1,
     hueOf: (entry) => entry.hue, maxSpread: 25, fixedHues: [186] });
   check('补料必须兼容本集已有素材色相', refill[0]?.file === 'old_teal');
+}
+
+/* ---------- 1b. enforcePeopleQuota（2026-11-02 撞图实案） ---------- */
+console.log('enforcePeopleQuota:');
+{
+  const entry = (file, people, reusedIn) => ({ file, people, reusedIn });
+  const peopleOf = (e) => e.people;
+
+  // picked 里没有人物图；候选同时有 fresh 人物和池头 reused 人物
+  const mixed = [
+    entry('a_reused_p.jpg', 1, ['ep001']),
+    entry('b_fresh_np.jpg', 0, null),
+    entry('c_fresh_np.jpg', 0, null),
+    entry('d_fresh_p.jpg', 1, null),
+  ];
+  const freshPick = enforcePeopleQuota({
+    picked: [mixed[1], mixed[2]], eligible: mixed, peopleOf, minPeople: 1,
+  });
+  check('quota 候选新鲜优先（不被池头复用图截胡）',
+    freshPick.some((e) => e.file === 'd_fresh_p.jpg') && !freshPick.some((e) => e.file === 'a_reused_p.jpg'),
+    JSON.stringify(freshPick.map((e) => e.file)));
+
+  // 没有新鲜人物图时，按最久未用取；且注入项必须保留 reusedIn
+  const onlyReused = [
+    entry('old_a_p.jpg', 1, ['ep001']),
+    entry('old_b_p.jpg', 1, ['ep010']),
+    entry('x_np.jpg', 0, null),
+    entry('y_np.jpg', 0, null),
+  ];
+  const reusedPick = enforcePeopleQuota({
+    picked: [onlyReused[2], onlyReused[3]], eligible: onlyReused, peopleOf, minPeople: 1,
+  });
+  check('没有新鲜人物图时按「最久未用」取（ep001 先于 ep010）',
+    reusedPick.some((e) => e.file === 'old_a_p.jpg') && !reusedPick.some((e) => e.file === 'old_b_p.jpg'),
+    JSON.stringify(reusedPick.map((e) => e.file)));
+  check('注入的复用人像保留 reusedIn（上层才报得出复用）',
+    reusedPick.find((e) => e.file === 'old_a_p.jpg')?.reusedIn?.join(',') === 'ep001',
+    JSON.stringify(reusedPick.find((e) => e.file === 'old_a_p.jpg')));
+  check('minPeople=0 原样返回',
+    enforcePeopleQuota({ picked: [onlyReused[2]], eligible: onlyReused, peopleOf, minPeople: 0 }).length === 1);
+}
+
+/* ---------- 1c. pickForEpisode 的人物配额接线 ---------- */
+console.log('pickForEpisode 的人物配额:');
+{
+  const dir = poolDir(TMP_PACK);
+  fs.mkdirSync(dir, { recursive: true });
+  const files = ['a_used_p.jpg', 'b_fresh_np.jpg', 'c_fresh_np.jpg', 'd_fresh_np.jpg', 'e_fresh_p.jpg'];
+  for (const f of files) fs.writeFileSync(path.join(dir, f), 'x');
+  fs.writeFileSync(path.join(dir, 'POOL.md'), [
+    '| 文件 | 源 id | 分辨率 | 时长 | 直链 | 页面 | 入库集 |',
+    '|---|---|---|---|---|---|---|',
+    ...files.map((f, i) => `| ${f} | 8${i}01 | 1080x1440 | 0s | sha256:x${i} | http://p | pool |`),
+    '',
+  ].join('\n'));
+  const ledger = '| 文件 | 源 id | 分辨率 | 时长 | 直链 | 页面 | 入库集 |\n|---|---|---|---|---|---|---|\n'
+    + '| a_used_p.jpg | 8001 | 1080x1440 | 0s | sha256:x0 | http://p | ep001 |\n';
+  const people = { 'a_used_p.jpg': 1, 'e_fresh_p.jpg': 1 };
+  const peopleOf = (e) => people[e.file] ?? 0;
+
+  const freshPick = pickForEpisode({
+    pack: TMP_PACK, need: 3, ledgerText: ledger, episode: 'ep041', kind: 'image', peopleOf, minPeople: 1,
+  });
+  check('pickForEpisode 在新鲜人物图够用时不会注入复用图',
+    freshPick.picked.some((e) => e.file === 'e_fresh_p.jpg')
+      && !freshPick.picked.some((e) => e.file === 'a_used_p.jpg'),
+    JSON.stringify(freshPick.picked.map((e) => e.file)));
+  check('报出新鲜人物图库存（供 cmdPool 提前警告）', freshPick.freshPeopleCount === 1,
+    `freshPeopleCount=${freshPick.freshPeopleCount}`);
+
+  const forced = pickForEpisode({
+    pack: TMP_PACK, need: 3, ledgerText: ledger, episode: 'ep041', kind: 'image',
+    peopleOf: (e) => (e.file === 'a_used_p.jpg' ? 1 : 0), minPeople: 1,
+  });
+  const injected = forced.picked.find((e) => e.file === 'a_used_p.jpg');
+  check('新鲜人物图不够时才注入复用图', Boolean(injected),
+    JSON.stringify(forced.picked.map((e) => e.file)));
+  check('注入项带 reusedIn，cmdPool 的复用警告能命中',
+    injected?.reusedIn?.join(',') === 'ep001', JSON.stringify(injected));
+  check('没有新鲜人物图时库存报 0', forced.freshPeopleCount === 0,
+    `freshPeopleCount=${forced.freshPeopleCount}`);
+
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /* ---------- 2/3. pickForEpisode + colorOk（真池目录 + 临时台账） ---------- */

@@ -107,11 +107,12 @@ export function parseLedger(text) {
 
 /**
  * @param {Array} clips  [{name,width,height,fps}] —— 调用方用 probe() 填
+ * @param {Array} [images] [{name}] —— 本集静图；只做跨集复用体检（高度/帧率/段数判据不适用于静图）
  * @param {string} ledgerText 全局台账正文
  * @param {string} episode 本集集数（如 ep010）
  * @param {Array} sourceRecords 内容指纹已经验真的本集来源记录
  */
-export function auditAssets({ clips, ledgerText = '', episode = '', minHeight = MIN_CLIP_HEIGHT, minCount = MIN_CLIP_COUNT, sourceRecords = [] }) {
+export function auditAssets({ clips, images = [], ledgerText = '', episode = '', minHeight = MIN_CLIP_HEIGHT, minCount = MIN_CLIP_COUNT, sourceRecords = [] }) {
   const errors = [];
   const warnings = [];
   const rows = parseLedger(ledgerText);
@@ -168,27 +169,51 @@ export function auditAssets({ clips, ledgerText = '', episode = '', minHeight = 
   // 依据：官方同质化定义要「长期 + 高度重合 + 未形成独立新作品」**三要件同时成立**
   // （douyin-autopublish/合规调研-多账号与自动化.md:99-105）。我们每集不同书 / 文案 /
   // 独立叙事 ⇒ ③ 天然不成立，单条复用只影响观感。**真红线 = 两个号共用素材源**，不在本条。
-  const idHere = new Map();
-  for (const c of clips) {
-    for (const r of byFile.get(c.name) || []) {
-      if (!idHere.has(r.id)) idHere.set(r.id, []);
-      idHere.get(r.id).push(r.episode || '(未填)');
+  const idsOf = (items) => {
+    const idHere = new Map();
+    for (const item of items) {
+      for (const r of byFile.get(item.name) || []) {
+        if (!idHere.has(r.id)) idHere.set(r.id, []);
+        idHere.get(r.id).push(r.episode || '(未填)');
+      }
     }
-  }
-  const reused = [];
-  for (const [id, eps] of idHere) {
-    // 排除 `pool`：那是「还在池子里、没被任何集取用」的伪集数，**不算别的集**。
-    //（池子素材被取用时全局台账写的是 epNNN；这条是防御 —— 防止将来把池子行并进
-    //  全局台账时，把「来自池子」误报成「跨集重复」。）
-    const others = [...new Set(eps.filter((e) => e && e !== episode && e !== 'pool'))];
-    if (others.length) reused.push(`${id}→${others.join('/')}`);
+    return idHere;
+  };
+  // 排除 `pool`：那是「还在池子里、没被任何集取用」的伪集数，**不算别的集**。
+  //（池子素材被取用时全局台账写的是 epNNN；这条是防御 —— 防止将来把池子行并进
+  //  全局台账时，把「来自池子」误报成「跨集重复」。）
+  const reusedOf = (idHere) => [...idHere]
+    .map(([id, eps]) => ({ id, others: [...new Set(eps.filter((e) => e && e !== episode && e !== 'pool'))] }))
+    .filter((row) => row.others.length);
+
+  const clipIds = idsOf(clips);
+  for (const [id, eps] of clipIds) {
     if (eps.length > 1 && eps.every((e) => e === episode)) {
       errors.push(`台账里源 id ${id} 在本集出现 ${eps.length} 次 —— 「每个素材全片只用一次」是 2026-10-08 定的`);
     }
   }
+  const reused = reusedOf(clipIds);
   if (reused.length) {
-    warnings.push(`${reused.length} 段素材与其他集数重复（${reused.slice(0, 3).join('、')}）`
+    warnings.push(`${reused.length} 段素材与其他集数重复（${reused.slice(0, 3).map((r) => `${r.id}→${r.others.join('/')}`).join('、')}）`
       + ` —— 同一条素材跨集出现会降低画面辨识度（不是合规红线）；但两个号不能共用素材源`);
+  }
+
+  // 静图跨集复用单独报（2026-11-02）：以前 auditAssets 只吃 clips，图片撞图完全静默。
+  // 静图占满整屏、单张停留 5~7s，撞图比视频更显眼；连续集复用尤其伤辨识度。
+  const reusedImages = reusedOf(idsOf(images));
+  if (reusedImages.length) {
+    const recent = reusedImages.filter((row) => row.others.some((ep) => {
+      const n = epNum(ep);
+      return Number.isFinite(n) && Number.isFinite(en) && n < en && en - n <= 3;
+    }));
+    warnings.push(`${reusedImages.length} 张摄影图与其他集数重复（${reusedImages.slice(0, 3)
+      .map((r) => `${r.id}→${r.others.join('/')}`).join('、')}）`
+      + ` —— 静图重复比视频更显眼；扩池或换图（不是合规红线）`);
+    if (recent.length) {
+      warnings.push(`其中 ${recent.length} 张在最近 3 集内刚用过（${recent.slice(0, 3)
+        .map((r) => `${r.id}→${r.others.join('/')}`).join('、')}）`
+        + ` —— 连续集撞图，优先换掉；glm pool 应优先取 fresh 静图`);
+    }
   }
   if (notLedgered.length) {
     // 🔴 ep010 起这是**阻塞项**，不是提醒：不补台账 ≠ 少一条提示，

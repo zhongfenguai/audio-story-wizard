@@ -42,6 +42,7 @@ visual:
   max_spread: 170              # 绿蓝双色窗的集内最大色相跨度（旧青绿 [150,190] 用 25）。
   min_people: 3                # C6b 人物配额；判据读池级 PEOPLE.json，姿态/正脸仍是人工关。
   intro_card_fade_s: 1.05      # 识别段"水墨浮现"淡入（对标账号A逐帧实测 ~1.1s 从黑缓升;0 = 瞬时停住）。
+  intro_style: classic         # classic=12 刀匀速 + 黑场 + 淡入;drop=8+1 减速 + 水墨落版（2026-11-03 对齐对标账号A）。
   material_source: pool        # 优先从本地素材池（pool）取料；缺口按需补齐时用 material_source: quark。
   motif_pack: river            # 视频包（glm visual 取视频用；不决定色域）。
   image_pack: example_pack            # 图片包（glm visual 取摄影图用；缺省 example_pack）。
@@ -72,17 +73,25 @@ visual:
   hook_text: []                # 旧钩子白字；报名先行范式不画，留空即可。
   hook_hold_s: null            # 自动取第一句实测时长；旧钩子白字才用。
   flash_slot_s: 0.10           # 12 本快闪，每刀 0.10s（30fps = 3 帧整，无取整损耗）。
-  flash_covers: 12             # 快闪书封本数（上限 16；末张必须是本集书）。
+  flash_covers: 12             # classic:快闪总本数（末张必须是本集书）。drop:别人的书本数（默认 8，本集书单独落版）。
   flash_xfade_s: 0             # 快闪硬切，不做交叉溶解。
-  flash_black_s: 0.2           # 快闪末 → 识别段之间的黑场。
-  flash_hold_s: 1.8            # 识别段：本集书封停住（含 1.05s 水墨淡入）→ 钩子 ≈4.7s。
+  flash_black_s: 0.2           # 快闪末 → 识别段之间的黑场（drop 模式固定 0，改由水墨 matte 衔接）。
+  flash_hold_s: 1.8            # 识别段：本集书封停住（classic 含 1.05s 淡入）。drop 模式要覆盖书名念白，ep043 实测 2.7。
+  flash_slots: null            # drop 模式每张别人的书时长；null=0.13/0.13/0.13/0.17/0.17/0.16/0.20/0.24。
+  flash_land_s: 0.40           # drop 两段式落版每段毛刷扫掠时长（秒）。
+  flash_land_delay: 0.12       # drop 落版中段黑场时长（秒），书名胶囊在黑场上亮起。
   grade: film-faded-warm
   particles: true
   particles_opacity: 0.38
   bookplate: true
   bookplate_mode: book3d          # 书封卡(2026-10-29 起默认);vinyl = 旧黑胶唱片卡
-  grain: 3
-  vignette: "PI/9"
+  grain: 3                     # 只作用正文；开场要颗粒写 intro_grain
+  vignette: "PI/9"             # 只作用正文；开场要暗角写 intro_vignette
+  # 开场调色与正文分开(2026-11-02)：auto = 品牌固定开场保真(none)，无品牌开场时继承 grade。
+  # 品牌实拍已经调过色，再套 film-faded-* 会抬黑压对比；要恢复旧观感写 film-faded-warm。
+  intro_grade: auto
+  intro_vignette: false        # 例如 "PI/12"
+  intro_grain: false           # 例如 3
   intro_cover: true
   intro_flash: after_hook      # 报名段结束后进快闪；false 显式关闭。
   watermark: true

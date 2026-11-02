@@ -496,6 +496,17 @@ export function gradeChain(name) {
   return [];
 }
 
+/**
+ * 母带统一提亮(2026-11-02 用户拍板):三档对比小样(原版 / gamma1.12 / gamma1.28)取**中档**,
+ * 以后每集都挂。只用 gamma 抬中间调 + 微抬饱和 —— 纯黑不动,画布上下黑边保持纯黑;
+ * 不能加 brightness 偏移(会把黑边抬成灰)。
+ * 挂在母带最后一级(colorNorm 之后)而不进 gradeChain,理由有三:
+ *   ① 开场 intro_grade=none 的保真口径不动 —— 品牌实拍不调色,但「提亮」是曝光不是调色;
+ *   ② 正文分段缓存不必整批重烤;
+ *   ③ 封面口径(cover.mjs 自己的 brightness=0.035)不受牵连。
+ */
+export const MASTER_LIFT = 'eq=gamma=1.12:saturation=1.02';
+
 // ------------------------------------------------------------------ ASS
 
 /**
@@ -990,6 +1001,8 @@ export function introLayout(root, episode, stem, opts = {}) {
   }
   cues = Array.isArray(cues) ? cues : [];
   const visual = episode.visual || {};
+  const introStyle = String(visual.intro_style || 'classic');
+  const dropMode = introStyle === 'drop';
   const slogan = String(visual.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
   const sloganCue = slogan ? cues.find((cue) => String(cue.zh || cue.text || '').includes(slogan)) || null : null;
   const bookName = episode.book?.name || '';
@@ -1016,7 +1029,7 @@ export function introLayout(root, episode, stem, opts = {}) {
   }
   // 2026-10-25 对齐对标账号A节奏:栏目语说完后栏目卡**多停 0.45s** 再进快闪(对标账号A:人声止于 1.1s,卡到 1.5s 才切) ——
   // 立刻闪会显得赶。停留量可配,intro_card_linger_s。
-  const cardLingerS = Math.max(0, Number(visual.intro_card_linger_s
+  const cardLingerS = dropMode ? 0 : Math.max(0, Number(visual.intro_card_linger_s
     ?? EPISODE_DEFAULTS.visual.intro_card_linger_s ?? 0.45));
   // 快闪本数可配(2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切;原 9 本/0.22s 是 ep005 时代口径,
   // 上限 16 = 对标账号A前 5s 最多切点数的两倍兜底)。
@@ -1029,31 +1042,59 @@ export function introLayout(root, episode, stem, opts = {}) {
   // 本集书封必须文件名含书名(否则无法确认是"本集"),不拿"末张"兜底,避免误判。
   const localBook = localCovers.find((f) => flashBookName && path.basename(f).includes(flashBookName)) || '';
   // 分集自带 ≥2 张 → 用它自己那套(存量语义不变);只带本集书封或干脆没有 → 用公共池 N-1 + 本集书封。
-  const covers = (localCovers.length > 1
-    ? localCovers
-    : (localBook ? [...commonCovers.slice(0, Math.max(1, flashCovers - 1)), localBook] : [])
-  ).slice(0, flashCovers);
   const fps = Math.max(1, Number(visual.fps ?? 30));
   const onGrid = (seconds) => seconds <= 0 ? 0 : Math.max(1, Math.round(seconds * fps)) / fps;
-  const slot = onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));
-  const xf = onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? EPISODE_DEFAULTS.visual.flash_xfade_s))));
-  const black = onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? EPISODE_DEFAULTS.visual.flash_black_s))));
-  const holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? EPISODE_DEFAULTS.visual.flash_hold_s));
+  // drop 模式(2026-11-02 对齐对标账号A蒙板落版):快闪 = N 张**别人的书**,本集书单独做落版;
+  // 每张时长走 flash_slots 数组(默认 8 刀减速),黑场/交叉溶解关闭。
+  const DROP_SLOTS = [0.13, 0.13, 0.13, 0.17, 0.17, 0.16, 0.20, 0.24];
+  let flashSlots = null;
+  let ownCover = '';
+  let covers;
+  if (dropMode) {
+    const nRaw = Number(visual.flash_covers ?? 8);
+    const n = Math.max(2, Math.min(12, Number.isFinite(nRaw) ? nRaw : 8));
+    const src = Array.isArray(visual.flash_slots) && visual.flash_slots.length ? visual.flash_slots : DROP_SLOTS;
+    ownCover = localBook;
+    covers = commonCovers.slice(0, n);
+    flashSlots = covers.map((_, i) => onGrid(Math.max(0.08, Number(src[i % src.length] ?? DROP_SLOTS[i % DROP_SLOTS.length]))));
+  } else {
+    covers = (localCovers.length > 1
+      ? localCovers
+      : (localBook ? [...commonCovers.slice(0, Math.max(1, flashCovers - 1)), localBook] : [])
+    ).slice(0, flashCovers);
+  }
+  const slot = dropMode ? (flashSlots && flashSlots[0] ? flashSlots[0] : onGrid(0.13))
+    : onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));
+  const xf = dropMode ? 0 : onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? EPISODE_DEFAULTS.visual.flash_xfade_s))));
+  const black = dropMode ? 0 : onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? EPISODE_DEFAULTS.visual.flash_black_s))));
+  let holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? EPISODE_DEFAULTS.visual.flash_hold_s));
   const clips = path.join(root, 'visual', 'clips');
   const hasBackdrop = ['ai', 'images'].some((dir) => listImages(path.join(root, 'visual', dir)).length)
     || (fs.existsSync(clips) && fs.readdirSync(clips).some((file) => /\.mp4$/i.test(file)));
   const wanted = Math.max(0, Number(visual.intro_word_s ?? 0));
-  const wordS = wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0;
+  const wordS = dropMode ? 0 : (wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0);
   const flashRaw = (flashCfg.enabled && covers.length > 1)
-    ? slot * covers.length - xf * (covers.length - 1) + black
+    ? (dropMode
+      ? flashSlots.reduce((a, b) => a + b, 0)
+      : slot * covers.length - xf * (covers.length - 1) + black)
     : 0;
+  // drop 模式:识别段要覆盖书名念白(对标账号A同构:书名念白压在识别段上),按 firstMention.end 自动撑到够。
+  if (dropMode && sloganCue && firstMention) {
+    const need = Number(firstMention.end || 0) - (leadS + flashRaw) + 0.1;
+    if (Number.isFinite(need)) holdTarget = Math.max(holdTarget, need);
+  }
   const flashS = flashRaw > 0 ? flashRaw + holdTarget : 0;
-  const headS = (sloganCue || ritual) ? leadS + sloganS + cardLingerS + wordS + flashS : 0;
-  const flashAt = flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at
-    : leadS + sloganS + cardLingerS + wordS;
+  // drop 模式:栏目语直接压在轮盘上(不单独出一张栏目卡),flashAt = leadS;headS 不再加 slogan/card/word。
+  const sloganMerged = Boolean(dropMode && sloganCue);
+  const headS = dropMode
+    ? (sloganCue ? leadS + flashS : 0)
+    : ((sloganCue || ritual) ? leadS + sloganS + cardLingerS + wordS + flashS : 0);
+  const flashAt = sloganMerged ? leadS
+    : (flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at
+      : leadS + sloganS + cardLingerS + wordS);
   return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue),
     covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS, flashAt, hasFlash: flashS > 0 && covers.length > 1,
-    ritual, cardLingerS };
+    ritual, cardLingerS, introStyle, dropMode, ownCover, flashSlots, sloganMerged };
 }
 
 /** 计算实际开场与书名卡进场；短片关闭开场时书名卡从零时刻淡入。 */
@@ -1073,7 +1114,11 @@ export function introPresentation(root, episode, stem, duration = Infinity, opts
   const flashStart = Number(layout.flashAt ?? (layout.leadS + layout.sloganS + layout.wordS));
   const flashEnd = hasFlash ? flashStart + layout.flashRaw : 0;
   const bookCoverHoldEnd = hasFlash ? flashEnd + layout.holdTarget : 0;
-  const bookplateStart = active ? (hasFlash ? flashEnd : layout.headS) : 0;
+  // drop 两段式落版(2026-11-03):毛刷先擦除旧封面(landS),黑场一出书名卡才亮 —— 对标账号A"黑底先出书名"。
+  const landS = layout.dropMode
+    ? Math.max(0.2, Math.min(0.6, Number(episode.visual?.flash_land_s ?? EPISODE_DEFAULTS.visual.flash_land_s)))
+    : 0;
+  const bookplateStart = active ? (hasFlash ? flashEnd + landS : layout.headS) : 0;
   // 识别段书封停留 holdTarget 后,开场末帧再冻住 xfIn 秒做 xfade;这段(含溶解)画面仍是书封,
   // 发布封面只能用之后的正文素材帧,不能拿书封当封面。
   const introXfadeS = Math.max(0, Math.min(1.5,

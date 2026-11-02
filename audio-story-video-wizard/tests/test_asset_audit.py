@@ -388,7 +388,12 @@ class TestVisualGateCount(unittest.TestCase):
         r = _glm(['init', str(project), '--title', '闸门测试', '--duration', '54'], tmp)
         self.assertEqual(r.returncode, 0, r.stderr)
         yaml = project / 'episode.yaml'
-        yaml.write_text(yaml.read_text().replace('mode: hybrid', 'mode: video', 1))
+        # 模板默认值变过（hybrid → static），不能只替换 hybrid：没命中就留在 static，
+        # 段数闸门会按 0 段放行，这两条用例就失去意义。
+        text = yaml.read_text()
+        text = text.replace('visual:\n  mode: hybrid', 'visual:\n  mode: video')
+        text = text.replace('visual:\n  mode: static', 'visual:\n  mode: video')
+        yaml.write_text(text)
         # BRIEF 的判据在人类手里，dry-run 会先停在那儿 —— 逐段确认过去才打素材清点
         for stage, note in (('BRIEF', '选题已定'), ('BENCHMARKS', 'BRIEF 已确认')):
             _glm(['advance', '--to', stage, '--closing-status', '已确认', '--note', note], project)
@@ -497,6 +502,40 @@ class TestColorVerdict(unittest.TestCase):
     def test_dark_and_over_saturated_are_caught(self):
         self.assertFalse(self._v(170, value=0.12)['ok'], '暗到网格里认不出必须拦')
         self.assertFalse(self._v(170, sat=0.95)['ok'], '荧光饱和会盖过字幕')
+
+
+IMAGE_NAME = 'example_pack_full_n06_13.jpg'
+IMAGE_ROW = '| %s | xhs_1 | 1080x1440 | 0s | sha256:a | http://p | ep033 |' % IMAGE_NAME
+
+
+@unittest.skipUnless(NODE, '需要 node')
+class TestImageReuse(unittest.TestCase):
+    """静图也要跨集查重（2026-11-02，ep041/042 撞图实案）。
+
+    以前 `auditAssets` 只吃 clips：视频复用会 warn，图片复用完全静默，
+    连续三集用同一批人物图只能靠看成片发现。
+    """
+
+    def _audit(self, used_ep, episode='ep044'):
+        return audit([], IMAGE_ROW.replace('| ep033 |', '| %s |' % used_ep),
+                     episode=episode, images=[{'name': IMAGE_NAME}])
+
+    def test_cross_episode_image_reuse_warns(self):
+        out = self._audit('ep030')
+        self.assertTrue(any('摄影图' in w and '其他集数' in w for w in out['warnings']),
+                        out['warnings'])
+
+    def test_recent_image_reuse_calls_out_recency(self):
+        out = self._audit('ep043')
+        self.assertTrue(any('最近 3 集' in w for w in out['warnings']), out['warnings'])
+
+    def test_image_used_only_in_current_episode_is_clean(self):
+        out = self._audit('ep044')
+        self.assertFalse(any('摄影图' in w for w in out['warnings']), out['warnings'])
+
+    def test_fresh_image_is_clean(self):
+        out = audit([], '', episode='ep044', images=[{'name': IMAGE_NAME}])
+        self.assertFalse(any('摄影图' in w for w in out['warnings']), out['warnings'])
 
 
 @unittest.skipUnless(NODE, '需要 node')

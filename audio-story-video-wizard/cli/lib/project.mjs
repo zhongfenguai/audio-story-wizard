@@ -113,7 +113,8 @@ export const PACKAGING_KEYS = {
     'skin', 'size', 'canvas', 'content_ratio', 'motion', 'zoom', 'zoom_supersample',
     'dissolve_s', 'intro_dissolve_s', 'montage_s', 'intro_lead_s', 'intro_slogan', 'intro_slogan_s',
     'intro_word_s', 'intro_card_linger_s', 'intro_card_fade_s', 'flash_slot_s', 'flash_covers', 'flash_xfade_s',
-    'flash_black_s', 'grade', 'particles', 'particles_opacity',
+    'flash_black_s', 'intro_style', 'flash_slots', 'flash_land_s', 'flash_land_delay',
+    'grade', 'particles', 'particles_opacity',
     'bookplate', 'bookplate_mode', 'grain', 'vignette', 'intro_cover', 'intro_flash',
     'watermark', 'watermark_name', 'watermark_en', 'watermark_zh',
   ],
@@ -250,6 +251,10 @@ export const EPISODE_DEFAULTS = {
     flash_xfade_s: 0,
     flash_black_s: 0.2,
     flash_hold_s: 1.8,
+    intro_style: 'classic',      // classic=12 刀匀速;drop=8+1 减速 + 水墨落版
+    flash_slots: null,           // drop 模式每张别人的书时长;null=0.13/0.13/0.13/0.17/0.17/0.16/0.20/0.24
+    flash_land_s: 0.40,          // drop 两段式落版每段毛刷扫掠时长(秒)
+    flash_land_delay: 0.12,      // drop 落版中段黑场时长(秒),书名胶囊在黑场上亮起
     grade: 'film-faded-warm',
     particles: true,
     particles_opacity: 0.38,
@@ -263,6 +268,13 @@ export const EPISODE_DEFAULTS = {
     hook_family: 'auto',
     grain: 3,
     vignette: 'PI/9',
+    // 开场调色/质感与正文分开(2026-11-02 用户反馈「开场比原片暗」):
+    // 正文的 film-faded-* 是给静图做的「抬黑 + 压对比」,品牌实拍开场套上再叠亮度偏移
+    // 就是净压暗。'auto' = 品牌固定开场用 none,没有品牌开场时才继承正文 grade。
+    intro_grade: 'auto',
+    // 正文的 vignette/grain 不再作用开场;要开场也有质感,显式写 'PI/12' / 3。
+    intro_vignette: false,
+    intro_grain: false,
     intro_cover: true,
     intro_flash: 'after_hook',
     watermark: true,

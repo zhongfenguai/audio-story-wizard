@@ -353,5 +353,39 @@ const def = defaultEpisode('ep999', '标题占位');
   }
 }
 
+// ── 14. 开场保真 + 母带色彩标签(2026-11-02 立)─────────────────────────
+// ep043 实案:开场在 grade 后又叠 eq=brightness=-0.06,全片暗角再作用到开场,
+// 成片平均亮度 83 vs 原片 105(-21%)。钉住三件事,防止下次改画面时又叠回去:
+//   ① 开场默认不套正文 grade/暗角/颗粒;② 开场实拍不做 4.2x 超采样;
+//   ③ 母带必须 bt709/tv,且 VUI 三件套写实。
+{
+  const v = EPISODE_DEFAULTS.visual;
+  check('开场调色默认 auto(品牌实拍→none)', v.intro_grade === 'auto',
+    '开场又会继承正文的 film-faded-* ⇒ 品牌实拍被抬黑压对比');
+  check('开场默认不叠暗角/颗粒', v.intro_vignette === false && v.intro_grain === false,
+    '正文的 vignette/grain 会重新压到开场');
+  check('开场不再叠额外亮度偏移', !/eq=brightness=-0\.0[68]:saturation=0\.9[02]/.test(CLI),
+    '开场又出现 -0.06/-0.08 压暗');
+  check('实拍开场不做超采样', CLI.includes('introIsVideoSrc') && CLI.includes('cardIsVideoSrc'),
+    '开场/书名开窗又把 1080 源放大到 4536 宽');
+  check('母带输入归一到 bt709/tv',
+    CLI.includes('out_range=tv:in_color_matrix=auto:out_color_matrix=bt709'),
+    '母带会退回 pc/bt601');
+  check('母带 VUI 写实 primaries/transfer',
+    CLI.includes('colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv'),
+    'ffprobe 会再显示 unknown');
+  // 2026-11-02 用户拍板:母带最后一级统一提亮(三档小样取中)。两个分支(end_card 有无)
+  // 都必须过 MASTER_LIFT,值也钉死 —— 要改档位先过用户。
+  check('母带统一提亮挂在最后一级',
+    CLI.includes('${colorNorm},${MASTER_LIFT}[vout]'),
+    '母带又会退回未提亮的暗版');
+  check('提亮档位钉在 gamma=1.12(用户拍板的中档)',
+    MEDIA.includes("MASTER_LIFT = 'eq=gamma=1.12:saturation=1.02'"),
+    '档位被人动了 —— 要改先过用户');
+  check('模板暴露开场调色键',
+    fs.readFileSync(TEMPLATE, 'utf8').includes('intro_grade'),
+    '新集看不到这个开关');
+}
+
 console.log(failed ? `\n${failed} 项未过` : '\n全部通过');
 process.exit(failed ? 1 : 0);
