@@ -25,12 +25,14 @@ test('introPresentation: 仅当书封数 > 1 时计算快闪窗口，精准对�
       book: {name:'示例'},
       episode: 'ep099',
       visual: {
+        intro_style: 'classic',
         intro_slogan: '今天分享的是',
         intro_lead_s: 1.0,
         intro_slogan_s: 1.5,
         intro_word_s: 0.5,
         flash_slot_s: 0.22,
         flash_xfade_s: 0.06,
+        flash_black_s: 0.2,
       },
     };
 
@@ -150,10 +152,12 @@ episode: ep099
 title: 活着
 visual:
   canvas: 720x1280
+  intro_style: classic
   intro_slogan: 今天分享的是
   intro_slogan_s: auto
   flash_slot_s: 0.22
   flash_xfade_s: 0.06
+  flash_black_s: 0.2
 publish:
   cover_style: video-frame
 `);
@@ -218,10 +222,12 @@ episode: ep099
 title: 活着
 visual:
   canvas: 720x1280
+  intro_style: classic
   intro_slogan: 今天分享的是
   intro_slogan_s: auto
   flash_slot_s: 0.22
   flash_xfade_s: 0.06
+  flash_black_s: 0.2
   bookplate: true
 cover:
   hook: 他一生卖了十一次血，只有最后一次是为了自己

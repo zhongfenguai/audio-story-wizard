@@ -51,14 +51,14 @@ export const STATE_FILE = 'PROJECT_STATE.json';
 
 /** 调色板共用的统计与存量兼容阈值；具体色域由本集配置解析。 */
 export const COLOR_BASELINE = {
-  // 2026-10-26 账号基线切换:ep033/ep034 实测素材 = 绿 73% + 蓝,窗口 [70,240]。
+  // 2026-11-04 用户裁决：绿不是硬指标；窗口放宽到暖/绿/蓝 [20,240]。
   // 旧青绿 [150,190] 只保留在 faded-film-teal 皮肤预设里,供存量集回看。
-  hue: [70, 240],         // 色相窗口(HSV，°)：绿 70–160 + 蓝 160–240
+  hue: [20, 240],         // 色相窗口(HSV，°)：暖 20–60 + 绿 60–160 + 蓝 160–240
   min_value: 0.28,        // 明度下限(0~1) —— 低于此整体发黑
   sat: [0.10, 0.70],      // 饱和区间 —— 下限排除近灰，上限排除荧光
   value_floor: 0.08,      // 参与统计的像素明度下限(暗帧剔除)
   min_sat_for_hue: 0.10,  // 参与色相统计的像素饱和下限(近灰像素色相无意义)
-  max_spread: 170,        // 绿+蓝双色窗的最大跨度(°) —— ep033/034 与 C5 同口径
+  max_spread: 220,        // 暖绿蓝大窗的最大跨度(°)
   epoch_ep: 11,           // 基线生效集数：ep ≥ 11 阻塞，ep < 11 是存量(已出片不回改)只提醒
 };
 
@@ -113,7 +113,7 @@ export const PACKAGING_KEYS = {
     'skin', 'size', 'canvas', 'content_ratio', 'motion', 'zoom', 'zoom_supersample',
     'dissolve_s', 'intro_dissolve_s', 'montage_s', 'intro_lead_s', 'intro_slogan', 'intro_slogan_s',
     'intro_word_s', 'intro_card_linger_s', 'intro_card_fade_s', 'flash_slot_s', 'flash_covers', 'flash_xfade_s',
-    'flash_black_s', 'intro_style', 'flash_slots', 'flash_land_s', 'flash_land_delay',
+    'flash_black_s', 'intro_style', 'flash_slots', 'flash_land_s',
     'grade', 'particles', 'particles_opacity',
     'bookplate', 'bookplate_mode', 'grain', 'vignette', 'intro_cover', 'intro_flash',
     'watermark', 'watermark_name', 'watermark_en', 'watermark_zh',
@@ -212,8 +212,9 @@ export const EPISODE_DEFAULTS = {
     skin: 'faded-film-warm',
     color_palette: 'warm',
     // 对标账号A对齐(ep033/ep034):选料窗口 = 绿 70–160 + 蓝 160–240;C6 绿系闸独立按 [70,160] 判。
-    color_window: [70, 240],
-    max_spread: 170,
+    // 2026-11-04 用户裁决：绿不是硬指标；窗口放宽到暖/绿/蓝，干净治愈由逐图明度/饱和 + 人工验收把关。
+    color_window: [20, 240],
+    max_spread: 220,
     min_people: 3,
     // 识别段"水墨浮现"淡入(2026-10-26 对标账号A逐帧对齐:其黑场后书封 ~1.1s 缓升,字先亮画面后清)
     intro_card_fade_s: 1.05,
@@ -245,16 +246,16 @@ export const EPISODE_DEFAULTS = {
     intro_word_s: 0,
     hook_text: [],
     hook_hold_s: null,
-    // 2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切 + 0.2s 黑场 + 1.8s 识别段(水墨淡入 1.05s)。
+    // 2026-11-04 inkflow v3：全库统一开场（钩子 → 报名语 → 快闪 → 墨+书名字 → 书名卡 → 正文同镜）。
+    // classic/drop 只读兼容；新集默认 inkflow，分集不再有开场配置权。
     flash_slot_s: 0.10,
-    flash_covers: 12,
+    flash_covers: 11,
     flash_xfade_s: 0,
-    flash_black_s: 0.2,
+    flash_black_s: 0,
     flash_hold_s: 1.8,
-    intro_style: 'classic',      // classic=12 刀匀速;drop=8+1 减速 + 水墨落版
-    flash_slots: null,           // drop 模式每张别人的书时长;null=0.13/0.13/0.13/0.17/0.17/0.16/0.20/0.24
-    flash_land_s: 0.40,          // drop 两段式落版每段毛刷扫掠时长(秒)
-    flash_land_delay: 0.12,      // drop 落版中段黑场时长(秒),书名胶囊在黑场上亮起
+    intro_style: 'inkflow',      // inkflow=统一开场;classic/drop 仅存量兼容
+    flash_slots: null,           // drop 模式每张别人的书时长;inkflow 固定走 flash_slot_s
+    flash_land_s: 1.00,          // inkflow/drop 墨段时长(秒)
     grade: 'film-faded-warm',
     particles: true,
     particles_opacity: 0.38,
@@ -294,13 +295,18 @@ export const EPISODE_DEFAULTS = {
       // 片头音效默认关：riser 轰鸣会压在治愈系钢琴前奏和人声起音上(2026-10-23 ep033
       // 实案，0–2s 发闷发脏的根因)。要片头音效的集在 episode.yaml 显式配。
       intro: null,
-      // ep033/034 终选:连续棘轮「慢90」铺满快闪窗(90ms 网格 ≈11 次/秒);
-      // 逐刀 tick / 落地 card 随旧三声部范式退役；书名落点不再靠 BGM 顶起（2026-10-26 起默认 0）。
-      cover: 'candidates/mixkit-1434-ratchet90.wav',
+      // 2026-11-04 v3：快闪保留逐刀 camera tick（用户 AB：比连续马达好）；
+      // 墨散落点水滴默认关（用户判定“快闪结束那个特效声”难听的就是它）。
+      // 连续马达 synth-yixi-match 只作备选，不再进默认。
+      cover: null,
       cover_volume: 0.6,
-      tick: null,
-      tick_volume: 2.0,
+      cover_mode: 'per-slot',
+      cover_tail_s: 0,
+      cover_fade_out_s: 0.25,
+      tick: 'camera-click-1434.mp3',
+      tick_volume: 0.8,
       card: null,
+      card_volume: 1.0,
       volume: 0.7,
     },
     bgm: {
@@ -326,7 +332,9 @@ export const EPISODE_DEFAULTS = {
     // ep033/034 成片为中文单语(EN 轨只有 Style,无 Dialogue);双语需本集显式打开。
     bilingual: false,
     max_chars: 12,
-    max_lines: 2,
+    // 2026-11-03 用户裁决：全库统一**单行**字幕（单幕最多一行，超长按标点拆条）。
+    // 旧默认 2 行会让 13~24 字的整句单元两行硬塞；单行后这些句子走标点拆句，每条 ≤12 字。
+    max_lines: 1,
     progressive_char_s: 0.09,
     progressive_fade_ms: 90,
   },

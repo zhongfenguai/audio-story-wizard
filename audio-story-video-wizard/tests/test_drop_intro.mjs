@@ -27,6 +27,11 @@ function ep(style) {
   e.book = { name: '测试书', author: '测试作者' };
   e.visual.intro_slogan = '今天分享的是';
   e.visual.intro_style = style;
+  if (style === 'classic') {
+    e.visual.flash_covers = 12;
+    e.visual.flash_slot_s = 0.10;
+    e.visual.flash_black_s = 0.2;
+  }
   return e;
 }
 

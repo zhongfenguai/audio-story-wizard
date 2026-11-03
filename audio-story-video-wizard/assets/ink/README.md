@@ -1,40 +1,62 @@
-# 水墨落版资产（2026-11-03）
+# 水墨落版资产（2026-11-04 inkflow 定版）
 
-`intro_style: drop` 的本集书封落版 = **现成毛刷扫屏素材驱动的两段式 maskedmerge**
-（擦除 → 黑场出书名胶囊 → 浮现，对齐对标账号A"墨迹/毛刷状蒙板擦除 → 全黑 → 书卡从烟雾/墨迹
-蒙板缝隙里透出"的取证结构，见 `references/benchmark-notes.md`）。
+## inkflow（现役）
 
-## 文件
+- `ink-clouds.mp4` —— 1080×1440@30、2.0s、灰度：**水中翻墨**（黑水 + 白云团）。inkflow 用它做
+  **满幅云场**（左黑右白烟），`inkCloudFieldClip` 取窗口 + 尺寸归一；白烟=墨密度（不 negate），
+  `lut` floor 40/110 + `crgb2` brightness -0.10/contrast 1.05 + `maskedmerge`，
+  书名 0.34H，**无黑场**（只垫 20% 黑衬，不是全黑底）；`ink_transparent`/`ink_blackout_s` 已退役，代码不读取。
+  **这是“云从四周拨开”的来源**。
+- `ink-sweep.mp4` —— **inkflow 退役**（中央横向墨团，怎么调都容易变中间一团/圆洞）；
+  只留作 `review/inkflow-demo-2026-11-04/` 的 demo 与旧实现对照。
+- 落版块 = 正文第一镜（`seg_00`）；书名画在云场**上面**，逐字 alpha 0.10s/字。
 
-- `brush-sweep.mp4` —— 1080×1440@30、2.2s、灰度 yuv444p：**白毛刷斜向扫过黑底**，
-  覆盖率 24%→92%（干笔飞白留细缝）。落版唯一动效来源，与书封无关，全 drop 集共用。
+## 旧 drop v2（只读兼容，不再用于新集）
 
-## 来源与许可
+`intro_style: drop` 的本集书封落版 = **一层墨云涨落**：末张快闪封面 → 墨云涨起吞没
+（暗相：黑水白云翻涌）→ 云散、本集书封从墨里透出。没有擦除、没有黑场插段、没有第二段
+动画 —— 一团云一次涨落。逐帧对齐用户给的对标账号A参考《人生何处不清欢》2.27–3.35s 的
+墨云转场（书名在涨落完成后才浮现）。以下为 2026-11-03 的旧资产与踩坑记录。
 
-- 源素材：Pixabay 视频 `23325`（2560×1440@30、5.0s，monochrome liquid / brush wipe，
-  Pixabay Content License：免费商用、免署名、可修改）。
-- 取其 `2.4–4.6s` 段（覆盖率曲线最陡的一段）竖切 `crop=1080:1440:740:0`：
-  `ffmpeg -ss 2.4 -t 2.2 -i pixabay_23325.mp4 -vf "crop=1080:1440:740:0,format=gray" brush-sweep.mp4`
-- 检索/下载台账见会话临时目录；候选对比（22908 蓝墨 / 27797 烟墨 / 27806 水中翻墨 /
-  61190 / 142001 / 21536 彩墨均否决）记录于 2026-11-03 会话，非库内资产。
+## 文件（与书封无关，全 drop 集共用）
 
-## 管线侧链路（`cli/lib/commands.mjs` 的 `inkLandingMatte`）
+- `ink-clouds.mp4` —— 1080×1440@30、2.0s、灰度：**水中翻墨**（黑水 + 白云团）。
+  墨云层唯一的质感来源。
+
+## 来源与许可（Pixabay Content License：免费商用、免署名、可修改）
+
+- `ink-clouds.mp4` ← Pixabay 视频 `27806`（1920×1080@25、66.5s，monochrome liquid in
+  water）取 `46.0–48.0s`（水面最黑、白云最碎的段）竖切 `crop=810:1080:600:0` 后
+  `scale=1080:1440`。曾用 `8.0–10.0s`（单团大墨块，糊），逐段采样后换 `46s` 段。
+- 检索/下载台账在会话临时目录；候选对比（23325 毛刷扫屏 / 22908 蓝墨 / 27797 烟墨 /
+  61190 / 142001 / 21536 彩墨 / 42157 慢溅墨均未采用）记录于 2026-11-03 会话。
+- 曾入库的 `brush-sweep.mp4`（23325 毛刷）随两段式方案一起退役删除，推导链同上可复现。
+
+## 管线侧链路（`cli/lib/commands.mjs` 的 `inkCloudFieldClip` + inkflow 落版分支）
 
 ```sh
-blend 补帧压速(2.2s → flash_land_s, ~5.5x) → gblur 1.2
-→ colorlevels 窄窗硬化(0.42–0.50,近二值留软边)
-→ 白尾 tpad → 收尾 3 帧白场 fade 兜底(干笔飞白的细缝不给旧封面留星点)
+[末张快闪 A][正文第一镜 B]
+  xfade=transition=fade:duration=1.0:offset=0                # 书封→正文先叠化 1.0s
+0x303a46 黑衬 alpha=0.20                                      # 只压一层，不遮死
+[ink-clouds] 满幅云场 fps/scale/crop（不再 gblur）             # land_s=1.0s
+  crgb2 brightness=-0.10:contrast=1.05
+  clfloor = lut 0.55+40 → max 110 → ×1.05
+遮罩 = 钟形(rise 0.20D / hold 0.55D / cubic clear)
+[叠化+黑衬][crgb2][遮罩×clfloor] maskedmerge                   # 云从四周拨开
 ```
 
-两段式落版（`commands.mjs` 识别段 drop 分支）：
-
-```sh
-擦除 flash_land_s   = maskedmerge(旧封面, 黑, matte)   # 毛刷把旧封面刷成黑
-黑场 flash_land_delay = 纯黑,书名胶囊此刻淡入(media.mjs bookplateStart = flashEnd + land_s)
-浮现 flash_land_s   = maskedmerge(黑, 本集书封, matte)  # 同一刀刷子把新书封扫出来
-```
-
-- **为什么 merge 必须在 gbrp 全范围**：yuv420p limited-range 的白是 235，
-  maskedmerge 按原始值混合，末帧会留 ~8% 旧封面鬼影（2026-11-03 实测）。
-- **为什么不自构造动画**：先试过单枚溅墨 zoompan（`ink-splat-matte.png`,已删）——
-  形态对但墨势单薄；现成毛刷素材的笔触纹理与对标账号A取证一致，胜出。
+- **为什么只垫 20% 黑衬**：全黑衬会把书封完全遮死，云散时像“换了一帧”；20% 让旧书封
+  以极低对比度垫底，云层暗部仍是黑水，但不是一团厚灰雾（用户对 v14 的判词是“太重了”）。
+- **为什么用 `clfloor` 40/110**：把黑水抬到可见纹理、把白云压到 110 上限，云层跨度约
+  70 灰阶；不做这一步就是整屏灰幕。`crgb2` 再压亮度/提对比，让云色偏冷墨而不是脏灰。
+- **为什么 hold 0.55D**：云起 0.20D、保持 0.55D、最后 0.25D cubic 清墨；1.0s 内完成
+  一次涨落，与 1.0s 叠化同拍，不再出现“两段动画”。
+- **drop 旧分支**仍读 `inkFogClip`（同一素材，gblur 1.4 + 旧遮罩参数），只服务存量
+  `intro_style: drop`，新集不进入。
+- **书名胶囊**在 drop 模式的淡入从 0.4s 缩到 0.16s，标题与落点同一拍；classic 仍是 0.4s。
+- 历史方案（当日记录）：gl_WaterDrop shader（双层重影）→ 单枚溅墨 zoompan（墨势单薄）→
+  毛刷两段式（被否："两套动画"）→ 白雾 screen 叠化（雾是亮皮不是遮罩）→ 高 floor 墨云遮罩
+  （被否："太深太厚 / 不同步"）→ 本版黑衬 + 纹理遮罩 + 末端让位。
+- 🔴 踩坑记录：钟形密度源若用 `color=black` + `fade=t=in` 恒为黑（黑上 fade 无意义），
+  必须白源 + 显式表达式；`blend` 的 multiply 在 yuv 下会丢约 9% 峰值，遮罩要补增益，
+  否则白云永远到不了全遮（旧版 217–220 的平灰就是这么来的）。

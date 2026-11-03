@@ -337,7 +337,7 @@ const BREAK_AFTER = /[。！？；：!?;…—–―]/;
 /** 单条字幕的容量上限(字) = 每行字数 × 行数 —— 拆条、机检、渲染三方共用这一个口径。 */
 export function subtitleCapacity(maxChars, maxLines) {
   const per = Math.max(6, Number(maxChars) || 12);
-  const lines = Math.max(1, Number(maxLines) || 2);
+  const lines = Math.max(1, Number(maxLines) || 1);
   return per * lines;
 }
 const BREAK_AT = /[，、,]/;
@@ -518,6 +518,8 @@ export const MASTER_LIFT = 'eq=gamma=1.12:saturation=1.02';
 export const TITLE_STYLE = {
   zhFont: 'Xingkai SC',
   titleRatio: 0.095,        // 书名字号 0.095H(2026-10-29 加粗加大:原 0.082 偏小)
+  // inkflow 墨透钩子字:0.094H(P0 demo 136px@1440 内容窗),居中 y≈0.42H。
+  hookRatio: 0.094,
   authorRatio: 0.046,       // 作者字号 0.046H(原 0.040)
   // 开场栏目卡「今天分享的是」:字号/描边单源。旧值 0.10 + 描边 4 被用户判"太小太细"。
   sloganRatio: 0.115,
@@ -739,7 +741,7 @@ export function buildAss(cues, opts = {}) {
     if (cue.zh) {
       if (cue.unit_id) {
         // 显示换行保留同一时间窗，不能为了行长重新估算朗读时间。
-        const maxLines = Math.max(1, Number(opts.zhMaxLines || 2));
+        const maxLines = Math.max(1, Number(opts.zhMaxLines || 1));
         // 单行上限 13 字（在 720 宽画布配 44px 字号左右留白 ≥74px，绝不触边）；超长则均衡拆成 2 行
         const wrapLimit = Math.max(8, Number(opts.zhMaxChars || 12));  // 与 subtitleCapacity 同口径(每行字数)
         // 按 wrapLimit 逐行贪心填充(最多 maxLines 行);仍超出画面再按行数均衡重排。
@@ -916,7 +918,8 @@ export function bookLabelHookCues(episode, cues, options = {}) {
     return -1;
   })();
   // 语录稿报名段 = 栏目语 + 书名（不念作者），位于旁白最前；钩子 = 报名段之后第一句正文。
-  // 无报名段（ritual）时钩子从第 1 句起。
+  // 注意：这是 classic/drop 的旧锚点语义；inkflow 的钩子是**开场第 1 句**（在报名之前），
+  // 由 introLayout 的 inkflowHookCue 单独取，不走这里。无报名段（ritual）时钩子从第 1 句起。
   const noAnnouncement = first < 0;
   if (first < 0 && !list.length) return { announcementEnd: 0, hookStart: 0, hookEnd: 0, hookHold: 0, hook: [] };
 
@@ -961,7 +964,8 @@ export function bookLabelHookCues(episode, cues, options = {}) {
 /**
  * 灵活解析快闪进入时机（visual.intro_flash）：
  * 支持 'after_hook'（报名+书名说完后自动位）| 'start' | 'mention' | 纯数字（如 6.7） | false | null
- * 2026-10-24 深夜定版：开场仪式 = 报名段（栏目语+书名）→ 书封快闪 → 识别段 → 正文钩子；
+ * 历史（2026-10-24）：开场仪式 = 报名段（栏目语+书名）→ 书封快闪 → 识别段 → 正文钩子；
+ * 2026-11-04 起为 hook-first：钩子 → 报名段 → 快闪 → 墨+书名字 → 书名卡 → 正文；
  * `after_hook` 是历史字段名，落点仍是报名段结束，不再表示“钩子先行”。
  */
 export function parseFlashAt(visual = {}, firstMention = null) {
@@ -1001,14 +1005,91 @@ export function introLayout(root, episode, stem, opts = {}) {
   }
   cues = Array.isArray(cues) ? cues : [];
   const visual = episode.visual || {};
-  const introStyle = String(visual.intro_style || 'classic');
+  // 缺键取框架默认(2026-11-04 起 = inkflow)；存量集在 yaml 显式写 classic。
+  const introStyle = String(visual.intro_style || EPISODE_DEFAULTS.visual.intro_style || 'classic');
   const dropMode = introStyle === 'drop';
   const slogan = String(visual.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
   const sloganCue = slogan ? cues.find((cue) => String(cue.zh || cue.text || '').includes(slogan)) || null : null;
-  const bookName = episode.book?.name || '';
-  const firstMention = bookName
-    ? cues.find((c) => String(c.zh || c.text || '').includes(bookName) || String(c.zh || c.text || '').includes(`《${bookName}》`))
+  const bookName = String(episode.book?.name || '').replace(/[《》]/g, '').trim();
+  const cueText = (c) => String(c?.zh || c?.text || '');
+  // 字幕拆条会把长书名切成「《蛤蟆先生」+「去看心理医生》。」，逐条找整名会漏。
+  // 只在相邻（≤0.8s）且上一块不是句末标点收尾时向后拼，最多拼 4 块；
+  // 命中后返回一个覆盖整段起止的合成锚点，正文首句/C4 仍按锚点 end 往后找。
+  const findBookMention = (list, name) => {
+    if (!name) return null;
+    for (let i = 0; i < list.length; i += 1) {
+      const firstText = cueText(list[i]);
+      if (!firstText.trim()) continue;
+      let acc = firstText;
+      if (acc.includes(name)) return list[i];
+      for (let j = i + 1; j < list.length && j <= i + 3; j += 1) {
+        const gap = (Number(list[j].start) || 0) - (Number(list[j - 1].end) || 0);
+        if (gap > 0.8) break;
+        const prev = cueText(list[j - 1]).trim();
+        if (/[。！？!?]$/.test(prev) && !acc.includes('《')) break;
+        acc += cueText(list[j]);
+        if (acc.includes(name)) {
+          return {
+            start: Number(list[i].start) || 0,
+            end: Number(list[j].end) || 0,
+            zh: acc,
+            text: acc,
+            _compound: true,
+          };
+        }
+      }
+    }
+    return null;
+  };
+  const firstMention = findBookMention(cues, bookName);
+  // 2026-11-04 inkflow v3：全库统一开场。钩子 → 报名语 → 快闪 → 墨+书名字 → 书名卡 → 正文同镜。
+  // hook-first：钩子在报名语之前；墨窗文字=书名；书名卡不再全屏落版，而是叠在正文第一镜上。
+  // 三锚点都从旁白 cue 取，避免再靠“第一句/书名”猜。
+  const inkflowMode = introStyle === 'inkflow';
+  const sloganText = String(visual.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
+  const sloganStart = sloganCue ? Math.max(0, Number(sloganCue.start) || 0) : 0;
+  const isSignupCue = (c) => {
+    const t = cueText(c);
+    return Boolean((sloganText && t.includes(sloganText)) || (bookName && t.includes(bookName)));
+  };
+  // 2026-11-04 用户裁决：钩子句在报名语之前（hook-first）。对标账号D原片 0–1s 是栏目语，不是钩子；
+  // 这里只按用户裁决，不做“对齐对标账号D”归因。找不到前置钩子才退回报名后。
+  // 钩子也可能被字幕拆成 2 条（「你没错，」+「却总在道歉。」）——把报名前所有非报名 cue
+  // 合成一个锚点，否则只取第一条会丢半句、`hookTextOf` 也只画前半句。
+  let inkflowHookCue = null;
+  if (inkflowMode) {
+    const before = cues.filter((c) => cueText(c).trim() && !isSignupCue(c)
+      && (Number(c.end) || 0) <= sloganStart + 1e-6);
+    if (before.length) {
+      const first = before[0];
+      const last = before[before.length - 1];
+      inkflowHookCue = before.length === 1 ? first : {
+        start: Number(first.start) || 0,
+        end: Number(last.end) || 0,
+        zh: before.map(cueText).join(''),
+        text: before.map(cueText).join(''),
+        _compound: true,
+      };
+    } else {
+      inkflowHookCue = cues.find((c) => !isSignupCue(c)
+        && (Number(c.start) || 0) >= sloganStart - 1e-6) || null;
+    }
+  }
+  const inkflowBookCue = inkflowMode ? firstMention : null;
+  // 书名 cue 可能拆出「》。」这种纯标点 part；C4 要的是正文首句，必须跳过无语音内容的 part。
+  const hasSpeech = (c) => /[\u4e00-\u9fffA-Za-z0-9]/.test(String(c.zh || c.text || ''));
+  const inkflowBodyCue = inkflowMode && inkflowBookCue
+    ? cues.find((c) => c !== inkflowBookCue && hasSpeech(c)
+      && (Number(c.start) || 0) >= (Number(inkflowBookCue.end) || 0) - 1e-6) || null
     : null;
+  // inkflow 固定段长：墨 1.0s；hook_hold_s 默认 0（hook-first，不再额外停钩子）。
+  const inkflowLandS = inkflowMode
+    ? Math.max(0.8, Math.min(1.2, Number(visual.flash_land_s ?? EPISODE_DEFAULTS.visual.flash_land_s ?? 1.0)))
+    : 0;
+  // hook-first：墨窗文字=书名，停留=墨段本身；不再在卡前额外加 hookHold。
+  const inkflowHookHold = inkflowMode
+    ? Math.max(0, Math.min(1.6, Number(visual.hook_hold_s ?? 0)))
+    : 0;
   const flashCfg = parseFlashAt(visual, firstMention);
   // 2026-10-24 深夜定版(ASR 实测对标账号A:栏目语 0-1.1s/书名 2.9-4.4s 都是**念**的,只是不给字幕):
   // 报名段(栏目语+书名)在旁白流内,开场由旁白锚定 —— leadS 认栏目语 cue 的实际位置(在 0 即 0),
@@ -1029,7 +1110,7 @@ export function introLayout(root, episode, stem, opts = {}) {
   }
   // 2026-10-25 对齐对标账号A节奏:栏目语说完后栏目卡**多停 0.45s** 再进快闪(对标账号A:人声止于 1.1s,卡到 1.5s 才切) ——
   // 立刻闪会显得赶。停留量可配,intro_card_linger_s。
-  const cardLingerS = dropMode ? 0 : Math.max(0, Number(visual.intro_card_linger_s
+  const cardLingerS = (dropMode || inkflowMode) ? 0 : Math.max(0, Number(visual.intro_card_linger_s
     ?? EPISODE_DEFAULTS.visual.intro_card_linger_s ?? 0.45));
   // 快闪本数可配(2026-10-26 ep033/034 定版:12 本 × 0.10s 硬切;原 9 本/0.22s 是 ep005 时代口径,
   // 上限 16 = 对标账号A前 5s 最多切点数的两倍兜底)。
@@ -1047,10 +1128,26 @@ export function introLayout(root, episode, stem, opts = {}) {
   // drop 模式(2026-11-02 对齐对标账号A蒙板落版):快闪 = N 张**别人的书**,本集书单独做落版;
   // 每张时长走 flash_slots 数组(默认 8 刀减速),黑场/交叉溶解关闭。
   const DROP_SLOTS = [0.13, 0.13, 0.13, 0.17, 0.17, 0.16, 0.20, 0.24];
+  // inkflow 快闪 = 对标账号A《人生何处不清欢》原片逐帧实测的 11 段：前段 0.10–0.13、末三刀
+  // 0.13/0.17/0.20 减速，总 1.4s。旧 uniform 0.10×11=1.1s 是"太紧凑"的直接原因。
+  const INKFLOW_SLOTS = [0.134, 0.133, 0.10, 0.10, 0.10, 0.10, 0.10, 0.133, 0.134, 0.166, 0.20];
   let flashSlots = null;
   let ownCover = '';
   let covers;
-  if (dropMode) {
+  if (inkflowMode) {
+    // inkflow：前 N-1 本**别人的书**，末张必须是**本集书**（对标账号A同构：
+    // 末张主题书 → 墨当蒙板吃书封 → 正文第一镜）。本集书仍会出现在书名卡缩略图。
+    const nRaw = Number(visual.flash_covers ?? 11);
+    const n = Math.max(2, Math.min(12, Number.isFinite(nRaw) ? nRaw : 11));
+    const src = Array.isArray(visual.flash_slots) && visual.flash_slots.length
+      ? visual.flash_slots : INKFLOW_SLOTS;
+    ownCover = localBook;
+    covers = localBook
+      ? [...commonCovers.slice(0, Math.max(1, n - 1)), localBook]
+      : commonCovers.slice(0, n);
+    flashSlots = covers.map((_, i) => onGrid(Math.max(0.08,
+      Number(src[i % src.length] ?? INKFLOW_SLOTS[i % INKFLOW_SLOTS.length]))));
+  } else if (dropMode) {
     const nRaw = Number(visual.flash_covers ?? 8);
     const n = Math.max(2, Math.min(12, Number.isFinite(nRaw) ? nRaw : 8));
     const src = Array.isArray(visual.flash_slots) && visual.flash_slots.length ? visual.flash_slots : DROP_SLOTS;
@@ -1063,20 +1160,24 @@ export function introLayout(root, episode, stem, opts = {}) {
       : (localBook ? [...commonCovers.slice(0, Math.max(1, flashCovers - 1)), localBook] : [])
     ).slice(0, flashCovers);
   }
-  const slot = dropMode ? (flashSlots && flashSlots[0] ? flashSlots[0] : onGrid(0.13))
-    : onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));
-  const xf = dropMode ? 0 : onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? EPISODE_DEFAULTS.visual.flash_xfade_s))));
-  const black = dropMode ? 0 : onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? EPISODE_DEFAULTS.visual.flash_black_s))));
+  const slot = inkflowMode ? (flashSlots && flashSlots[0] ? flashSlots[0] : onGrid(0.11))
+    : dropMode ? (flashSlots && flashSlots[0] ? flashSlots[0] : onGrid(0.13))
+      : onGrid(Math.max(0.08, Number(visual.flash_slot_s ?? EPISODE_DEFAULTS.visual.flash_slot_s)));
+  const xf = (dropMode || inkflowMode) ? 0 : onGrid(Math.max(0, Math.min(0.2, Number(visual.flash_xfade_s ?? EPISODE_DEFAULTS.visual.flash_xfade_s))));
+  const black = (dropMode || inkflowMode) ? 0 : onGrid(Math.max(0, Math.min(0.6, Number(visual.flash_black_s ?? EPISODE_DEFAULTS.visual.flash_black_s))));
   let holdTarget = Math.max(0.35, Number(visual.flash_hold_s ?? EPISODE_DEFAULTS.visual.flash_hold_s));
+  if (inkflowMode) holdTarget = inkflowLandS + inkflowHookHold;
   const clips = path.join(root, 'visual', 'clips');
   const hasBackdrop = ['ai', 'images'].some((dir) => listImages(path.join(root, 'visual', dir)).length)
     || (fs.existsSync(clips) && fs.readdirSync(clips).some((file) => /\.mp4$/i.test(file)));
   const wanted = Math.max(0, Number(visual.intro_word_s ?? 0));
-  const wordS = dropMode ? 0 : (wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0);
+  const wordS = (dropMode || inkflowMode) ? 0 : (wanted > 0.2 && episode.book?.name && hasBackdrop ? wanted : 0);
   const flashRaw = (flashCfg.enabled && covers.length > 1)
-    ? (dropMode
+    ? (inkflowMode
       ? flashSlots.reduce((a, b) => a + b, 0)
-      : slot * covers.length - xf * (covers.length - 1) + black)
+      : dropMode
+        ? flashSlots.reduce((a, b) => a + b, 0)
+        : slot * covers.length - xf * (covers.length - 1) + black)
     : 0;
   // drop 模式:识别段要覆盖书名念白(对标账号A同构:书名念白压在识别段上),按 firstMention.end 自动撑到够。
   if (dropMode && sloganCue && firstMention) {
@@ -1086,15 +1187,26 @@ export function introLayout(root, episode, stem, opts = {}) {
   const flashS = flashRaw > 0 ? flashRaw + holdTarget : 0;
   // drop 模式:栏目语直接压在轮盘上(不单独出一张栏目卡),flashAt = leadS;headS 不再加 slogan/card/word。
   const sloganMerged = Boolean(dropMode && sloganCue);
-  const headS = dropMode
-    ? (sloganCue ? leadS + flashS : 0)
-    : ((sloganCue || ritual) ? leadS + sloganS + cardLingerS + wordS + flashS : 0);
-  const flashAt = sloganMerged ? leadS
-    : (flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at
-      : leadS + sloganS + cardLingerS + wordS);
+  // inkflow:headS 只到墨起点(正文第一镜是正文段,由 assemble 加进开场尾块);
+  // flashS 则含墨+钩子停留,给 C1/C3 与书名卡进场用。
+  const headS = inkflowMode
+    ? (sloganCue ? leadS + sloganS + flashRaw : 0)
+    : dropMode
+      ? (sloganCue ? leadS + flashS : 0)
+      : ((sloganCue || ritual) ? leadS + sloganS + cardLingerS + wordS + flashS : 0);
+  const flashAt = inkflowMode
+    ? (sloganCue ? leadS + sloganS : 0)
+    : sloganMerged ? leadS
+      : (flashCfg.at !== null && flashCfg.at !== undefined ? flashCfg.at
+        : leadS + sloganS + cardLingerS + wordS);
+  const landingStart = flashRaw > 0 ? flashAt + flashRaw : 0;
+  const inkflowBookplateStart = landingStart > 0
+    ? landingStart + inkflowLandS + inkflowHookHold : 0;
   return { cues, slogan, sloganCue, leadS, sloganS, sloganOn: Boolean(sloganCue),
     covers, fps, slot, xf, black, holdTarget, wordS, flashRaw, flashS, headS, flashAt, hasFlash: flashS > 0 && covers.length > 1,
-    ritual, cardLingerS, introStyle, dropMode, ownCover, flashSlots, sloganMerged };
+    ritual, cardLingerS, introStyle, dropMode, ownCover, flashSlots, sloganMerged,
+    inkflowMode, inkflowLandS, inkflowHookHold, inkflowHookCue, inkflowBookCue, inkflowBodyCue,
+    landingStart, inkflowBookplateStart };
 }
 
 /** 计算实际开场与书名卡进场；短片关闭开场时书名卡从零时刻淡入。 */
@@ -1113,18 +1225,27 @@ export function introPresentation(root, episode, stem, duration = Infinity, opts
   const hasFlash = Boolean(layout.hasFlash && active);
   const flashStart = Number(layout.flashAt ?? (layout.leadS + layout.sloganS + layout.wordS));
   const flashEnd = hasFlash ? flashStart + layout.flashRaw : 0;
-  const bookCoverHoldEnd = hasFlash ? flashEnd + layout.holdTarget : 0;
-  // drop 两段式落版(2026-11-03):毛刷先擦除旧封面(landS),黑场一出书名卡才亮 —— 对标账号A"黑底先出书名"。
-  const landS = layout.dropMode
-    ? Math.max(0.2, Math.min(0.6, Number(episode.visual?.flash_land_s ?? EPISODE_DEFAULTS.visual.flash_land_s)))
+  const bookCoverHoldEnd = hasFlash
+    ? (layout.inkflowMode ? layout.landingStart + layout.inkflowLandS : flashEnd + layout.holdTarget)
     : 0;
-  const bookplateStart = active ? (hasFlash ? flashEnd + landS : layout.headS) : 0;
+  // inkflow 的“书名卡”是常驻叠层，不再有全屏书封识别段；封面可用窗从墨散末帧开始。
+  const landS = layout.inkflowMode ? layout.inkflowLandS
+    : layout.dropMode
+      ? Math.max(0.4, Math.min(1.4, Number(episode.visual?.flash_land_s ?? EPISODE_DEFAULTS.visual.flash_land_s)))
+      : 0;
+  const bookplateStart = active
+    ? (hasFlash ? (layout.inkflowMode ? layout.inkflowBookplateStart : flashEnd + landS) : layout.headS)
+    : 0;
   // 识别段书封停留 holdTarget 后,开场末帧再冻住 xfIn 秒做 xfade;这段(含溶解)画面仍是书封,
   // 发布封面只能用之后的正文素材帧,不能拿书封当封面。
-  const introXfadeS = Math.max(0, Math.min(1.5,
-    Number(episode.visual?.intro_dissolve_s ?? EPISODE_DEFAULTS.visual.intro_dissolve_s)));
+  // inkflow：开场→正文的溶解必须与正文段间溶解同值（xfIn=xfade），
+  // 否则“墨落版=正文第一镜”会把总时长多算/少算一个 xfade。
+  const introXfadeS = Math.max(0, Math.min(1.5, layout.inkflowMode
+    ? Number(episode.visual?.dissolve_s ?? EPISODE_DEFAULTS.visual.dissolve_s)
+    : Number(episode.visual?.intro_dissolve_s ?? EPISODE_DEFAULTS.visual.intro_dissolve_s)));
   return { layout, duration, montageS, active, hasFlash, flashStart, flashEnd, bookplateStart,
     bookplateReady: bookplateStart + BOOKPLATE_FADE_S,
     introXfadeS, bookCoverHoldEnd,
-    bookCoverEnd: hasFlash ? bookCoverHoldEnd + introXfadeS : 0 };
+    // inkflow 落版=正文第一镜：封面可用窗从墨末开始，不把 intro xfade 算进“书封段”。
+    bookCoverEnd: hasFlash ? bookCoverHoldEnd + (layout.inkflowMode ? 0 : introXfadeS) : 0 };
 }

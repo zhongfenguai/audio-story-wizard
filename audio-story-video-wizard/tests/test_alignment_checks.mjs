@@ -40,7 +40,7 @@ test('packagingParams/packagingDiff: 只取 allowlist 键,逐键报差异', () =
   const pa = packagingParams(a);
   assert.ok(pa['visual.canvas'], 'allowlist 键被抽出');
   assert.equal(pa['visual.motif_pack'], undefined, '内容键(motif_pack)不入包装表');
-  assert.equal(pa['visual.flash_covers'], 12, '缺键取 EPISODE_DEFAULTS 的生效值');
+  assert.equal(pa['visual.flash_covers'], 11, '缺键取 EPISODE_DEFAULTS 的生效值(inkflow 11 本)');
   const diff = packagingDiff(pa, packagingParams(b));
   assert.equal(diff.length, 1);
   assert.ok(diff[0].includes('visual.flash_slot_s'), diff[0]);
@@ -175,8 +175,9 @@ visual:
   canvas: '1080x1920'
   content_ratio: '3:4'
   color_palette: warm
-  ${colorWindow ? 'color_window: [70, 240]\n  max_spread: 170' : 'max_spread: 90'}
+  ${colorWindow ? 'color_window: [20, 240]\n  max_spread: 220' : 'max_spread: 90'}
   intro_slogan: 今天分享的是
+  intro_style: classic
   intro_slogan_s: auto
   intro_word_s: 0
   flash_slot_s: ${flashSlot.toFixed(2)}
@@ -292,7 +293,7 @@ test('cmdCheck: 快闪缺本→C1、报名段后移→C3/C4、参数分叉→C5'
     // 前集须声明 color_window 才算"同范式"可比(C5 口径),并留一处包装分叉
     copyAlignedYaml(ep034a, path.join(base, 'ep033'), {
       'flash_slot_s: 0.10': 'flash_slot_s: 0.15',
-      'max_spread: 90': 'color_window: [70, 240]\n  max_spread: 170',
+      'max_spread: 90': 'color_window: [20, 240]\n  max_spread: 220',
     });
     const sinkA = { errors: [], warnings: [] };
     cmdCheck(ep034a, { flags: {} }, mockLog(sinkA));
@@ -347,7 +348,7 @@ test('cmdCheck: 前置钩子超过 5s 要报 A1', () => {
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
-test('cmdCheck: C6a 全绿过闸/全金阻塞/未声明 color_window 的存量集不受影响', () => {
+test('cmdCheck: C6a 全绿过闸/全金提醒(绿不是硬指标)/未声明 color_window 的存量集不受影响', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'alignment-c6-'));
   try {
     const green = path.join(base, 'a');
@@ -361,7 +362,7 @@ test('cmdCheck: C6a 全绿过闸/全金阻塞/未声明 color_window 的存量�
     assert.ok(!sinkGreen.errors.some((e) => e.includes('C6a')), `全绿素材 C6a 不应报: ${sinkGreen.errors.join(' | ')}`);
     const sinkGold = { errors: [], warnings: [] };
     cmdCheck(gold, { flags: {} }, mockLog(sinkGold));
-    assert.ok(sinkGold.errors.some((e) => e.includes('C6a')), `全金素材应触发 C6a: ${sinkGold.errors.join(' | ')}`);
+    assert.ok(sinkGold.warnings.some((e) => e.includes('C6a')), `全金素材应触发 C6a 提醒: ${sinkGold.warnings.join(' | ')}`);
     const sinkLegacy = { errors: [], warnings: [] };
     cmdCheck(legacy, { flags: {} }, mockLog(sinkLegacy));
     assert.ok(!sinkLegacy.errors.some((e) => e.includes('C6a')), '未声明 color_window 的存量集不应触发 C6a');

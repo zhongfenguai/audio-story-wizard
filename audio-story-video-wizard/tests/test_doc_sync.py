@@ -857,7 +857,7 @@ class TestAccountColorBaseline(unittest.TestCase):
         """① 窗口/阈值只在 COLOR_BASELINE;判据模块必须 import 它,不许自己抄一份。"""
         p = _read(PROJECT)
         self.assertIn('export const COLOR_BASELINE', p, 'COLOR_BASELINE 不在了(色域口径唯一出处)')
-        for token in ('70, 240', 'min_value: 0.28', 'max_spread: 170', 'epoch_ep: 11'):
+        for token in ('20, 240', 'min_value: 0.28', 'max_spread: 220', 'epoch_ep: 11'):
             self.assertIn(token, p, f'COLOR_BASELINE 缺关键值 {token}')
         a = _read(ASSETS)
         self.assertIn("COLOR_BASELINE", a, 'assets.mjs 没 import COLOR_BASELINE(自己抄了一份?)')
@@ -876,7 +876,7 @@ class TestAccountColorBaseline(unittest.TestCase):
         p = _read(PROJECT)
         self.assertIn("skin: 'faded-film-warm'", p, 'EPISODE_DEFAULTS 默认皮肤没切到暖调基线')
         self.assertIn("grade: 'film-faded-warm'", p, 'EPISODE_DEFAULTS 默认 grade 没切到暖调基线')
-        self.assertIn("color_window: [70, 240]", p, '账号素材窗没跟 ep033/ep034')
+        self.assertIn("color_window: [20, 240]", p, '账号素材窗没跟 2026-11-04 暖绿蓝窗')
         self.assertNotIn("skin: 'faded-film', ...EPISODE_DEFAULTS", p,
                          'defaultEpisode 还在硬编码旧皮肤(会压过 EPISODE_DEFAULTS 的新默认)')
 

@@ -4,7 +4,7 @@
 
 ## 目标形态
 
-1080×1920 画布、3:4 内容区居中 + 上下 240px 黑边；实拍画面与旁白时间轴配合，字幕默认中文单语（双语按本集配置）。目标时长用于预算，成片长度以音频实测为准。开场只此一套（2026-10-30 钩子前置定版）：**前置钩子（≤5s，无字幕/无白字）→ 报名段（栏目语 1.0s + 留白 1.9s + 书名）→ 12 本书封快闪（0.10s/刀 + 0.2s 黑场）→ 识别段书名卡 → 正文**。C3/C4 判据按**相对报名起点**：书名卡 ≤4.5s、正文首句 4.5–6.0s（A1 前置钩子 ≤5s、A2 报名前必须有人声、正文首句绝对 ≤10s）。见 [开场结构](intro-template.md)。
+1080×1920 画布、3:4 内容区居中 + 上下 240px 黑边；实拍画面与旁白时间轴配合，字幕默认中文单语（双语按本集配置）。目标时长用于预算，成片长度以音频实测为准。开场只此一套（2026-11-04 inkflow 定版）：**钩子（0–1.7s）→ 报名语（栏目语+书名，不给字幕）→ 前 N-1 本别人的书封 + 末张本集书快闪（0.10–0.20s/刀、无黑场）→ 墨吞末张 + 书名字逐字透出 → 正文第一镜 → 书名卡叠在活场景上**。C3/C4 判据按**相对报名起点**：书名卡 ≤4.5s、正文首句 5.5–7.0s（C7 查墨/书名字/卡结构）。classic/drop 只读兼容。见 [开场结构](intro-template.md)。
 
 **作品构成（2026-10-30 口径）**：1 条品牌开场视频 + 多张图。正文默认 `visual.mode: static`（纯图，10 张起）；`hybrid` 会额外掺 1 段实拍——只有明确需要时才开，否则会出现"第二条视频"。
 
@@ -229,13 +229,13 @@ ep006 实例:正文 2 段(桶 3+2)→ 配额 8.9s / 13.3s;最终素材池 28.6 /
 
 字数预算由本集 duration_s ÷ 60 × wpm 计算；默认 65 秒约 269 字（±10% 约 242–296），偏差仅提醒，不阻塞。
 
-### 开场那一句的写法（ep033/ep034 定版：报名仪式 → 钩子）
+### 开场那一句的写法（2026-11-04 inkflow 定版：钩子 → 报名仪式）
 
 ```
-今天分享的是。[+1.9]一句顶一万句。[+0.5]你有没有过这样的饭局，一桌子人都在说话，你却一句都不想接。
+你有没有过这样的饭局，一桌子人都在说话，你却一句都不想接。今天分享的是。[+1.9]一句顶一万句。[+0.5]
 ```
 
-节拍 1 = 报名段（栏目语 + 书名，**不念作者**）。`[+X]` 是配音脚本的语法，同时干两件事：
+节拍 1 = 钩子；节拍 2 = 栏目语；节拍 3 = 书名（**不念作者**）。`[+X]` 是配音脚本的语法，同时干两件事：
 
 1. **断句** —— 前后成两句（`今天分享的是。` / `一句顶一万句。`）
 2. **留白** —— 让书名念白压在识别段上；`[+1.9]` 覆盖快闪+黑场+栏目卡停留，是本集试合成实量
@@ -258,11 +258,11 @@ ep006 实例:正文 2 段(桶 3+2)→ 配额 8.9s / 13.3s;最终素材池 28.6 /
 
 **开场实测与参考**
 
-报名段固定在旁白最前；正文钩子从报名段之后开始（2026-10-26 定版）。正文第一句就是断言钩；报名段（保留的栏目语+书名）在它之前 0–4.4s，不抢钩子位。钩子可以由多句构成，不与第一段或第一句等同。句式选择见 `references/opening-hooks.md`。
+钩子固定在旁白最前（节拍 1）；报名段（栏目语+书名，不念作者）在其后（节拍 2–3），不给字幕；正文从书名之后起。2026-11-04 起为 hook-first，旧的“报名段在前、钩子在快闪之后”只作历史记录。正文第一句是共情/承接，不兼任开场钩子。钩子可以由多句构成，不与正文第一句等同。句式选择见 `references/opening-hooks.md`。
 
 | 检查 | 作用 |
 |---|---|
-| C4 钩子起声 4.5–6.0s（对标账号A 4.9s） | 现行开场仪式的硬带；出带即 warning |
+| C4 正文首句起声 5.5–7.0s（inkflow；classic 4.5–6.0s） | 现行开场仪式的硬带；出带即 warning |
 | C3 书名卡进场 ≤4.5s | 报名段留白/快闪/识别段的总预算 |
 | 第 2 句起声与 5s 完播线（旧钩子先行） | 仅对无报名段的旧范式；现行不套 |
 | 最强句的位置 | 人工审阅，开场尽快给出牵引力，不强制固定句式 |
@@ -540,8 +540,8 @@ ffmpeg -hide_banner -i renders/preview.mp4 -map 0:v -f null - 2>&1 | grep -oE 'f
 - ② **白字兜底**:`visual.hook_text` 留空时 `commands.mjs::hookTextOf` 从**旁白第一句**推导
   (剥引号/句末标点,在最靠中间的逗号处拆两行)—— 画面字永远 = 旁白字;
   `hook_hold_s: null` = 自动取第一句实测时长。**两个键都推荐留默认**,别再手抄。
-- ③ **字幕屏蔽收窄**:`subtitleSuppressWindows()` 只屏蔽三段 —— 钩子白字段 / 栏目语大字段 /
-  书名开窗段;铺垫段照常出字幕。
+- ③ **字幕屏蔽收窄**:`subtitleSuppressWindows()` 只屏蔽**报名段**(栏目语 + 书名 cue 结束 +0.3s)
+  与书名开窗段;前置钩子/铺垫段照常出底边字幕(2026-11-03 起钩子也走同一套字幕样式,不再让位)。
 - ④ **判据**:`glm check` 新增「开场文字覆盖 最长空档」—— 在 `[0, 片头结束]` 上并起所有"有字"
   区间(白字 + 大字 + **实际会烧**的字幕),空档 > 1.5s 判 **error**。
 - ⑤ **护栏**:`tests/test_config_single_source.mjs` —— 用 node 调 `defaultEpisode()` 拿真值,
@@ -593,6 +593,16 @@ Chrome 会话报 `SESSION`（Apple Events 不可用）时，不改用 GUI 自动
 来源记录保存在 visual/materials.json；候选与正式选用分开，正式文件进入 visual/clips 和 visual/images。使用记录追加到 references/素材台账.md，重跑只补缺口。同集重复内容不放行，自动取料跳过其他集已用来源。
 
 本地已有缓存可用 `glm pool --pack <分类>` 手动取用，`--n` 表示目标总段数而非新增数量，但不是生产前提。不要求先建大池，也不依据分类推导调色板。`scripts/fetch_mixkit.py`、`fetch_pixabay.py`、`fetch_pexels.py` 仅在明确选择其他来源时使用；当前 Pixabay 脚本只支持视频，不能宣称已有照片接口。素材源按当前实测可达性判断，不沿用其他环境的可达性结论。
+
+**素材池滚动缓冲**：池子只留“还没被出片集用过”的图，避免磁盘随集数无限膨胀。用法：
+
+```bash
+python3 -I scripts/prune_pool.py                  # dry-run：按台账 ep 列入库记录列清单
+python3 -I scripts/prune_pool.py --apply          # 移到 ~/.Trash/<前缀><时间戳>/，可恢复
+python3 -I scripts/prune_pool.py --keep-ep ep046  # 正在生产的集不剪
+```
+
+判据是 `references/素材台账.md` 的「入库集」列（不是 POOL.md）；台账行保留、只移池内文件，跨集查重仍靠 sha256/来源。默认跳过 ep045，`--apply` 前必须人工确认清单；删到废纸篓不等于磁盘已回收。
 
 画面验收看账号治愈氛围、画质、构图、人物和运动，机器不自动确认。不要再从上一集复制正式素材冒充新取料；本集书封须可追溯且末张对应本集书目。
 
@@ -703,15 +713,20 @@ glm assemble
 
 | 字段 | 声音设计里的叫法 | 干什么 | ep006 值 |
 |---|---|---|---|
-| `sfx.cover` | **床(bed)** | 胶卷转动的连续底噪 | `movie-projector-1441`(16.7 下/秒 ≈ 老放映机 16fps),vol **1.3** |
-| `sfx.tick` | **点(hit)** | 每切一本的机械咔哒,9 本 9 枪 | `camera-click-1434`,vol 2.0 |
-| `sfx.card` | **落点(button)** | 识别段单声收尾"嗒" | `page-turn-single-1104` |
+| `sfx.cover` | **床(bed)** | 连续底噪/马达；inkflow v3 默认关 | classic/实验集或备选 `synth-yixi-match` |
+| `sfx.tick` | **点(hit)** | 逐本机械咔哒；inkflow v3 默认开 | `camera-click-1434`，11 枪，0.13s/枪，vol 0.80 |
+| `sfx.card` | **落点(button)** | 单声收尾；inkflow v3 默认关 | drop/classic 才用 `landing-water` |
 
 > 🔴 **2026-10-25 起三声部范式退役(ep033+ 现行)**：高通+频谱实测对标账号A 14/14 条原片，其快闪窗音效是
 > **50–70ms/响的连续机械棘轮**(≈16–20 次/秒，非每刀一响)，无放映机底噪、无落地翻页声可辨。
 > 逐响拆解显示是同一段 ~1.6s「起转→减速→刹停」马达连拍；用户在真实上下文 AB 终选
 > **`candidates/mixkit-1434-ratchet90.wav`**（1434 最脆 25ms 切片 × 90ms 网格 ≈11 次/秒），
-> `cover_volume 0.6`（"床 RMS+15dB"对比度），`tick/card: null`，书名落点不再靠 BGM 顶起（2026-10-26 起 `ritual_swell_db` 默认 0）。
+> **2026-11-04 v3 定版**：用户 AB 判定连续马达不如逐刀咔哒，回退 `per-slot` +
+> `camera-click-1434`（11 枪）；真正“难听”的是 5.47s `landing-water` 水滴爆点，`card` 默认关。
+> 墨不再是 hold 段全不透明 matte：书封→正文先 1.0s 叠化，20% `0x303a46` 黑衬 +
+> `ink-clouds` 云场经 `maskedmerge` 盖上去，云散正文浮出（见 `assets/ink/README.md`）。
+> ratchet90 / synth-yixi-match 只留作 classic/实验备选。
+> `tick: camera-click-1434`、`card: null`；`cover_volume 0.6` 仅 classic 连续底噪用，书名落点不再靠 BGM 顶起（2026-10-26 起 `ritual_swell_db` 默认 0）。
 > 这是**有意偏离**对标账号A的减速弧线（人耳判"每刀可辨、不吵"），证据与试听记录见
 > `benchmark/yixi/analysis/flash_audio_20261025/` 与 `assets/sfx/LICENSE.md`。上表三声部保留作 ep006–ep032 历史口径。
 > 打点间隔约束(第 2 条)对现行配法不再适用(连续棘轮不跟刀点)，逐刀打点若复用仍须遵守。
@@ -921,7 +936,7 @@ audio:
 glm check
 ```
 
-断言:时长/分辨率/音轨/响度/真峰值/静止段/字幕越界/魔数。ep033+ 另含对标账号A对照 C1–C6：C1 开场四段缺段=error、C2 封面像素重抽 ≤8/255、C3 书名卡 ≤4.5s、C4 钩子起声 4.5–6.0s=warning、C5 与上一对齐集包装 43 键（生效值，缺键取默认）一致、C6a 绿系 ≥50% / C6b 人物 ≥3 张。ep006 起已有的兜底告警:
+断言:时长/分辨率/音轨/响度/真峰值/静止段/字幕越界/魔数。ep033+ 另含对标账号A对照 C1–C6：C1 开场五段缺段=error、C2 封面像素重抽 ≤8/255、C3 书名卡 ≤4.5s、C4 正文首句起声 5.5–7.0s（inkflow；classic 4.5–6.0s）=warning、C5 与上一对齐集包装 43 键（生效值，缺键取默认）一致、C6a 绿系仅记录 / C6b 人物参考。ep006 起已有的兜底告警:
 
 - 快闪段与旁白撞车(改了快闪参数但没同步改 `[+X]` 会直接报)
 - 铺垫段过短(旁白第一句没说完画面就报书,像抢跑)
@@ -1001,10 +1016,10 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 | # | 改了什么 | 必须同步改 | 漏了会怎样 |
 |---|---|---|---|
 | 1 | `flash_slot_s` / `flash_xfade_s` / `flash_covers` / `flash_black_s` | **SCRIPT.md 里的 `[+X]`**；现行快闪实占 = `slot×12 − xf×11 + black`（ep033/034：0.10×12 + 0.2 = 1.4s，另加栏目卡停留 0.45s） | 书名念白落在快闪/正文上;C3/C4 或书名压窗判据报警 |
-| 2 | **报名段（栏目语+书名）** 现行口径（2026-10-24 深夜 ASR 实测对标账号A后恢复） | 节拍 1 = 「今天分享的是。[+1.9]书名。[+0.5]」；栏目语/书名照念、不念作者、不给字幕；`intro_slogan_s` 保持 **`auto`** | 删掉报名段会丢“这是哪本书”的识别；填死秒数会和句子长度脱节,快闪起点错位 |
+| 2 | **报名段（栏目语+书名）** 现行口径（2026-11-04 hook-first） | 节拍 1 = 钩子；节拍 2 = 「今天分享的是。[+X]」；节拍 3 = 「《书名》。[+0.5]」；钩子在报名语之前，栏目语/书名照念、不念作者、不给字幕；`intro_slogan_s` 保持 **`auto`** | 删掉报名段会丢“这是哪本书”的识别；填死秒数会和句子长度脱节,快闪起点错位 |
 | 3 | `body_groups` | 素材时长门槛(配额 = 段长÷份数) | 素材不够长 → 回绕重播 + 段尾黑屏 |
 | 4 | `visual.size` / `canvas` | `check` 的分辨率断言 | 成片尺寸对不上,机检报错 |
-| 5 | `hook_text`(钩子白字) | 仅旧钩子先行范式使用；现行报名先行范式不画白字，自动按旁白首句推导的兜底仍保留 | 旧集改稿后白字与旁白不同句 |
+| 5 | `hook_text`(钩子白字) | inkflow 从 `inkflowHookCue` 取句，画在开场/正文第一镜；classic 旧范式不画白字，自动按旁白首句推导的兜底仍保留 | 旧集改稿后白字与旁白不同句 |
 | 6 | 加了/换了 `sfx.tick` 素材 | 确认**衰减 <30ms**(包络峰值掉到 -20dB 的时间) | 相邻两枪重叠,又变成"咔咔咔"（现行已 tick:null） |
 | 7 | ~~换书目 → 重做尾卡~~ **尾卡已整体取消(2026-10-08 用户裁决,永久)**:`audio.end_card` 不再配置,结尾 = 末帧冻帧 + BGM 淡出,不再出现「大家都在搜索」搜索卡。ep008 是最后一集有尾卡。历史:`assets/search-card.png` 曾按书目重做(ep007 串过集) | ~~成片尾卡给上一本书导流~~(已随尾卡一起消失) |
 | 8 | 换了书目 | **重抓读者声库**:`scripts/fetch_reader_comments.py <书名> --min-chars 70`,细筛后出 `epXXX/review/reader-voice/READER_VOICE.md` | 上一集的读者感悟措辞串进这一集(同 #7 尾卡串集教训) |
@@ -1054,7 +1069,7 @@ ffmpeg -i renders/xxx.mp4 -vf "fps=1/4,scale=228:-1,tile=5x3" -frames:v 1 render
 
 | 40 | 夸克 `SESSION` / Apple Events 不可用（2026-10-20 立） | ① `references/quark-material-spec.md` 的「会话阻塞：分享直连」节 ② 本文 §4 ③ `SKILL.md` 的「降级路径」 ④ `tests/test_doc_sync.py::TestMaterialProductionContract` ⑤ `tests/test_quark.py` 的 share 路径行为测试 | 下一集又把“会话不可用”当成素材源不可用，去点 GUI、读 cookie 或换图库，或者把可用的分享链接浪费掉。分享模式不适用个人网盘节点与目录别名；全量索引预算耗尽只表示未查完 |
 | 41 | 改**成片视觉包装规格**（字幕字号/描边、品牌水印、顶栏胶囊；2026-10-24 竞品复测立） | ① `cli/lib/media.mjs` 的 `TITLE_STYLE` / `WATERMARK_STYLE` / `buildAss` 的 Style 行（动态字幕 78 号 + Outline 4 无阴影、水印 64/36 号带描边——**唯一口径**，封面 `cover.mjs::buildCoverAss` 的字号/MarginV 从 TITLE_STYLE 取）② `scripts/render_bookplate.py`（胶囊几何 944/1080 × 386/1920 @y292、遮罩 `RGBA(18,22,28,124)`、1.5px 高光描边、书名 50/作者 35 @720 基准、长书名收缩保护；**黑胶转盘动效不动**）③ `commands.mjs::cmdAssemble` 的 bookplate overlay（**直接 alpha 叠，无模糊层**）+ 钩子/栏目语 drawtext `borderw=4` ④ `references/benchmark-notes.md` §三 ⑤ `review/bookplate-align-preview.png` 新旧对照 | 旧值（字幕 66 号细边、水印 34 号、胶囊 33% + gblur 毛玻璃）实为「示例账号」轻版口径；33% 深色在近白天空 ΔL<50、卡片"隐身"，毛玻璃模糊与对标账号A实片不符（实片是深色透底、无模糊）。改任何字号/透明度后必须：重跑 `assemble`（书名卡缓存按脚本内容哈希自动失效）+ **人眼看亮景与暗景各一段**（见 §10） |
-| 42 | 改**对标账号A对照六条机检 C1–C6**（2026-10-26 立，对照方案 §5-C：C1 开场四段段缺 / C2 封面重抽一致 ≤8/255 / C3 书名卡 ≤4.5s / C4 钩子起声 4.5–6.0s / C5 包装参数与前一条对齐集一致 / C6a 绿系 ≥50% + C6b 人物 ≥3 张） | ① `commands.mjs::cmdCheck`（C1/C3/C4 在 ⑥ 块、C2 在封面节、C6 在 ⑤b 色域后；生效条件：C1–C4 与 C2 ep≥33，C6 = 本集声明 `visual.color_window`）② `PACKAGING_KEYS`（`project.mjs`，C5 的包装键 allowlist——新增包装键必须进这张表）③ `greenShareVerdict`（assets.mjs）/ `peopleIndex`+`enforcePeopleQuota`（pool.mjs）④ `coverFramePixelDiff`（frame-cover.mjs）⑤ `assets/episode-template.yaml` 的 color_window/max_spread/min_people 注释 ⑥ `tests/test_alignment_checks.mjs` ⑦ 人物标注数据底座 `assets/pool/*/PEOPLE.json`（people.swift / macOS Vision 生成，人工补标写同一文件） | 六条判据与文档分叉 = `test_doc_sync` 铁律拦；新包装键不进 allowlist = C5 比对漏键；改色带不改 `GREEN_BAND` 与选料窗口两处 = 取料与机检口径漂移 |
+| 42 | 改**对标账号A对照六条机检 C1–C6**（2026-10-26 立，对照方案 §5-C：C1 开场五段段缺 / C2 封面重抽一致 ≤8/255 / C3 书名卡 ≤4.5s / C4 正文首句 5.5–7.0s（inkflow；classic 4.5–6.0s） / C5 包装参数与前一条对齐集一致 / C6a 绿系仅记录 + C6b 人物参考） | ① `commands.mjs::cmdCheck`（C1/C3/C4 在 ⑥ 块、C2 在封面节、C6 在 ⑤b 色域后；生效条件：C1–C4 与 C2 ep≥33，C6 = 本集声明 `visual.color_window`）② `PACKAGING_KEYS`（`project.mjs`，C5 的包装键 allowlist——新增包装键必须进这张表）③ `greenShareVerdict`（assets.mjs）/ `peopleIndex`+`enforcePeopleQuota`（pool.mjs）④ `coverFramePixelDiff`（frame-cover.mjs）⑤ `assets/episode-template.yaml` 的 color_window/max_spread/min_people 注释 ⑥ `tests/test_alignment_checks.mjs` ⑦ 人物标注数据底座 `assets/pool/*/PEOPLE.json`（people.swift / macOS Vision 生成，人工补标写同一文件） | 六条判据与文档分叉 = `test_doc_sync` 铁律拦；新包装键不进 allowlist = C5 比对漏键；改色带不改 `GREEN_BAND` 与选料窗口两处 = 取料与机检口径漂移 |
 
 ---
 
@@ -1133,7 +1148,7 @@ node do_publish.cjs            # 点「发布」并回报
 > · 2026-10-24 废止 → 标题框默认留空（依据对标 61 条 `item_title` 全空，`benchmark/yixi/对标账号A标题与正文写法-2026-10-24.md`）；
 > · **2026-10-26 再翻回：标题 = 《书名》，两平台一致** —— 实现 `autopublish/copy.cjs::bookTitle` / `douyinTitle` / `channelsShortTitle`，
 >   `publish.cjs` 不再接受 spec `title` 覆盖；`publish_guard` 仍容忍 prepared 无 title（旧调用/实验臂）。
-> 现行口径：发布面单一「文案」工件（定稿从旁白摘 3–5 句、60–130 字，逐句来自旁白）；标题写《书名》；
+> 现行口径：发布面单一「文案」工件（定稿从旁白摘 2–6 句、73–110 字，逐句来自旁白）；标题写《书名》；
 > 书名搜索入口由**标题 + 标签 + 封面**共同承担（标签缺书名 → error 保留）；
 > 写稿规则见 `assets/writer-rules.md` §五；ep010 教训中"书名只掉在 142 字描述里"的部分由压轴书名标签承接。
 

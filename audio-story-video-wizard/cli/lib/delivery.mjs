@@ -186,7 +186,7 @@ ${(() => {
   const frameNote = (vAt == null && hAt == null)
     ? '未选帧'
     : (vAt === hAt || hAt == null ? `${esc(vAt)}s` : `竖 ${esc(vAt)}s / 横 ${esc(hAt)}s`);
-  return ['开场 4.7s：栏目卡→快闪→识别段→钩子四段齐', '书名卡动效（水墨淡入）与可读性', '字幕不碰边、逐字节奏自然', '声口：过来人在总结，不是辩护', '旁白与 BGM 密度配比（垫底在但不见）', '结尾留白无杂音', '文案摘录是全稿最强 3–5 句', '（如引用）引文逐字与出处', `封面横竖裁切（品牌帧 ${frameNote}）`, '标签含书名压轴', '人物素材 ≥3 张且无正脸/禁忌杂景（联络表人工核对）'].map((item, i) => `<label class="check"><input type="checkbox" data-k="${stem}-${i}"><span>${esc(item)}</span></label>`).join('\n');
+  return ['开场五段：钩子→报名→快闪→墨+书名字→书名卡齐', '书名卡动效（墨散后淡入）与可读性', '字幕不碰边、逐字节奏自然', '声口：过来人在总结，不是辩护', '旁白与 BGM 密度配比（垫底在但不见）', '结尾留白无杂音', '文案摘录是全稿最强 2–6 句（73–110 字）', '（如引用）引文逐字与出处', `封面横竖裁切（品牌帧 ${frameNote}）`, '标签含书名压轴', '人物素材 ≥3 张且无正脸/禁忌杂景（联络表人工核对）'].map((item, i) => `<label class="check"><input type="checkbox" data-k="${stem}-${i}"><span>${esc(item)}</span></label>`).join('\n');
 })()}
 
 <footer>数据口径：SCRIPT.md / episode.yaml / assets/bgm manifest / 集内产物 · 机检为页面生成时实时复算 · 勾选状态只存在浏览器 localStorage</footer>

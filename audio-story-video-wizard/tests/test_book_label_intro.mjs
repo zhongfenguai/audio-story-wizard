@@ -20,6 +20,11 @@ function episode(template) {
   ep.script.template = template;
   ep.book = { name: '杀死一只知更鸟', author: '哈珀·李' };
   ep.visual.intro_slogan = '今天分享的是';
+  // 2026-11-04 默认切 inkflow 后，这些 classic 布局用例必须显式声明 classic 及其四把尺子。
+  ep.visual.intro_style = 'classic';
+  ep.visual.flash_covers = 12;
+  ep.visual.flash_slot_s = 0.10;
+  ep.visual.flash_black_s = 0.2;
   return ep;
 }
 

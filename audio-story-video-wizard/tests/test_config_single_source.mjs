@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from '../cli/lib/yaml.mjs';
-import { defaultEpisode, EPISODE_DEFAULTS, deriveBudget } from '../cli/lib/project.mjs';
+import { defaultEpisode, EPISODE_DEFAULTS, PACKAGING_KEYS, deriveBudget } from '../cli/lib/project.mjs';
 import { productionSpeechMode } from '../cli/lib/speech-plan.mjs';
 import { voiceGenerationInputs } from '../cli/lib/voice-artifact.mjs';
 
@@ -116,12 +116,22 @@ const def = defaultEpisode('ep999', '标题占位');
     && EPISODE_DEFAULTS.audio.bgm.tail_fade_lead === 0,
     '新集不带 tail_devoice ⇒ 结尾 BGM 人声哼唱会露出来');
   check('script.enforce_budget 进 DEFAULTS', EPISODE_DEFAULTS.script.enforce_budget === true);
-  check('快闪单轨棘轮进 DEFAULTS(旧三声部退役)',
-    EPISODE_DEFAULTS.audio.sfx.cover === 'candidates/mixkit-1434-ratchet90.wav'
-    && Number(EPISODE_DEFAULTS.audio.sfx.cover_volume) === 0.6
-    && EPISODE_DEFAULTS.audio.sfx.tick === null
+  check('inkflow 快闪保留逐刀 tick，落点水滴默认关',
+    EPISODE_DEFAULTS.audio.sfx.cover === null
+    && EPISODE_DEFAULTS.audio.sfx.cover_mode === 'per-slot'
+    && EPISODE_DEFAULTS.audio.sfx.tick === 'camera-click-1434.mp3'
     && EPISODE_DEFAULTS.audio.sfx.card === null,
-    'ep033/034 终选是连续棘轮「慢90」+ tick/card null;回到旧三声部 = 新集复刻已退役听感');
+    '用户 AB：逐刀 tick 保留；连续马达不如它；水滴落点是“难听”的那一下，默认关');
+  check('inkflow 墨层不再读分集配置（ink_transparent/ink_blackout_s 已退休）',
+    !('ink_transparent' in EPISODE_DEFAULTS.visual)
+    && !('ink_blackout_s' in EPISODE_DEFAULTS.visual)
+    && !PACKAGING_KEYS.visual.includes('ink_transparent')
+    && !PACKAGING_KEYS.visual.includes('ink_blackout_s'),
+    '墨层渲染完全由 inkCloudFieldClip/drop fog 固定参数决定；分集写这两个键也不会生效，只会误导');
+  check('快闪书封亮度归一（coverYAvg + lutyuv 目标 90）',
+    CLI.includes('function coverYAvg(')
+    && CLI.includes("lutyuv=y='clip(val*"),
+    '书封 YAVG 65↔170 会爆闪；必须逐本把 Y 拉到 90 附近，本数/刀距不变');
   check('旧放映机床缺声部会失败(存量兼容)', CLI.includes('function requireFlashVoices(')
     && CLI.includes('快闪三声部不完整'));
   check('visual.watermark 进 DEFAULTS 且默认为 true',
@@ -147,17 +157,19 @@ const def = defaultEpisode('ep999', '标题占位');
     v.images === 10 && v.min_image_count === 10
     && v.skin === 'faded-film-warm' && v.grade === 'film-faded-warm'
     && v.color_palette === 'warm'
-    && JSON.stringify(v.color_window) === JSON.stringify([70, 240])
-    && v.max_spread === 170 && v.min_people === 3
+    && JSON.stringify(v.color_window) === JSON.stringify([20, 240])
+    && v.max_spread === 220 && v.min_people === 3
     && v.motif_pack === 'river' && v.image_pack === 'example_pack',
     'ep033/034 的素材口径没进 DEFAULTS ⇒ 新集又回到 8 图/青绿/暖金');
-  check('开场: 12 本 / 0.10s 刀 / 0.2s 黑场 / 1.8s 识别段 / 1.05s 淡入',
-    v.flash_covers === 12 && v.flash_slot_s === 0.10
-    && v.flash_xfade_s === 0 && v.flash_black_s === 0.2
+  check('开场: inkflow 11 本 / 0.10s 刀 / 无黑场 / 墨 1.0s',
+    v.intro_style === 'inkflow'
+    && v.flash_covers === 11 && v.flash_slot_s === 0.10
+    && v.flash_xfade_s === 0 && v.flash_black_s === 0
+    && v.flash_land_s === 1.0
     && v.flash_hold_s === 1.8 && v.intro_card_fade_s === 1.05
     && v.intro_card_linger_s === 0.45
     && v.intro_lead_s === 1.4 && v.intro_flash === 'after_hook',
-    '开场参数没跟 ep033/034 ⇒ C1/C3/C4 直接红,或新集开场结构分叉');
+    '开场参数没跟 inkflow 标准 ⇒ C1/C3/C4/C7 直接红');
   check('音频: target_lufs -15 / 峰值压限在 audio 顶层',
     EPISODE_DEFAULTS.audio.target_lufs === -15
     && EPISODE_DEFAULTS.audio.peak_tamer_threshold_db === -4
@@ -197,11 +209,23 @@ const def = defaultEpisode('ep999', '标题占位');
     '又退回单一 subtitleFrom 标量 ⇒ 没法只屏蔽大字那几秒');
   check('commands.mjs 有字幕屏蔽窗口的唯一口径函数',
     CLI.includes('function subtitleSuppressWindows('));
-  check('屏蔽窗口 = 报名段(栏目语→书名 cue 结束),不含旧钩子白字',
+  check('屏蔽窗口 = 开场/报名段(inkflow 从 0s 起,classic 从报名起)',
     CLI.includes('const signupEnd = Math.max(')
-      && CLI.includes('windows.push([layout.leadS, signupEnd])')
+      && CLI.includes('const suppressFrom = layout.inkflowMode ? 0 : layout.leadS')
+      && CLI.includes('windows.push([suppressFrom, signupEnd])')
       && !CLI.includes('const hookFrom = 0; // 钩子先行:白字从 0s 画起'),
     '屏蔽范围改成整个片头或只盖栏目语 ⇒ 报名段书名会露出底边字幕/或正文钩子被误伤');
+  // 2026-11-04 hook-first:inkflow 钩子走视频层，底边字幕整体从 0s 让位；
+  // 不再额外把 [0, leadS) 切成另一个独立窗口（那是 2026-10-30 旧设计）。
+  check('不额外把前置钩子段切成独立屏蔽窗',
+    !CLI.includes('windows.push([0, Math.max(0, Number(layout.leadS) - 0.05)])'),
+    '钩子段被切成独立窗口 ⇒ 与 inkflow 整体 0s 让位重复/口径漂移');
+  check('开场无字判据不再豁免前置钩子段',
+    !CLI.includes('isPreRollGap'),
+    '钩子段豁免复活 ⇒ 字幕没烧到钩子上也判不出来');
+  check('字幕框架默认单行(max_lines: 1)',
+    EPISODE_DEFAULTS.subtitle.max_lines === 1,
+    '默认两行 ⇒ 13~24 字整句又被两行硬塞(2026-11-03 用户裁决统一单行)');
   check('cmdSubtitle 传的是窗口而不是整个片头',
     !CLI.includes('subtitleFrom: introHeadS') && CLI.includes('suppress,'),
     'subtitleFrom: introHeadS = 一刀切整个开场');

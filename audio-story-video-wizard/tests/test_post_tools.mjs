@@ -11,10 +11,10 @@ const BEATS = [
   { title: '节拍 6 · 许可', text: '愿你被好好爱着；不用再把爱算成一笔账。' },
 ];
 
-test('pickCaption: 从旁白摘 3–4 句、末句是许可句、不含书名', () => {
+test('pickCaption: 从旁白摘 2–6 句/73–110 字、末句是许可句、不含书名', () => {
   const r = pickCaption(BEATS, '爱的艺术');
-  assert.ok(r.count >= 3 && r.count <= 4, `句数 ${r.count}`);
-  assert.ok(r.chars >= 50 && r.chars <= 130, `字数 ${r.chars}`);
+  assert.ok(r.count >= 2 && r.count <= 6, `句数 ${r.count}`);
+  assert.ok(r.chars >= 73 && r.chars <= 110, `字数 ${r.chars}`);
   const last = r.text.split(/(?<=[。！？])/).filter(Boolean).pop();
   assert.match(last, /不用|不必|愿你/, `末句应为许可句: ${last}`);
   assert.ok(!r.text.includes('爱的艺术'), '书名不能进文案');
@@ -52,5 +52,6 @@ test('subtitleCapacity 是拆条/机检/渲染的同一口径', async () => {
   const { subtitleCapacity } = await import('../cli/lib/media.mjs');
   assert.equal(subtitleCapacity(12, 2), 24);
   assert.equal(subtitleCapacity(12, 3), 36);
-  assert.equal(subtitleCapacity(0, 0), 24, '异常值按默认 12 字 × 2 行');
+  assert.equal(subtitleCapacity(12, 1), 12);
+  assert.equal(subtitleCapacity(0, 0), 12, '异常值按默认 12 字 × 1 行(2026-11-03 起单行)');
 });

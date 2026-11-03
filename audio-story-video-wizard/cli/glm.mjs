@@ -701,7 +701,7 @@ function printHelp() {
   render                           出母片 + 抽帧 + 交付说明 + 交付审核页(delivery.html)
   deliver                          交付审核页:成片/发布面/文稿机检/BGM/素材/封面,供人工审核
                                    (assemble 出预览时已自动生成;此处为手动重出)
-  caption                          从旁白自动摘发布文案(60-130字/3-4句/末句许可/不含书名)
+  caption                          从旁白自动摘发布文案(73-110字/2-6句/末句许可/不含书名)
   cover-src [--book 书名]           按书名从豆瓣抓高清书封,写入 assets/covers 最大编号格
   cover [--auto]                   自动选帧:避开书封段与全部字幕窗口,取最长空档中点
   cover [--candidates 6,6.5,8]      从当前预览生成横竖候选与缩略图，仅写review

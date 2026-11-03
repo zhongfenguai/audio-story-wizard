@@ -62,16 +62,44 @@ test('空段、禁用 CTA 与错配引号仍被拒绝', () => {
   }
 });
 
-test('新集默认 book-label，起稿为语录稿五功能结构', () => {
+test('新集默认 book-label，起稿为「钩子+报名+四段正文」六功能结构', () => {
   assert.equal(episode.script.template, 'book-label');
   const md = renderScriptTemplate(episode, budget);
   const parsed = parseScript(md);
-  assert.equal(parsed.beats.length, 5);
-  assert.match(md, /断言钩/);
+  assert.equal(parsed.beats.length, 6);
+  assert.match(md, /节拍1=完整断言钩/);
   assert.match(md, /误解三连/);
   assert.doesNotMatch(md, /原句钉/);
   assert.match(md, /重新定义/);
   assert.match(md, /许可收尾/);
+});
+
+test('ep045+ 内容标准硬门：报名先行/问句钩子/书名进正文/受害者判决/无生活锚都拦', () => {
+  const ep45 = { ...episode, episode: 'ep045', book: { name: '测试书', author: '作者' } };
+  const contentErrors = (paras) => validateScript(script(paras), ep45, budget)
+    .errors.filter((error) => error.startsWith('内容标准:'));
+  const good = [
+    '你没错，却总在道歉。',
+    '今天分享的是。',
+    '《测试书》。',
+    '吃饭时你记得每个人的忌口。',
+    '没人记得你不吃什么。',
+    '你先说了对不起，别人也没少为难你一点。',
+  ];
+  assert.deepEqual(contentErrors(good), [], '标准稿不应触发内容硬门');
+
+  assert.ok(contentErrors(['今天分享的是。', ...good.slice(1)]).some((e) => e.includes('开场顺序')),
+    '栏目语放节拍1 必须报开场顺序');
+  assert.ok(contentErrors(['你没错，却总在道歉？', ...good.slice(1)]).some((e) => e.includes('不能用问句')),
+    '问句钩子必须报错');
+  assert.ok(contentErrors([...good.slice(0, 3), '《测试书》里说，先道歉的人最委屈。', ...good.slice(4)])
+    .some((e) => e.includes('书名进了正文') || e.includes('书名号')),
+  '书名/书名号进正文必须报错');
+  assert.ok(contentErrors([...good.slice(0, 5), '别人都对不起你。']).some((e) => e.includes('受害者判决')),
+    '受害者判决必须报错');
+  assert.ok(contentErrors([...good.slice(0, 3), '你总是把自己放得很低。', '你习惯了先照顾别人。', '你很少替自己说话。'])
+    .some((e) => e.includes('生活实事锚')),
+  '缺生活锚必须报错');
 });
 
 test('语录稿报名降级为提示；句长/末句是提示', () => {
@@ -338,7 +366,7 @@ test('发布面单一文案工件：占位提示、摘录不符 error、禁项 e
   const goodTags = '读书分享 文字共鸣 文学 情感共鸣 测试书名';
 
   // 缺文案行(骨架占位) → 只提示不阻塞
-  const placeholder = parseScript([head, '- 文案:（待摘：定稿时从旁白摘 3–5 句）', `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
+  const placeholder = parseScript([head, '- 文案:（待摘：定稿时从旁白摘 2–6 句）', `- 标签:${goodTags}`, '## 旁白', ...narration].join('\n'));
   const p = validateScript(placeholder, ep, b);
   assert.ok(p.warnings.some((m) => m.includes('缺「文案:」行')));
   assert.deepEqual(p.errors.filter((m) => m.includes('发布文案')), []);
