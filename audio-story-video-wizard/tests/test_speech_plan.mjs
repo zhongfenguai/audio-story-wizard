@@ -93,8 +93,16 @@ test('局部生成时长只属于指定单元，不能改变字幕原文或混�
   assert.equal(controls.units[0].synth_guidance, 4);
   assert.equal(controls.units[0].synth_num_step, 64);
   assert.equal(controls.units[1].synth_guidance, undefined);
+  const seeded = buildSpeechPlan('特殊词句。普通词句。', {
+    unit_overrides: [{ text: '特殊词句。', seed: 9 }],
+  });
+  assert.equal(seeded.units[0].synth_seed, 9);
+  assert.equal(seeded.units[1].synth_seed, undefined);
   for (const duration_s of [true, 0, 31]) {
     assert.throws(() => buildSpeechPlan('短句。', { unit_overrides: [{ text: '短句。', duration_s }] }));
+  }
+  for (const seed of [true, -1, 1.5, 2147483648]) {
+    assert.throws(() => buildSpeechPlan('短句。', { unit_overrides: [{ text: '短句。', seed }] }));
   }
 });
 

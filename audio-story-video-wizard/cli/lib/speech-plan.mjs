@@ -122,13 +122,14 @@ export function buildSpeechPlan(narration, voice = {}) {
   const synthesis = voice.unit_overrides ?? defaults.unit_overrides;
   if (!Array.isArray(synthesis)) throw new Error('unit_overrides 必须是对象列表');
   for (const rule of synthesis) {
-    if (!rule || Object.keys(rule).some((key) => !['text', 'duration_s', 'guidance', 'num_step'].includes(key))
+    if (!rule || Object.keys(rule).some((key) => !['text', 'duration_s', 'guidance', 'num_step', 'seed'].includes(key))
         || typeof rule.text !== 'string' || !rule.text.trim()
-        || ['duration_s', 'guidance', 'num_step'].every((key) => rule[key] === undefined)
+        || ['duration_s', 'guidance', 'num_step', 'seed'].every((key) => rule[key] === undefined)
         || (rule.duration_s !== undefined && (!Number.isFinite(rule.duration_s) || rule.duration_s < 0.2 || rule.duration_s > 30))
         || (rule.guidance !== undefined && (!Number.isFinite(rule.guidance) || rule.guidance <= 0 || rule.guidance > 10))
-        || (rule.num_step !== undefined && (!Number.isInteger(rule.num_step) || rule.num_step < 8 || rule.num_step > 128))) {
-      throw new Error('单元生成参数需要完整 text；duration_s 为 0.2~30，guidance 为 (0,10]，num_step 为 8~128 整数');
+        || (rule.num_step !== undefined && (!Number.isInteger(rule.num_step) || rule.num_step < 8 || rule.num_step > 128))
+        || (rule.seed !== undefined && (!Number.isInteger(rule.seed) || rule.seed < 0 || rule.seed > 2147483647))) {
+      throw new Error('单元生成参数需要完整 text；duration_s 为 0.2~30，guidance 为 (0,10]，num_step 为 8~128 整数，seed 为非负整数');
     }
     const hits = units.filter((unit) => unit.text === normalize(rule.text));
     if (hits.length !== 1 || hits[0].synth_override) {
@@ -138,6 +139,7 @@ export function buildSpeechPlan(narration, voice = {}) {
     if (rule.duration_s !== undefined) hits[0].synth_duration_s = rule.duration_s;
     if (rule.guidance !== undefined) hits[0].synth_guidance = rule.guidance;
     if (rule.num_step !== undefined) hits[0].synth_num_step = rule.num_step;
+    if (rule.seed !== undefined) hits[0].synth_seed = rule.seed;
   }
   const plan = { version: 1, strategy: 'semantic-units', source_text: source,
     pace: pace > 0 ? pace : 1, sentences, units };

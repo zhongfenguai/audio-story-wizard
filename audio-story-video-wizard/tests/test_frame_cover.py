@@ -135,7 +135,7 @@ class TestFrameCover(unittest.TestCase):
                             '-frames:v','1',str(image)],check=True,capture_output=True)
             config=p/'episode.yaml'
             text=config.read_text()
-            config.write_text(text.replace('color_window: [70, 240]','color_window: [0, 60]'))
+            config.write_text(text.replace('color_window: [20, 240]','color_window: [0, 60]'))
             gate = ROOT / 'scripts'
             precheck_script = "import json,sys;sys.path.insert(0,sys.argv[1]);from color_gate import precheck;print(json.dumps(precheck(sys.argv[2],'warm-fixture')))"
             def precheck():
@@ -146,7 +146,8 @@ class TestFrameCover(unittest.TestCase):
             self.assertEqual(warm.returncode,0,warm.stdout+warm.stderr)
             self.assertTrue(json.loads(warm.stdout)[0]['ok'])
             self.assertTrue(precheck()[0], '下载预检必须接受本集warm调色板内的缩略图')
-            config.write_text(text)
+            # 恢复原始配置后，将色域改为 teal 范围，暖色图(hue=30)应被拒
+            config.write_text(text.replace('color_window: [20, 240]','color_window: [160, 260]'))
             teal=run_glm(['color',str(image),'--strict','--json'],p)
             self.assertEqual(teal.returncode,1,teal.stdout+teal.stderr)
             self.assertFalse(json.loads(teal.stdout)[0]['ok'])

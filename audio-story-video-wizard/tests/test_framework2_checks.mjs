@@ -1,7 +1,7 @@
 /** 写作偏好只作建议；格式、引用标记和禁用项仍执行硬校验。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScript, validateScript, renderScriptTemplate, renderPackManifest, extractBenchmarkNotes, resolveScriptTemplate } from '../cli/lib/text.mjs';
+import { parseScript, validateScript, renderScriptTemplate, renderPackManifest, extractBenchmarkNotes, resolveScriptTemplate, parseBriefSeed, briefContentGaps, validateEvidenceArtifact } from '../cli/lib/text.mjs';
 import { defaultEpisode, deriveBudget } from '../cli/lib/project.mjs';
 import { buildSpeechPlan } from '../cli/lib/speech-plan.mjs';
 
@@ -62,16 +62,28 @@ test('空段、禁用 CTA 与错配引号仍被拒绝', () => {
   }
 });
 
-test('新集默认 book-label，起稿为「钩子+报名+四段正文」六功能结构', () => {
+test('新集默认 book-label，起稿保留报名与四个内容功能，不铺机械槽位', () => {
   assert.equal(episode.script.template, 'book-label');
   const md = renderScriptTemplate(episode, budget);
   const parsed = parseScript(md);
   assert.equal(parsed.beats.length, 6);
-  assert.match(md, /节拍1=完整断言钩/);
-  assert.match(md, /误解三连/);
-  assert.doesNotMatch(md, /原句钉/);
-  assert.match(md, /重新定义/);
-  assert.match(md, /许可收尾/);
+  assert.match(md, /处境/);
+  assert.match(md, /证据/);
+  assert.match(md, /理解或陪伴/);
+  assert.match(md, /落点/);
+  assert.doesNotMatch(md, /误解三连；/);
+  assert.doesNotMatch(md, /2–3 次/);
+  assert.match(md, /最强发现段/);
+});
+
+test('literary-note 有独立起稿骨架，不恢复全书讲书', () => {
+  const ep = { ...episode, script: { ...episode.script, template: 'literary-note' } };
+  const md = renderScriptTemplate(ep, budget);
+  assert.equal(parseScript(md).beats.length, 6);
+  assert.match(md, /文学微解读/);
+  assert.match(md, /一个人物\/意象\/概念/);
+  assert.match(md, /QUOTE_CHECK/);
+  assert.match(md, /不先报作者生平/);
 });
 
 test('ep045+ 内容标准硬门：报名先行/问句钩子/书名进正文/受害者判决/无生活锚都拦', () => {
@@ -315,7 +327,7 @@ test('写作包只承接文稿结论，剔除画面选材条件', () => {
   assert.match(pack, /不构成选材判据/);
 });
 
-test('声口层判据：对抗场景首句、无时间纵深、辩护句、无生活锚各自提示（2026-10-24 立，全 warning）', () => {
+test('声口层判据：对抗首句/辩护/生活锚提醒，缺时间纵深不提示', () => {
   const ep = {
     ...episode,
     book: { name: '测试书名', author: '作者' },
@@ -333,11 +345,11 @@ test('声口层判据：对抗场景首句、无时间纵深、辩护句、无�
   ].join('\n'));
   const d = validateScript(defender, ep, b);
   assert.ok(d.warnings.some((m) => m.includes('声口:首句是')), '对抗场景首句要提示');
-  assert.ok(d.warnings.some((m) => m.includes('时间纵深')), '缺时间纵深要提示');
+  assert.ok(!d.warnings.some((m) => m.includes('时间纵深')), '缺时间纵深不再提示，避免隐性配额');
   assert.ok(d.warnings.some((m) => m.includes('辩护句')), '辩护句要提示');
   assert.ok(d.warnings.some((m) => m.includes('生活实事锚')), '缺生活锚要提示');
 
-  // 过来人声口稿：完成时结论首句 + 时间纵深 + 叹息式规律 + 生活锚 —— 声口四条全静默
+  // 过来人声口稿：完成时结论首句 + 叹息式规律 + 生活锚 —— 可判的声口提醒静默
   const elder = parseScript([
     '## 旁白',
     '### 第1段', '人到了一定的年纪，就开始享受一个人了。一个人吃饭，不是没有伴，是不想再陪笑。',
@@ -346,6 +358,71 @@ test('声口层判据：对抗场景首句、无时间纵深、辩护句、无�
   ].join('\n'));
   const e = validateScript(elder, ep, b);
   assert.ok(!e.warnings.some((m) => m.includes('声口')), '过来人声口不应触发声口提示');
+});
+
+test('ep046 内容规则：按材料写，许可/人称不作配额；2026-11-05 起声口提醒恢复为 warning（ep047 沉淀）', () => {
+  const ep = { ...episode, episode: 'ep046', book: { name: '测试书', author: '作者' } };
+  const parsed = script([
+    '你有没有过这样的时刻？',
+    '今天分享的是。',
+    '《测试书》。',
+    '书中人物曾用后来的答案责怪从前的选择。',
+    '当时的他只有当时的恐惧与信息。',
+    '成长不是提前知道答案，是允许答案来晚。',
+    '我们都曾这样走过。',
+  ]);
+  const result = validateScript(parsed, ep, budget);
+  assert.deepEqual(result.errors, []);
+  // 许可/身份收尾配额、人称配额仍是取消的（不恢复）。
+  assert.ok(!result.warnings.some((m) => /你.*出现|许可\/身份|没有检测到「不是/.test(m)));
+  // 时间纵深不提醒；生活材料按既有可判词表给声口提示，不代替人工判断。
+  assert.ok(!result.warnings.some((m) => m.includes('时间纵深')));
+  assert.ok(result.warnings.some((m) => m.includes('泛化水问')));
+});
+
+test('ep046 证据门：书中事实必须有已核工件，纯生活材料不强制', () => {
+  const ep = { ...episode, episode: 'ep046', book: { name: '测试书', author: '作者' } };
+  const literary = script(['一个命题。', '今天分享的是。', '《测试书》。', '书中人物做了一个选择。', '这让当代处境有了新的解释。']);
+  assert.ok(validateEvidenceArtifact(literary, ep, '').errors.some((m) => m.includes('缺 review/QUOTE_CHECK.md')));
+  const checked = [
+    '书目：测试书',
+    '版本：合法电子版本',
+    '章节/上下文：第一章，人物选择前后',
+    '转述：第一章人物选择',
+    '证据状态：已核',
+  ].join('\n');
+  assert.deepEqual(validateEvidenceArtifact(literary, ep, checked).errors, []);
+  const life = script(['一个命题。', '今天分享的是。', '《测试书》。', '吃饭时你记得每个人的忌口。', '没人记得你不吃什么。']);
+  assert.deepEqual(validateEvidenceArtifact(life, ep, '').errors, []);
+});
+
+test('BRIEF v5 保留种子契约，同时检查独有发现与证据锚', () => {
+  const seed = parseBriefSeed([
+    '| 种子ID | RT-02 |', '| 心理任务 | 重新解释 |', '| 欲望 | 被理解 |',
+    '| 冲突 | 想被理解 ↔ 不会表达 |', '| 规律 | 需求要被看见 |',
+    '| 表层误因 | 我不够好 |', '| 独有发现 | 没表达的需求难以被回应 |',
+    '| 证据锚 | 一个真实的关系场景 |', '| 证据工件 | 无 |',
+    '| 选书理由 | 本书与关系表达有真实关联 |',
+  ].join('\n'));
+  assert.deepEqual(briefContentGaps(seed), []);
+  const pack = renderPackManifest({ ...episode, episode: 'ep046' }, budget, '', seed);
+  assert.match(pack, /pack_version: v5/);
+  assert.match(pack, /独有发现：没表达的需求/);
+  assert.match(pack, /证据锚：一个真实/);
+  assert.match(pack, /按内容选择/);
+  assert.deepEqual(briefContentGaps({ ...seed, finding: '' }), ['独有发现']);
+  assert.deepEqual(briefContentGaps({ ...seed, bookReason: '' }), ['选书理由']);
+});
+
+test('新集证据必须已核，旧稿型不能绕过新内容契约', () => {
+  const ep = { ...episode, episode: 'ep046', book: { name: '活着', author: '余华' } };
+  const literary = script(['一个命题。', '今天分享的是。', '《活着》。', '《活着》里的福贵仍在过日子。']);
+  assert.ok(validateEvidenceArtifact(literary, ep, '版本：合法版本\n章节/上下文：第一章\n转述：情节\n').errors
+    .some((message) => message.includes('已核')));
+  const mergedSignup = script(['一个命题。', '今天分享的是。《活着》。', '《活着》里的福贵仍在过日子。']);
+  assert.ok(validateEvidenceArtifact(mergedSignup, ep, '').errors.some((message) => message.includes('QUOTE_CHECK')));
+  const oldTemplate = { ...ep, script: { ...ep.script, template: 'mainline' } };
+  assert.ok(validateScript(literary, oldTemplate, budget).errors.some((message) => message.includes('不允许旧稿型')));
 });
 
 test('发布面单一文案工件：占位提示、摘录不符 error、禁项 error、正常摘录全过（2026-10-24 立）', () => {

@@ -17,6 +17,7 @@ export { voiceQualityErrors } from './voice-artifact.mjs';
 import { approvedPreviewVersion, previewBuildVersion, previewInputs, previewInputDrift,
   previewRecordPath, recordPreviewBuild, writeArtifactRecord, readArtifactRecord,
   isLinkedFile, isSameFile } from './artifact-contract.mjs';
+import { approvedScriptVersion, writingContract } from './writing-contract.mjs';
 import { coverManifestPath } from './cover-output.mjs';
 import {
   ffmpeg, probe, measureLoudness, measureBandLevel, analyzeAv, freezeStats, parseSrt, buildSrt, buildAss,
@@ -27,6 +28,7 @@ import {
 import {
   parseScript, validateScript, renderScriptTemplate, renderPackManifest, plainText, cjkCount,
   extractBenchmarkNotes, validateCaptionArtifact, parseBriefSeed, resolveScriptTemplate,
+  isContentV2, briefContentGaps, validateEvidenceArtifact,
 } from './text.mjs';
 import { platformProfile, assess } from './metric-profiles.mjs';
 import { auditAssets, measureColor, colorVerdict, auditColorPalette, auditMotifPack, epNum, MIN_CLIP_HEIGHT, visualPlan, LEDGER_REL, greenShareVerdict } from './assets.mjs';
@@ -49,9 +51,14 @@ export class CommandError extends Error {
 
 /** 直接执行生产命令也要遵守进入门控，不能只保护 advance 和 run。 */
 function requireGate(root, target) {
+  const state = readState(root);
   const required = stageTable().entry_gates[target];
-  if (required && !confirmedStages(readState(root)).has(required)) {
+  if (required && !confirmedStages(state).has(required)) {
     throw new CommandError(`GATE BLOCKED: 进入 ${target} 需要 ${required} 已确认。先进入并验收该阶段。`, 3);
+  }
+  if (target === 'VOICE') {
+    try { approvedScriptVersion(root, state, loadEpisode(root)); }
+    catch (error) { throw new CommandError(`GATE BLOCKED: ${error.message}`, 3); }
   }
 }
 
@@ -213,7 +220,7 @@ function readVoiceTiming(root, stem) {
  * 推导顺带消掉"换稿忘改 = 画面说 A、旁白说 B"的低级事故:画面字永远等于旁白字。
  */
 export function hookTextOf(episode, voiceTiming, opts = {}) {
-  const raw = episode.visual?.hook_text;
+  const raw = opts.ignoreExplicit ? '' : episode.visual?.hook_text;
   const explicit = (Array.isArray(raw) ? raw : String(raw ?? '').split('\n'))
     .map((s) => String(s).trim()).filter(Boolean);
   if (explicit.length) return explicit;
@@ -297,6 +304,52 @@ export function subtitleSuppressWindows(episode, layout, voiceTiming) {
   return windows.filter(([s, e]) => e - s > 0.05);
 }
 
+const CUE_WORD_SEGMENTER = (() => {
+  try {
+    return typeof Intl !== 'undefined' && Intl.Segmenter
+      ? new Intl.Segmenter('zh', { granularity: 'word' })
+      : null;
+  } catch {
+    return null;
+  }
+})();
+
+/**
+ * 超长分句 → 若干单行。
+ *
+ * 2026-11-04 修:旧实现按 `lineCap` 硬切,13 字分句会拆成 12+1,
+ * 「却没说出真正卡住你的地方」被切成「…你的地」+「方」——单字只闪 0.36s,
+ * 观众看到的是断字而不是换行(ep046 实案)。现在按词边界均衡拆:
+ * 先把分句切成词,再按「目标字数」收行,避免尾条过短;词本身超宽时才硬切。
+ */
+function splitLongClause(clause, lineCap) {
+  const chars = Array.from(clause);
+  if (chars.length <= lineCap) return [clause];
+  const count = Math.ceil(chars.length / lineCap);
+  const target = Math.ceil(chars.length / count);
+  const segments = CUE_WORD_SEGMENTER
+    ? [...CUE_WORD_SEGMENTER.segment(clause)].map((s) => s.segment)
+    : chars;
+  const chunks = [];
+  let cur = '';
+  const flush = () => { if (cur) { chunks.push(cur); cur = ''; } };
+  for (const segment of segments) {
+    const parts = Array.from(segment);
+    if (parts.length > lineCap) {
+      flush();
+      for (let i = 0; i < parts.length; i += lineCap) chunks.push(parts.slice(i, i + lineCap).join(''));
+      continue;
+    }
+    const curLen = Array.from(cur).length;
+    // 当前行已接近目标、或再加会越界:先收行,别在词中间下刀。
+    if (cur && (curLen + parts.length > lineCap
+      || (curLen + parts.length > target && chunks.length < count - 1))) flush();
+    cur += segment;
+  }
+  flush();
+  return chunks;
+}
+
 /**
  * 语义单元 → 字幕条(只拆文字,**不改时间窗**;时间按字数比例在调用处分摊)。
  *
@@ -314,7 +367,7 @@ export function chunkSemanticCue(text, maxChars, maxLines) {
     if (cur && (cur + clause).length > lineCap) { chunks.push(cur); cur = ''; }
     if (clause.length > lineCap) {
       if (clause.length <= cap) { chunks.push(clause); continue; }   // 只有显式 max_lines≥2 才会走到
-      for (let i = 0; i < clause.length; i += lineCap) chunks.push(Array.from(clause).slice(i, i + lineCap).join(''));
+      chunks.push(...splitLongClause(clause, lineCap));
       continue;
     }
     cur += clause;
@@ -378,29 +431,95 @@ export function cmdScript(root, args, log) {
         : null;
       if (sheets.length) log.warn(benchmark);
     }
-    const packRules = fs.readFileSync(path.join(SKILL_DIR, 'assets', 'writer-rules.md'), 'utf8')
-      .replaceAll('../references/script-review-checklist.md', 'script-review-checklist.md')
-      .replaceAll('../references/selection.md', 'selection.md');
-    fs.writeFileSync(path.join(path.dirname(packDir), 'writer-rules.md'), packRules, 'utf8');
-    fs.copyFileSync(path.join(SKILL_DIR, 'references', 'script-review-checklist.md'), path.join(path.dirname(packDir), 'script-review-checklist.md'));
-    fs.copyFileSync(path.join(SKILL_DIR, 'references', 'selection.md'), path.join(path.dirname(packDir), 'selection.md'));
+    // 先验证全部输入，失败时不留下看似可用的半成品。
+    const seed = readBriefSeed(root);
+    if (isContentV2(episode)) {
+      const gaps = briefContentGaps(seed);
+      if (gaps.length) {
+        log.err(`本集 BRIEF 缺:${gaps.join('、')} —— ep046 起先写清独有发现与证据锚，再生成写作包`);
+        return 1;
+      }
+    }
+    if (['book-label', 'literary-note'].includes(resolveScriptTemplate(episode)) && !seed) {
+      const msg = '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起每集必须先取种子再写稿，见 seeds/seed-bank.md';
+      if (epNum(epStem(episode)) >= 38) { log.err(msg); return 1; }
+      log.warn(msg);
+    }
+    const manifest = renderPackManifest(episode, budget, benchmark, seed);
+    const packRoot = path.dirname(packDir);
+    // 在同级临时目录生成、完整校验后原子换包；失败保留旧包，不能新旧混用。
+    const staging = fs.mkdtempSync(path.join(path.dirname(packRoot), '.writing-pack-'));
+    const previous = `${packRoot}.previous-${process.pid}`;
+    let committed = false;
+    try {
+    const snapshot = (source, target, replacements = []) => {
+      let text = fs.readFileSync(source, 'utf8');
+      for (const [from, to] of replacements) text = text.replaceAll(from, to);
+      fs.writeFileSync(path.join(staging, target), text);
+    };
+    const common = [
+      ['../assets/writer-rules.md', 'writer-rules.md'],
+      ['../assets/script-review-template.md', 'script-review-template.md'],
+      ['../assets/brief-template.md', 'brief-template.md'],
+      ['../assets/source-card-template.md', 'source-card-template.md'],
+      ['../references/selection.md', 'selection.md'],
+      ['../references/content-sources.md', 'content-sources.md'],
+      ['../../seeds/seed-bank.md', 'seed-bank.md'],
+    ];
+    snapshot(path.join(SKILL_DIR, 'assets', 'writer-rules.md'), 'writer-rules.md');
+    for (const name of ['script-review-checklist.md', 'selection.md', 'content-sources.md',
+      'narration-craft.md', 'writing-and-review.md', 'writing-craft.md', 'content-experiment.md']) {
+      snapshot(path.join(SKILL_DIR, 'references', name), name, common);
+    }
+    for (const name of ['script-review-template.md', 'brief-template.md', 'source-card-template.md',
+      'quote-check-template.md', 'reader-voice-template.md']) {
+      snapshot(path.join(SKILL_DIR, 'assets', name), name, common);
+    }
+    snapshot(path.join(SKILL_DIR, 'assets', 'writing-pack-manifest.md'), 'writing-pack-manifest.md');
     // 种子接进写作包：库随包下发，本集种子写进 manifest 第 0 节。
     const seedBankSrc = path.join(SKILL_DIR, '..', 'seeds', 'seed-bank.md');
     if (fs.existsSync(seedBankSrc)) {
-      fs.copyFileSync(seedBankSrc, path.join(path.dirname(packDir), 'seed-bank.md'));
+      fs.copyFileSync(seedBankSrc, path.join(staging, 'seed-bank.md'));
+      const seedBankTarget = path.join(staging, 'seed-bank.md');
+      const seedBank = fs.readFileSync(seedBankTarget, 'utf8').split('\n').map((line) => (
+        /^#{1,6}\s|^>\s版本|^>\s铁律|^>\s`ep/.test(line)
+        || line.includes('audio-story-video-wizard/')
+        || line.includes('../seeds/')
+        || line.includes('../benchmark/')
+        || line.includes('../大麦哥')
+      ) ? null : line).filter((line) => line !== null).join('\n');
+      fs.writeFileSync(seedBankTarget, seedBank);
     }
-    const seed = readBriefSeed(root);
-    fs.writeFileSync(packDir, renderPackManifest(episode, budget, benchmark, seed), 'utf8');
-    if (resolveScriptTemplate(episode) === 'book-label') {
-      if (seed) {
-        log.info(`本集种子已接入写作包:${seed.id}`);
-      } else {
-        const msg = '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起每集必须先取种子再写稿，见 seeds/seed-bank.md';
-        // ep038 起（新集）硬拦；存量集（≤37）只提示，不回填。
-        if (epNum(epStem(episode)) >= 38) { log.err(msg); return 1; }
-        log.warn(msg);
-      }
+    fs.writeFileSync(path.join(staging, 'manifest.md'), manifest, 'utf8');
+    // 校验暂存包本身；不读取尚未提交的正式目录。
+    const stagedRoot = path.join(staging, 'project');
+    fs.mkdirSync(stagedRoot);
+    fs.symlinkSync(staging, path.join(stagedRoot, 'writing-pack'), 'dir');
+    if (isContentV2(episode)) fs.copyFileSync(path.join(root, 'BRIEF.md'), path.join(stagedRoot, 'BRIEF.md'));
+    const stagedErrors = writingContract(stagedRoot, episode).errors
+      .filter((error) => /^(写作包|BRIEF)/.test(error));
+    if (stagedErrors.length) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      for (const error of stagedErrors) log.err(error);
+      return 1;
     }
+    if (fs.existsSync(packRoot)) fs.renameSync(packRoot, previous);
+    try {
+      fs.renameSync(staging, packRoot);
+      committed = true;
+    } catch (error) {
+      if (fs.existsSync(previous) && !fs.existsSync(packRoot)) fs.renameSync(previous, packRoot);
+      throw error;
+    }
+    // 提交后清理旧包失败不能回报“生成失败”：新包已生效，保留备份并明确告警。
+    if (fs.existsSync(previous)) {
+      try { fs.rmSync(previous, { recursive: true, force: true }); }
+      catch (error) { log.warn(`新写作包已提交；旧包备份清理失败，请稍后手动处理 ${previous}: ${error.message}`); }
+    }
+    } finally {
+      if (!committed) fs.rmSync(staging, { recursive: true, force: true });
+    }
+    if (seed) log.info(`本集种子已接入写作包:${seed.id}`);
     log.ok(`写作包已生成:${path.relative(root, packDir)}`);
     return 0;
   }
@@ -415,7 +534,17 @@ export function cmdScript(root, args, log) {
 
   const script = parseScript(fs.readFileSync(scriptFile, 'utf8'));
   const verdict = validateScript(script, episode, budget);
-  if (resolveScriptTemplate(episode) === 'book-label' && !readBriefSeed(root)) {
+  const evidence = validateEvidenceArtifact(script, episode, (() => {
+    const p = path.join(root, 'review', 'QUOTE_CHECK.md');
+    return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+  })());
+  verdict.errors.push(...evidence.errors);
+  verdict.warnings.push(...evidence.warnings);
+  if (isContentV2(episode)) {
+    const gaps = briefContentGaps(readBriefSeed(root));
+    if (gaps.length) verdict.errors.push(`本集 BRIEF 缺:${gaps.join('、')} —— 先写清独有发现与证据锚，再定稿`);
+  }
+  if (['book-label', 'literary-note'].includes(resolveScriptTemplate(episode)) && !readBriefSeed(root)) {
     const newEp = epNum(epStem(episode)) >= 38;
     const hasBrief = fs.existsSync(path.join(root, 'BRIEF.md'));
     const msg = newEp
@@ -2570,7 +2699,7 @@ function assembleImpl(root, args, log) {
           const textEnd = layout.inkflowLandS + layout.inkflowHookHold;
           // hook-first：墨窗透的是书名（钩子已在开头出现过）。
           const hookLines = layout.inkflowBookCue
-            ? hookTextOf(episode, [layout.inkflowBookCue], { singleLineMax: 13 })
+            ? hookTextOf(episode, [layout.inkflowBookCue], { singleLineMax: 13, ignoreExplicit: true })
             : [];
           const fogFile = inkCloudFieldClip(tmpDir, { cw, ch, fps, landS: layout.inkflowLandS }, log);
           const coverFile = realCovers[k - 1];
@@ -4535,7 +4664,7 @@ function checkImpl(root, args, log) {
         ? voiceTiming.find((c) => !isSignup(c) && (Number(c?.start) || 0) >= (Number(layout.sloganCue?.start) || 0))
         : voiceTiming[0]);
     if (hookCue) {
-      // H1 钩子族轮换:A→B→C,按集数分配;句式不对就报警(不阻塞,先让人看见)
+      // ep046+：按内容选钩子，A/B/C 仅记录；显式指定仍核对。旧集保持轮换。
       // 生效边界 ep≥43(2026-10-29 用户裁决当天的最新一集);存量集不追溯,免得满屏假警报。
       const HOOK_FAMILY_FROM_EP = 43;
       // 2026-10-30 钩子前置后,H1 要核对的是**前置钩子**(报名之前那句),不是正文首句。
@@ -4546,7 +4675,9 @@ function checkImpl(root, args, log) {
         : (coldCues.length ? coldCues[0] : hookCue);
       const hookText = String(familyCue?.text ?? familyCue?.zh ?? '').trim();
       if (hookText && Number.isFinite(epN) && epN >= HOOK_FAMILY_FROM_EP) {
-        const fam = checkHookFamily({ epN, text: hookText, config: episode.visual?.hook_family });
+        const familyConfig = epN >= 46 && !['A', 'B', 'C'].includes(String(episode.visual?.hook_family || '').toUpperCase())
+          ? 'auto' : episode.visual?.hook_family;
+        const fam = checkHookFamily({ epN, text: hookText, config: familyConfig });
         if (fam.ok) log.info(`H1 ${fam.message}`);
         else warnings.push(`H1 ${fam.message}`);
       }
@@ -5491,7 +5622,7 @@ export function cmdQuark(root, args, log) {
 
 const CAPTION_PERMIT = /^(不用|不必|别再|不用再|不必再|愿你|也该|请把|把[^，。]{0,6}还)/;
 
-/** 纯函数：从节拍里挑 2–6 句发布文案（73–110 字、末句许可、不含书名/书名号）。 */
+/** 纯函数：从节拍里挑 2–6 句发布文案（优先发现/机制句，许可不再是必需结尾）。 */
 export function pickCaption(beats = [], book = '') {
   const sentences = [];
   (Array.isArray(beats) ? beats : []).forEach((beat, bi) => {
@@ -5517,7 +5648,7 @@ export function pickCaption(beats = [], book = '') {
   const scored = sentences
     .map((x, i) => ({ ...x, i }))
     .filter((x) => x.i < lastIdx)
-    .map((x) => ({ ...x, score: (/你|我们/.test(x.s) ? 2 : 0) + (x.s.length >= 10 && x.s.length <= 30 ? 1 : 0) + (x.bi >= 5 ? 1 : 0) }))
+    .map((x) => ({ ...x, score: (/不是|而是|机制|原来|其实|意味着|根源|真正|需要|选择|成长|理解/.test(x.s) ? 3 : 0) + (/你|我们/.test(x.s) ? 1 : 0) + (x.s.length >= 10 && x.s.length <= 30 ? 1 : 0) }))
     .sort((a, b) => b.score - a.score);
 
   const chosen = [];

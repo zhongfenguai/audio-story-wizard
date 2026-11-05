@@ -42,7 +42,7 @@ def node_eval(script):
     )
 
 
-def make_project(tmp: str, duration: int = 54, framework: int = 1) -> Path:
+def make_project(tmp: str, duration: int = 54, framework: int = 1, episode: str = 'ep') -> Path:
     """创建隔离分集；显式旧框架供兼容性用例使用。"""
     project = Path(tmp) / "ep"
     result = run_glm(["init", str(project), "--title", "测试集", "--duration", str(duration)], tmp)
@@ -56,7 +56,17 @@ def make_project(tmp: str, duration: int = 54, framework: int = 1) -> Path:
         text = text.replace("template: book-label", "template: six-beat", 1)
         yaml_path.write_text(text, encoding="utf-8")
     yaml_path = project / "episode.yaml"
-    yaml_path.write_text(yaml_path.read_text().replace("mode: hybrid", "mode: video", 1))
+    yaml_path.write_text(re.sub(r'^episode:\s*\S+', f'episode: {episode}',
+                                yaml_path.read_text(), count=1, flags=re.M)
+                         .replace("mode: hybrid", "mode: video", 1))
+    episode_number = int(re.search(r'\d+', episode).group()) if re.search(r'\d+', episode) else 0
+    if episode_number >= 46:
+        (project / 'BRIEF.md').write_text('\n'.join([
+            '| 种子ID | RT-01 |', '| 心理任务 | 被理解 |', '| 欲望 | 想被理解 |',
+            '| 冲突 | 想开口 ↔ 怕打扰 |', '| 规律 | 讲述有时帮助整理 |',
+            '| 独有发现 | 把感受讲出次序 |', '| 证据锚 | 聊天框写了又删 |',
+            '| 选书理由 | 本书与讲述处境有真实关联 |',
+        ]), encoding='utf-8')
     return project
 
 
@@ -191,7 +201,9 @@ class TestScriptCommand(unittest.TestCase):
             result = run_glm(['script'], project)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             skeleton = (project / 'SCRIPT.md').read_text(encoding='utf-8')
-            self.assertEqual(skeleton.count('### 节拍'), 5)
+            self.assertEqual(skeleton.count('### 节拍'), 6)
+            self.assertIn('### 节拍 4 · 证据', skeleton)
+            self.assertIn('### 节拍 5 · 理解或陪伴', skeleton)
             self.assertNotIn('认知槽', skeleton)
 
     def test_check_passes_good_script(self):
@@ -435,16 +447,38 @@ class TestScriptCommand(unittest.TestCase):
                              '写作包内 writer-rules 的 selection 链接必须是包内相对路径')
             checklist = project / 'writing-pack' / 'script-review-checklist.md'
             self.assertTrue(checklist.exists(), '写作包没带审稿清单，manifest 链接会是死链')
-            self.assertEqual(checklist.read_bytes(), (ROOT / 'references' / 'script-review-checklist.md').read_bytes())
+            self.assertIn('writer-rules.md', checklist.read_text(encoding='utf-8'))
+            self.assertNotIn('../assets/writer-rules.md', checklist.read_text(encoding='utf-8'),
+                             '写作包内审稿清单的写手规则链接必须可解析')
             selection = project / 'writing-pack' / 'selection.md'
             self.assertTrue(selection.exists(), '写作包没带选题选书口径，manifest 链接会是死链')
-            self.assertEqual(selection.read_bytes(), (ROOT / 'references' / 'selection.md').read_bytes())
+            self.assertIn('writer-rules.md', selection.read_text(encoding='utf-8'))
+            self.assertNotIn('../assets/writer-rules.md', selection.read_text(encoding='utf-8'),
+                             '写作包内选题规则的写手规则链接必须可解析')
             text = manifest.read_text(encoding='utf-8')
             self.assertIn('writer-rules.md', text)
             self.assertIn('script-review-checklist.md', text)
             self.assertIn('selection.md', text)
             self.assertIn('writer-rules.md', text)
-            self.assertIn('script-review-checklist.md', text)
+    def test_pack_only_failure_does_not_leave_partial_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, framework=2, episode='ep046')
+            (project / 'BRIEF.md').write_text('| 种子ID | RT-01 |\n', encoding='utf-8')
+            result = run_glm(['script', '--pack-only'], project)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse((project / 'writing-pack' / 'manifest.md').exists())
+            self.assertEqual(list((project / 'writing-pack').iterdir()), [])
+
+    def test_pack_only_has_no_dead_local_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, framework=2, episode='ep046')
+            result = run_glm(['script', '--pack-only'], project)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for doc in (project / 'writing-pack').glob('*.md'):
+                for link in re.findall(r'\]\(([^)]+)\)', doc.read_text(encoding='utf-8')):
+                    if ':' in link:
+                        continue
+                    self.assertTrue((doc.parent / link.split('#')[0]).exists(), f'{doc.name} → {link}')
 
 
 @unittest.skipUnless(NODE, "需要 node")

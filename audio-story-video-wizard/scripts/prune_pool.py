@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""素材池剪枝：把已被出片集用过的池内素材移进废纸篓，池子只留未用图（滚动缓冲）。
+"""素材池剪枝（可选工具，默认不运行）：把已被出片集用过的池内素材移进废纸篓。
+
+⚠️ 2026-11-04 起 L1 政策为「常驻库，不做已用回收」：入池素材不因被用过而移出，
+   复用间隔由 references/素材台账.md 的「入库集」列保证（≥10 集）。
+   本脚本仅在**明确授权腾空间**时手工运行；日常收尾不要跑它。
+   分层契约见 references/storage-layers.md。
 
 - 依据 references/素材台账.md 的「入库集」列；台账只留 sha256/来源，跨集查重不依赖文件。
 - 默认 dry-run；--apply 才移动（移到 ~/.Trash/glm-pool-prune-<时间>/，可恢复）。
@@ -23,6 +28,10 @@ def main():
     ap.add_argument('--keep-ep', action='append', default=[], help='跳过这些集的入库素材（可多次；默认 ep045）')
     args = ap.parse_args()
     keep = set(args.keep_ep or ['ep045'])
+
+    print('⚠️  L1 政策：常驻库，不做已用回收（2026-11-04）。')
+    print('    本脚本仅用于明确授权腾空间；日常收尾不要运行。见 references/storage-layers.md')
+    print()
 
     text = open(LEDGER, encoding='utf-8').read()
     used = {}

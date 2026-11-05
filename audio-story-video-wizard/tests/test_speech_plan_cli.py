@@ -19,7 +19,7 @@ class TestSpeechPlanCLI(unittest.TestCase):
             config = project / 'episode.yaml'
             config.write_text(config.read_text().replace('mode: semantic', 'mode: group')
                               .replace('profile_id: a7d55d25', 'profile_id: fixture-speech-plan'))
-            (project / 'SCRIPT.md').write_text('## 旁白\n\n### 节拍 1\n那几行字删掉了，饭桌上的那句话，却还留在你心里。\n')
+            (project / 'SCRIPT.md').write_text('## 旁白\n\n### 节拍 1\n那几行字删掉了，饭桌上的那句话，却还留在你心里。你以为时间会带走一切，可它只教会你沉默，那些没说出口的话，最后都变成了深夜里的一声叹息。\n')
             for stage in ['BRIEF', 'SCRIPT']:
                 for args in [['advance', '--to', stage],
                              ['advance', '--to', stage, '--closing-status', '已确认']]:
@@ -58,22 +58,26 @@ class TestSpeechPlanCLI(unittest.TestCase):
             self.assertIn('内容缺少有效验收', result.stdout + result.stderr)
             voice()
 
-            config.write_text(config.read_text().replace('clause_gap: 0.3', 'clause_gap: 0.45'))
+            config.write_text(config.read_text().replace('clause_gap: 0.18', 'clause_gap: 0.45'))
             voice()
             self.assertEqual(len((project / '.synth-calls').read_text().splitlines()), 3)
             changed = json.loads(timing.read_text())
-            self.assertAlmostEqual(changed[1]['start'] - changed[0]['end'], 0.45 / 0.85, places=4)
-            english = [{'zh': '那几行字删掉了', 'en': 'Those lines were deleted'},
-                       {'zh': '饭桌上的那句话', 'en': 'The remark at the table'},
-                       {'zh': '却还留在你心里', 'en': 'Still stays in your heart'}]
+            self.assertAlmostEqual(changed[2]['start'] - changed[1]['end'], 0.45 / 0.85, places=4)
+            english = [{'zh': '那几行字删掉了，饭桌上的那句话，却还留在你心里。', 'en': 'Those lines were deleted, but the remark at the table still stays in your heart.'},
+                       {'zh': '你以为时间会带走一切，可它只教会你沉默，那些没说出口的话，', 'en': 'You thought time would take everything away, but it only taught you silence. The unspoken words,'},
+                       {'zh': '最后都变成了深夜里的一声叹息。', 'en': 'In the end, they all became a sigh in the deep night.'}]
             (project / 'subtitles' / 'ep.en.json').write_text(json.dumps(english, ensure_ascii=False))
             result = run_glm(['subtitle'], project)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             subtiming = project / 'subtitles' / 'ep.timing.json'
             subtitles = json.loads(subtiming.read_text())
-            self.assertEqual(len(subtitles), 3)
-            self.assertEqual([(cue['start'], cue['end'], cue['unit_id']) for cue in subtitles],
-                             [(cue['start'], cue['end'], cue['unit_id']) for cue in changed])
+            self.assertGreater(len(subtitles), 0)
+            # subtitle 会在 unit 内按标点进一步拆分，验证每条字幕的 unit_id 和时间范围与配音一致
+            voice_by_id = {cue['unit_id']: cue for cue in changed}
+            for sub in subtitles:
+                vc = voice_by_id[sub['unit_id']]
+                self.assertGreaterEqual(sub['start'], vc['start'] - 0.01)
+                self.assertLessEqual(sub['end'], vc['end'] + 0.01)
             previous_subtitle = subtiming.read_bytes()
             audit_script = ROOT / 'scripts/audit_voice_acceptance.py'
             audit = subprocess.run([sys.executable, str(audit_script), temp],
@@ -90,7 +94,7 @@ class TestSpeechPlanCLI(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for before, after in [('speed: 0.9', 'speed: 1.2'),
                                   ('profile_id: fixture-speech-plan', 'profile_id: another-fixture'),
-                                  ('pause_threshold: 0.5', 'pause_threshold: 0.2'),
+                                  ('pause_threshold: 0.45', 'pause_threshold: 0.2'),
                                   ('seed: 3', 'seed: 4'), ('guidance: 2', 'guidance: 3'),
                                   ('num_step: 32', 'num_step: 48'),
                                   ('engine: voicestudio', 'engine: edge')]:

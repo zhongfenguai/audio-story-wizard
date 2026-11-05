@@ -34,6 +34,7 @@ audio-story-video-wizard/assets/pool/**/*.mp4
 audio-story-video-wizard/assets/pool/**/*.jpg
 audio-story-video-wizard/assets/pool/**/*.jpeg
 audio-story-video-wizard/assets/pool/**/*.png
+audio-story-video-wizard/assets/pool/**/*.webp
 !audio-story-video-wizard/assets/pool/**/_sheet.png
 
 **/.quark-materials.local.json
@@ -106,3 +107,40 @@ benchmark/**/*.mp4
 
 # 本地归档（2026-10-26 清理）：不进仓库，误删从这里捞
 .archive/
+
+# ---- 开场/字幕实验产物（2026-11-04 盘点补漏）----
+# 实验结论（README/LEDGER/FEEDBACK 等 md、脚本、txt、json、清单）照常入库，
+# 只忽略体积大的媒体本体与抽帧序列；这些目录此前未被任何规则覆盖，
+# `git add .` 会误把上百 MB 的 mov/mp4 提交进仓库。
+audio-story-video-wizard/review/**/*.mp4
+audio-story-video-wizard/review/**/*.mov
+audio-story-video-wizard/review/**/*.png
+audio-story-video-wizard/review/**/*.jpg
+audio-story-video-wizard/review/**/*.jpeg
+audio-story-video-wizard/review/**/*.zip
+audio-story-video-wizard/review/**/*.wav
+# 已入库的追踪预览图不受上面的 png 规则影响，显式反选避免误读
+!audio-story-video-wizard/review/bookplate-align-preview.png
+episodes/ep041/hyperframes-exp/out/*.mp4
+episodes/ep041/hyperframes-exp/media/**/*.mp4
+episodes/ep041/hyperframes-exp/media/**/*.m4a
+episodes/ep041/hyperframes-exp/media/**/*.jpg
+episodes/ep041/hyperframes-exp/media/**/*.png
+episodes/ep041/hyperframes-exp/media/fonts/*.ttf
+episodes/ep041/hyperframes-exp/media/fonts/*.ttc
+episodes/**/review/retakes/*.wav
+episodes/ep043/review/**/*.mov
+episodes/**/assets/book/*.jpg
+# ep045 这张书封已入库追踪，显式反选避免"规则命中已追踪文件"的歧义
+!episodes/ep045/assets/book/蛤蟆先生去看心理医生.jpg
+# 对标主页采集的临时样本图（结论在 profile-*/*.json，图片可重截）
+benchmark/**/profile-*/*.png
+benchmark/**/profile-*/*.jpg
+
+# ---- 临时探针脚本 ----
+.tmp*
+**/.tmp*
+
+# ---- 过期浏览器缓存 ----
+.cache/
+

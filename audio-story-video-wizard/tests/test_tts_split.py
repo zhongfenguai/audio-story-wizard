@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import sys
 import unittest
 import urllib.error
 from pathlib import Path
@@ -19,6 +20,12 @@ SCRIPT = ROOT / 'scripts' / 'voicestudio_tts.py'
 
 
 def _load():
+    # 只在本模块导入期显式解析脚本依赖，不污染后续测试的模块搜索路径。
+    for name in ('voice_content', 'voice_identity'):
+        spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / f'{name}.py')
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
     spec = importlib.util.spec_from_file_location('vs_tts_under_test', SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

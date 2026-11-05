@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defaultEpisode, SKILL_ROOT } from '../cli/lib/project.mjs';
 import { introLayout, introPresentation } from '../cli/lib/media.mjs';
+import { hookTextOf } from '../cli/lib/commands.mjs';
 
 function tempRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'glm-inkflow-'));
@@ -95,6 +96,33 @@ test('inkflow：钩子/长书名被字幕拆成两条时，锚点覆盖完整文
   assert.ok(Math.abs(l.inkflowBookCue.start - 4.30) < 1e-6);
   assert.ok(Math.abs(l.inkflowBookCue.end - 5.30) < 1e-6);
   assert.equal(l.inkflowBodyCue.zh, '正文第一句。');
+});
+
+test('inkflow：合并字幕拆条保留原文标点，钩子不在词语中间断开', () => {
+  const root = tempRoot();
+  const cues = [
+    { start: 0, end: 1.36, zh: '人最难说出口的', text: '人最难说出口的，' },
+    { start: 1.36, end: 2.89, zh: '往往是心事的开头', text: '往往是心事的开头。' },
+    { start: 3.27, end: 4.28, zh: '今天分享的是', text: '今天分享的是。' },
+    { start: 7.11, end: 8.87, zh: '《测试书》', text: '《测试书》。' },
+  ];
+  const layout = introLayout(root, ep(), 'ep999', { cues });
+  assert.equal(layout.inkflowHookCue.zh, '人最难说出口的往往是心事的开头');
+  assert.equal(layout.inkflowHookCue.text, '人最难说出口的，往往是心事的开头。');
+  assert.deepEqual(hookTextOf(ep(), [layout.inkflowHookCue], { singleLineMax: 10 }),
+    ['人最难说出口的', '往往是心事的开头']);
+});
+
+test('inkflow：长停顿后的独立句不并入前置钩子', () => {
+  const root = tempRoot();
+  const cues = [
+    { start: 0, end: 1, zh: '真正的钩子', text: '真正的钩子。' },
+    { start: 3, end: 4, zh: '另一句正文', text: '另一句正文。' },
+    { start: 4.5, end: 5.5, zh: '今天分享的是', text: '今天分享的是。' },
+    { start: 6, end: 7, zh: '《测试书》', text: '《测试书》。' },
+  ];
+  const layout = introLayout(root, ep(), 'ep999', { cues });
+  assert.equal(layout.inkflowHookCue.text, '真正的钩子。');
 });
 
 test('classic 默认未被 inkflow 改写：显式 classic 仍是 12 本 + 0.2s 黑场', () => {

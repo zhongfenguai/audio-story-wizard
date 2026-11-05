@@ -11,10 +11,19 @@ import {
 import { readState, stateCommand, statePath, loadEpisode, confirmedStages, stageTable } from './project.mjs';
 import { visualPlan } from './assets.mjs';
 import { approvedPreviewVersion } from './artifact-contract.mjs';
+import { writingPackErrors } from './writing-contract.mjs';
 import { withRenderLock } from './render-lock.mjs';
 
 /** 每个阶段对应的「工具」以及推进它的判据归谁。 */
 const PLAN = [
+  {
+    stage: 'WRITING_PACK',
+    label: '写作包',
+    hint: '当前规则·本集材料·审稿契约',
+    impl: (root, args, log) => cmdScript(root,
+      { ...args, flags: { ...args.flags, 'pack-only': true } }, log),
+    gate: 'machine',
+  },
   {
     stage: 'SCRIPT',
     label: '文案自检',
@@ -139,15 +148,25 @@ export function cmdRun(root, args, log) {
     catch { confirmed.delete('PREVIEW'); }
   }
   const currentIdx = stages.indexOf(state.current_stage);
+  // 历史项目的 WRITING_PACK 没有确认历史，也不能因新步骤回退重做；
+  // 尚未完成正文的项目才从打包开始。直接 --from 仍由用户显式控制。
+  const hasScript = fs.existsSync(path.join(root, 'SCRIPT.md'));
+  const episode = loadEpisode(root);
+  const episodeNumber = Number(String(episode.episode || '').match(/\d+/)?.[0] || 0);
+  const needsPack = episodeNumber >= 46 && !confirmed.has('SCRIPT')
+    && writingPackErrors(root, episode).length > 0;
+  const resumeFrom = (needsPack || !hasScript) && !confirmed.has('SCRIPT')
+    ? 'WRITING_PACK' : 'SCRIPT';
   const firstUnconfirmed = PLAN.findIndex((s) => !confirmed.has(s.stage));
   const explicitFrom = args.flags.from ? stages.indexOf(String(args.flags.from).toUpperCase()) : -1;
   if (args.flags.from && !PLAN.some((step) => stages.indexOf(step.stage) === explicitFrom)) {
     throw new CommandError(`未知起点阶段:${args.flags.from}`);
   }
+  const defaultFrom = needsPack && !confirmed.has('SCRIPT') ? stages.indexOf('WRITING_PACK')
+    : Math.max(currentIdx, firstUnconfirmed >= 0 ? stages.indexOf(PLAN[firstUnconfirmed].stage) : targetIdx);
   const startIdx = Math.max(
-    explicitFrom >= 0 ? explicitFrom : Math.max(currentIdx, firstUnconfirmed >= 0
-      ? stages.indexOf(PLAN[firstUnconfirmed].stage) : targetIdx),
-    stages.indexOf('SCRIPT'),
+    explicitFrom >= 0 ? explicitFrom : defaultFrom,
+    stages.indexOf(resumeFrom),
   );
   const todo = PLAN.filter((s) => {
     const i = stages.indexOf(s.stage);
@@ -181,7 +200,7 @@ export function cmdRun(root, args, log) {
       '定好后跑:glm advance --to BRIEF --closing-status 已确认 --note "<依据>",再跑 glm run');
   }
 
-  const inv = visualPlan(root, loadEpisode(root), { allowFallback: Boolean(args.flags['allow-fallback']) });
+  const inv = visualPlan(root, episode, { allowFallback: Boolean(args.flags['allow-fallback']) });
   if (dryRun) {
     console.log('\n计划:');
     for (const [i, s] of todo.entries()) {

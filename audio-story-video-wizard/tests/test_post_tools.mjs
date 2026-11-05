@@ -22,6 +22,16 @@ test('pickCaption: 从旁白摘 2–6 句/73–110 字、末句是许可句、�
   assert.ok(!r.text.includes('今天分享的是'), '报名段不能进文案');
 });
 
+test('pickCaption: 优先发现/机制句，非许可结尾也可成立', () => {
+  const r = pickCaption([
+    { text: '你总把没被回应理解成自己不值得。' },
+    { text: '需求没有被说出来时，别人很难恰好接住。' },
+    { text: '关系里的沉默，有时也是一种没有说出口的请求。' },
+  ]);
+  assert.match(r.text, /需求没有被说出来/);
+  assert.ok(!/愿你|不必|不用/.test(r.text));
+});
+
 test('pickCaption: 每句都必须是旁白原文（可逐句回查）', () => {
   const r = pickCaption(BEATS, '爱的艺术');
   const narration = BEATS.map((b) => b.text).join('');

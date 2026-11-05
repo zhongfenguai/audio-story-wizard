@@ -44,6 +44,16 @@ test('checkHookFamily: 对族通过,错族报出「本集该用哪族」', () =>
   assert.equal(none.actual, null);
 });
 
+test('ep046+ 默认按内容选钩子，显式指定仍可核对', () => {
+  assert.equal(assignHookFamily(46), 'CONTENT');
+  assert.equal(assignHookFamily(46, 'B'), 'B');
+  const content = checkHookFamily({ epN: 46, text: '当时的选择只有当时能看见的答案。' });
+  assert.equal(content.ok, true);
+  assert.match(content.message, /按内容选择/);
+  const explicit = checkHookFamily({ epN: 46, text: '如果当时只有那些答案。', config: 'A' });
+  assert.equal(explicit.ok, false);
+});
+
 test('三族都有模板与说明,不许只有 id', () => {
   for (const id of ['A', 'B', 'C']) {
     assert.ok(HOOK_FAMILIES[id].template.length > 4, `${id} 缺模板`);

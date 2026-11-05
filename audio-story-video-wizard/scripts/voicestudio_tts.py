@@ -655,12 +655,13 @@ def load_speech_plan(path, text):
         if duration is not None and (isinstance(duration, bool) or not isinstance(duration, (int, float))
                 or not math.isfinite(duration) or not 0.2 <= duration <= 30):
             raise ValueError('单元生成时长必须在 0.2~30 秒之间')
-        for field, lower, upper in [('synth_guidance', 0, 10), ('synth_num_step', 8, 128)]:
+        for field, lower, upper in [('synth_guidance', 0, 10), ('synth_num_step', 8, 128),
+                                    ('synth_seed', 0, 2147483647)]:
             value = unit.get(field)
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
                     or not math.isfinite(value) or value < lower or value > upper
                     or (field == 'synth_guidance' and value == 0)
-                    or (field == 'synth_num_step' and int(value) != value)):
+                    or (field in ('synth_num_step', 'synth_seed') and int(value) != value)):
                 raise ValueError('单元生成参数无效: ' + field)
         rules = unit.get('pronunciations', [])
         if not isinstance(rules, list):
@@ -940,7 +941,8 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
                     context.append((None, spoken))
                     continue
                 chosen = getattr(a, 'quality_reports', {}).get(neighbor['id'], {}).get('seed')
-                seed = chosen if chosen is not None else getattr(a, 'previous_seeds', {}).get(neighbor['id'], a.seed)
+                seed = chosen if chosen is not None else neighbor.get(
+                    'synth_seed', getattr(a, 'previous_seeds', {}).get(neighbor['id'], a.seed))
                 take = argparse.Namespace(**{**vars(a), 'seed': seed,
                     'synth_duration_s': neighbor.get('synth_duration_s'),
                     'guidance': neighbor.get('synth_guidance', a.guidance),
@@ -956,6 +958,7 @@ def synthesize_speech_plan(plan, a, ff, tmp, cache_dir):
             checker.context = context if len(context) > 1 else []
         # 局部模型参数只影响本单元，不能泄漏到后续正常单元。
         take_args = argparse.Namespace(**{**vars(a),
+            'seed': unit.get('synth_seed', a.seed),
             'guidance': unit.get('synth_guidance', a.guidance),
             'num_step': unit.get('synth_num_step', a.num_step)})
         wav, cached, take_seed = obtain_unit_wav(text, unit['id'], take_args, ff, tmp, cache_dir,

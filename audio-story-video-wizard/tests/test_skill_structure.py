@@ -144,7 +144,7 @@ class TestReferencesAndAssets(unittest.TestCase):
         """EPISODE_DEFAULTS 里引用的音效文件必须真实存在 —— 默认值悬空会让新项目首跑就静默掉音效。"""
         import re
         proj = (ROOT / "cli" / "lib" / "project.mjs").read_text(encoding="utf-8")
-        referenced = re.findall(r"(?:intro|cover):\s*'([^']+\.(?:mp3|wav))'", proj)
+        referenced = re.findall(r"(?:intro|cover|tick):\s*'([^']+\.(?:mp3|wav))'", proj)
         self.assertTrue(referenced, "project.mjs 里找不到默认音效引用")
         for name in referenced:
             self.assertTrue((ROOT / "assets" / "sfx" / name).exists(),
@@ -200,10 +200,9 @@ class TestReferencesAndAssets(unittest.TestCase):
     def test_motion_rules_documented(self):
         """动效规则必须写死。
 
-        ⚠️ 2026-10-04 用户裁决:**画面走实拍视频段**(`visual/clips/*.mp4`),
-        静态图 + Ken Burns 只作兜底 —— 早期"静图 + 动效、不使用真视频素材"的做法
-        实测 67% 时间画面完全不动、观感像翻 PPT,已被否。
-        所以这里断言的是**现行**规则(实拍优先),别照旧断言把它改回静态图。
+        2026-10-30 起默认 static 模式（纯摄影静图 + Ken Burns 缓推），
+        hybrid 额外掺 1 段实拍仅在明确需要时开启。
+        这里断言的是动效规则文档存在，不限定具体模式。
         """
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("Ken Burns", text)
@@ -415,26 +414,15 @@ class TestVisualSelectionBoundary(unittest.TestCase):
 
 
 class TestTopicBookSelectionPolicy(unittest.TestCase):
-    """选题与选书（2026-10-23 语录稿口径）——新集只做语录稿，旧模板只读兼容。
-
-    依据：对标账号A 57 条样本 + 13 条全量转写全是语录体（0 书中场景、0 作者叙事）；
-    我们在此基础上加 1–2 句可核原句钉做差异化。选题先定伤口题（你被怎样
-    对待/误解），不选管理题；书做背书位（封面 + tag + 原句钉），正文是
-    替“你”说话的判断句链。
-    这组护栏锁四件事：
-      ① selection.md 是唯一入口，写清书型分层、语录稿、原句钉与候选数；
-      ② SKILL / BRIEF / workflow 真的路由到它，不是只多一份文档；
-      ③ 立项卡字段在场（书型、伤口题、原句钉、书名标签测试、备选、失败条件）；
-      ④ 不新增阶段，旧模板只读、不再作为新集选项。
-    """
+    """内部比较候选，Agent 给唯一推荐；书与处境的关联不得由未核简介冒充。"""
 
     def _text(self, rel):
         return (ROOT / rel).read_text(encoding="utf-8")
 
     def test_selection_doc_has_tiers_label_and_candidates(self):
         t = self._text("references/selection.md")
-        for phrase in ("先定伤口题", "书型分层", "语录稿", "book-label",
-                       "至少 3 个候选", "重新定义", "许可"):
+        for phrase in ("先定心理任务", "书型分层", "共鸣语录", "book-label",
+                       "至少保留两个备选", "独有发现", "证据锚", "literary-note"):
             self.assertIn(phrase, t, f"selection.md 缺选题口径：{phrase}")
 
     def test_skill_routes_to_selection(self):
@@ -443,8 +431,8 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
 
     def test_brief_has_the_selection_card(self):
         t = self._text("assets/brief-template.md")
-        for phrase in ("选题卡", "书型分层", "语录稿", "伤口题",
-                       "备选书目", "失败条件", "书名标签测试"):
+        for phrase in ("选题卡", "书型分层", "心理任务", "读者处境", "独有发现",
+                       "证据锚", "备选书目", "失败条件", "书名标签测试"):
             self.assertIn(phrase, t, f"brief-template.md 缺立项卡字段：{phrase}")
 
     def test_writing_entrypoints_link_selection(self):
@@ -453,10 +441,14 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
                     "references/production-runbook.md"):
             self.assertIn("selection.md", self._text(rel), f"{rel} 没指向选题与选书")
 
-    def test_workflow_requires_candidates_inside_brief(self):
+    def test_workflow_recommends_instead_of_delegating_angle_choice(self):
         t = self._text("references/workflow.md")
-        for phrase in ("选题卡", "至少 3 个候选", "选题与选书"):
+        for phrase in ("选题卡", "一个明确推荐", "不让用户从多个角度", "选题与选书"):
             self.assertIn(phrase, t, f"workflow BRIEF 缺：{phrase}")
+        for rel in ("SKILL.md", "references/workflow.md", "references/production-runbook.md"):
+            text = self._text(rel)
+            self.assertNotIn("至少 3 个候选", text, f"{rel} 又把候选数变成用户交互")
+            self.assertNotIn("先定伤口题", text, f"{rel} 恢复了已废止的伤口题")
 
     def test_backup_book_change_returns_to_brief(self):
         """换备选书 = 改了已确认书目，必须回 BRIEF 重新确认，不能绕过 ENTRY_GATES。"""
@@ -475,11 +467,12 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
         self.assertIn("手写 `BRIEF.md`", workflow,
                       "workflow 没写清 BRIEF 是手写产物")
 
-    def test_book_label_is_the_only_new_template(self):
+    def test_book_label_default_and_literary_note_experiment(self):
         t = self._text("references/selection.md")
         self.assertIn("只读兼容", t, "selection.md 没写清旧模板只读")
         self.assertIn("不再作为新集选项", t,
                       "selection.md 没写清旧模板不再作为新集选项")
+        self.assertIn("literary-note", t, "文学微实验未独立声明")
         template = self._text("assets/episode-template.yaml")
         self.assertIn("template: book-label", template,
                       "新集模板必须默认 book-label")

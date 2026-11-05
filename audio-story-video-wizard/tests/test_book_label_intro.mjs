@@ -182,6 +182,11 @@ test('钩子白字取旁白第一句(钩子先行),显式 hook_text 优先', () 
   assert.equal(hookHoldOf(ep, cues), 3.5, '挂第一句实测时长');
   ep.visual.hook_text = ['显式钩子两行', '第二行'];
   assert.deepEqual(hookTextOf(ep, cues), ['显式钩子两行', '第二行']);
+  assert.deepEqual(
+    hookTextOf(ep, [cues[2]], { singleLineMax: 13, ignoreExplicit: true }),
+    ['贾平凹的《自在独行》'],
+    'inkflow 墨窗书名不能被显式钩子白字覆盖',
+  );
 });
 
 test('语录稿无口语报名时，书名在引出行出现不算报名，钩子从第 1 句起', () => {

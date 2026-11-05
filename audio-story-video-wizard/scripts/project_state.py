@@ -311,6 +311,22 @@ def command_advance(args: argparse.Namespace) -> int:
     confirms_target = target == "PREVIEW" and args.status in CONFIRMED_STATUSES and not (
         target == current and args.closing_status is not None)
     confirms_preview = confirms_current or confirms_target
+    script_version = None
+    confirms_script = args.closing_status in CONFIRMED_STATUSES and (
+        current == "SCRIPT" or (target == "SCRIPT" and args.status in CONFIRMED_STATUSES))
+    if confirms_script or target == "VOICE":
+        contract = Path(__file__).resolve().parent.parent / "cli/lib/writing-contract.mjs"
+        mode = "approve" if target == "VOICE" and not confirms_script else "check"
+        try:
+            result = subprocess.run(["node", str(contract), str(path.parent), mode],
+                                    capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"GATE BLOCKED: 无法校验写作版本: {exc}", file=sys.stderr)
+            return 3
+        if result.returncode != 0:
+            print(f"GATE BLOCKED: {result.stderr.strip()}", file=sys.stderr)
+            return 3
+        script_version = result.stdout.strip()
     if confirms_preview or target == "FINAL_RENDER":
         contract = Path(__file__).resolve().parent.parent / "cli/lib/artifact-contract.mjs"
         try:
@@ -329,7 +345,8 @@ def command_advance(args: argparse.Namespace) -> int:
             "status": args.closing_status,
             "at": now_iso(),
             "note": args.note or "",
-            **({"artifact_version": preview_version} if confirms_current else {}),
+            **({"artifact_version": preview_version} if confirms_current else
+               {"artifact_version": script_version} if confirms_script else {}),
         })
         data["stage_status"] = args.closing_status
 

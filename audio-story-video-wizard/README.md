@@ -2,7 +2,7 @@
 
 用于制作音频优先的竖屏书评和金句视频：文案、配音、素材、字幕、预览、成片检查与交付。可作为 Agent Skill 使用，也可以直接运行 Node CLI。
 
-当前默认是 VoiceStudio 本地配音、混合素材和 ffmpeg 合成。素材由 glm visual 优先从本地素材池准备（或从夸克按需补充），背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 hybrid，使用 1 段首镜实拍与至少 10 张正文摄影图（单镜停留 ≈5.8s）；video 为全视频模式，static 为显式静图模式。默认账号皮肤暖调、素材窗绿 70–240°、人物 ≥3 张、中文单语字幕；配音引擎、时长、版式及字幕参数集中在 episode.yaml，默认值来自 EPISODE_DEFAULTS，本集已确认的覆盖优先。默认 65 秒、248 字/分、book-label，段落数量按内容决定；不从上一集自动继承预算。
+当前默认是 VoiceStudio 本地配音、纯静图素材和 ffmpeg 合成。素材由 glm visual 优先从本地素材池准备（或从夸克按需补充），背景保持账号统一观感，不跟书目或文稿题材绑定。新集 visual.mode 为 static（1 条品牌开场视频 + 至少 10 张正文摄影图，单镜停留 ≈5.8s）；hybrid 额外掺 1 段实拍，video 为全视频模式。默认账号皮肤暖调、素材窗 20–240°、人物 ≥3 张、中文单语字幕；配音引擎、时长、版式及字幕参数集中在 episode.yaml，默认值来自 EPISODE_DEFAULTS，本集已确认的覆盖优先。默认 65 秒、248 字/分、book-label，段落数量按内容决定；不从上一集自动继承预算。
 
 ## 开始
 
@@ -32,7 +32,7 @@ node "$GLM_ENTRY" advance --to SCRIPT --closing-status 已确认 --note "<定稿
 node "$GLM_ENTRY" run
 ~~~
 
-此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。run 在需要人工确认的文稿、画面和预览处停下。机器检查通过不能代替定稿或试听。文稿门是 `glm script --check`（报名/句长/引文/CTA），成片门是 `glm check`（媒体/字幕/响度/封面）；两者分开，都要过。
+此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。`ep046+` 的 run 会先准备写作包，再停在 SCRIPT 等人工审稿；确认须有结构化审稿结论且未关闭阻塞项为零，并绑定写作包、正文和审稿版本。机器检查通过不能代替定稿或试听。文稿门是 `glm script --check`（报名/句长/引文/CTA），成片门是 `glm check`（媒体/字幕/响度/封面）；两者分开，都要过。
 
 常用生产命令：
 
@@ -70,7 +70,7 @@ node "$GLM_ENTRY" run
 ## 依赖
 
 - Node.js 22.12 或更新版本，CLI 使用内置模块。
-- Python 3；具体配音引擎的依赖由 doctor 检查。
+- Python 3；基础媒体与测试依赖见 `scripts/requirements.txt`，具体配音引擎的依赖由 doctor 检查。
 - ffmpeg：GLM_FFMPEG 指定路径、PATH，或 Python imageio-ffmpeg。
 - VoiceStudio 引擎需要本地服务和本集指定的 profile；edge-tts 需要对应 Python 环境与网络。
 - 对标深看需要登录态浏览器和 OCR；没有这些能力时使用人工提供的证据。
@@ -90,7 +90,9 @@ node <技能目录>/scripts/build_publish_catalog.mjs <工作区目录>
 ## 验证
 
 ~~~bash
-python3 -m unittest discover -s tests -v
+# 使用项目生产解释器；也可在自建环境先安装 scripts/requirements.txt。
+TTS_PYTHON=python3 \
+  python3 -m unittest discover -s tests -v
 node --test tests/*.mjs
 ~~~
 

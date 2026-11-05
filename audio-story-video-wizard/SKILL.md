@@ -7,7 +7,7 @@ description: 制作音频优先的竖屏书评、金句和有声故事视频，�
 
 把一本书或一个主题制作成可验收、可恢复的竖屏短视频。宿主无关：支持读写文件、执行命令的 Agent 可以执行；能力不足时按降级路径交付。
 
-新集默认混合模式：1 段首镜实拍视频与至少 10 张正文摄影静图（ep033/ep034 定版的单镜停留 ≈5.8s）。`visual.mode` 显式选择 hybrid、video 或 static；全视频是正式可选模式，纯静图需显式选择或授权兜底。素材数量、色域和模式的统一说明见 [风格与素材](references/style-pack.md)。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中文单语字幕（双语按本集配置），账号皮肤暖调、素材窗 20–240°（暖/绿/蓝）/人物 ≥3 张（参考）。默认目标 65 秒、预算语速 248 字/分、`script.template: book-label`；本集已确认的 episode.yaml 覆盖默认，成片长度以音频实测为准，不从上一集自动继承时长。
+新集默认纯静图模式（static）：1 条品牌开场视频 + 至少 10 张正文摄影静图（单镜停留 ≈5.8s）。`visual.mode` 显式选择 static、hybrid 或 video；hybrid 会额外掺 1 段实拍，只有明确需要时才开。素材数量、色域和模式的统一说明见 [风格与素材](references/style-pack.md)。默认使用本地 VoiceStudio 配音、ffmpeg 合成和中文单语字幕（双语按本集配置），账号皮肤暖调、素材窗 20–240°（暖/绿/蓝）/人物 ≥3 张（参考）。默认目标 65 秒、预算语速 248 字/分、`script.template: book-label`；本集已确认的 episode.yaml 覆盖默认，成片长度以音频实测为准，不从上一集自动继承时长。
 
 ## 交互与授权
 
@@ -43,7 +43,7 @@ node <技能目录>/cli/glm.mjs run
 ## 6 道硬门控
 
 1. 选题、时长、书目未确认，不动笔。
-2. 文案未定稿，不做正式配音。
+2. 文案未定稿，不做正式配音。`ep046+` 的 SCRIPT 确认须有完整写作包和结构化审稿，且认领/指认、来源与选书关联、阻塞项、复核结论均已关闭；确认绑定包、稿、审稿版本。
 3. 画面与字幕样式未确认，不做全量合成。
 4. 预览未验收，不渲染成片。
 5. 未获授权，不调用任何付费 API。
@@ -64,10 +64,10 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 
 | 阶段或问题 | 阅读入口 | 执行要求 |
 |---|---|---|
-| 选题与选书 | [选题与选书](references/selection.md)、[需求模板](assets/brief-template.md) | 先定伤口题，再按书型 A/B/C/D 选书；BRIEF 至少 3 个候选；书做封面/tag/报名书名，正文不叙事 |
+| 选题与选书 | [选题与选书](references/selection.md)、[需求模板](assets/brief-template.md)、[内容来源](references/content-sources.md) | ep046+ 先定心理任务、独有发现与证据锚；内部比较候选，默认只交付一个推荐；书中事实/引文须有 QUOTE_CHECK |
 | BRIEF | [需求模板](assets/brief-template.md)、[阶段流程](references/workflow.md) | 确认书目、主题、目标时长和范围 |
 | BENCHMARKS | [对标方法](references/benchmark-playbook.md)、[对标账号A对标规范](references/benchmark-notes.md) | 区分实测、推算与未知，OCR 引用人工核对 |
-| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[写作工序](references/writing-craft.md)、[写手规则](assets/writer-rules.md)、[句型库](assets/quote-style-patterns.md) | 新集默认 book-label（语录稿）：五功能与声口层的唯一权威表在写手规则 §一/§四；书做背书位，事实可追溯；发布文案=旁白摘录（写手规则 §五） |
+| WRITING_PACK / SCRIPT | [写作与审稿](references/writing-and-review.md)、[写稿审稿清单](references/script-review-checklist.md)、[写作工序](references/writing-craft.md)、[写手规则](assets/writer-rules.md)、[口播审阅·语言工艺](references/narration-craft.md) | 默认 book-label；显式实验 literary-note。按心理任务写最短组织线：被理解/陪伴不强制机制，解释型稿查条件与句间因果；交稿先过认领而非指认，工艺不设配额；发布文案摘最强发现段 |
 | VOICE | [配音选型](references/voice-selection.md)、生产手册 §3 | 保留已确认的音色；修改参数后重建音频与时间轴 |
 | VISUAL | [风格与素材](references/style-pack.md)、[素材交接规范](references/quark-material-spec.md)、[开场结构](references/intro-template.md)、生产手册 §4 | 先从本地素材池补齐，缺口再从夸克按需补齐，输出联系表；按账号观感验收，不与内容题材绑定；BENCHMARKS 的视觉母题只作参考，不作选材判据 |
 | SUBTITLE | 生产手册 §5 | 配音变化后重建；英文用中文原文或起声时间锚定 |
@@ -76,12 +76,12 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 | FEEDBACK | [复盘流程](references/workflow.md) | 使用本集 publish.platform；未知数据留空，不编造指标 |
 | 状态字段 | [状态规范](references/state-schema.md) | 进度不替代真实产物；返工撤销旧确认 |
 
-写作默认走 `book-label`（语录稿），结构、声口与发布面的唯一事实源是 [写手规则](assets/writer-rules.md)：书做背书位、“你”是主语；声口是过来人，不是辩护者（§四）；发布面是单一「文案」工件——旁白摘录、书名不进文案（§五）。正文不叙事、不出现作者生平。选题先定伤口题，再按书型选书：散文/随笔优先，心理/自助标题最直接，文学小说同样按语录稿做。完整口径见 [选题与选书](references/selection.md)。书名与事实须核实，机器通过不代表人工定稿。
+`ep046` 起写作默认走 `book-label`（共鸣语录），也可在 BRIEF 显式选 `literary-note`（文学微解读）。唯一事实源是 [写手规则](assets/writer-rules.md)：先定心理任务、读者处境、独有发现与证据锚，再写本集主任务需要的最短组织线。被理解/陪伴稿不强制误因推翻或机制教学；解释型稿检查条件与句间因果。先检查“认领而非指认”：动作与补写内心分开，允许听众只认同一部分、仍然说不清、没有进步，不用“终于明白/讲清”验收听众。命名、排比、类比、时间纵深、词锋、回环与许可收尾按材料选，不设配额；至少一处真实具体材料仍是底线。书中事实/引文必须有 `review/QUOTE_CHECK.md`，读者评论只提炼脱敏处境。发布文案摘自旁白最强发现段，不机械抄首段。机器通过不代表温柔、共鸣或人工定稿。
 
 ## 生产约束
 
 - 时长预算：中文字数 = duration_s ÷ 60 × wpm。改时长或语速预算后重新检查文稿。
-- 选题与选书按 [选题与选书](references/selection.md)：BRIEF 至少 3 个候选，记录书型、书名标签测试、备选和失败条件；`book-label` 是新集唯一模板，旧模板只读兼容。
+- 选题与选书按 [选题与选书](references/selection.md)：内部保留候选比较与淘汰理由，默认只给用户一个明确推荐、依据和必要风险；不把筛选责任转成交互多选题。BRIEF 记录心理任务、独有发现、证据锚、选书理由、版本、备选和失败条件；默认 `book-label`，`literary-note` 仅显式实验，旧模板只读兼容。
 - 配音引擎支持 voicestudio、volc 和 edge-tts。VoiceStudio 按统一计划合成语义单元，缓存与新候选都经内容验收后装配样本级时间轴；身份漂移、识别失败和候选耗尽时停止交付，契约见运行契约。
 - 机器不能判定的读音只能在真实人耳听审后使用 voice-accept，记录绑定原声音频；不是免验收。共享配音判据变更前先审计存量验收，迁移和覆盖配置见 [运行契约](references/runtime-contract.md)。切换引擎或音色先确认，已有授权沿用。
 - 新集素材优先从本地素材池准备（`glm pool`：`--pack` 取视频，`--images` 取摄影图），缺口再由 glm visual 从夸克按需补充，glm color 检查本集色域。背景按账号统一观感选择，不与书目或文稿题材绑定；分类不决定调色板。来源与 SHA256 随正式选用记录，书封末张必须对应本集书目。不得以“是否出现书中元素”或“匹配度”为由拒收、换料或要求补拍。C6a 绿系占比仅记录（绿不是硬指标）、C6b 人物 ≥3 张为参考（`PEOPLE.json` 数据底座）；干净治愈由逐图明度/饱和 + 人工验收，正脸/姿态纪律仍是人工关。
@@ -120,6 +120,8 @@ glm run 在 SCRIPT、VISUAL、PREVIEW 等尚未人工确认的阶段停下。退
 密钥、cookie 和账号登录态不得进入项目提示词或输出日志。付费 API 和发布动作必须在用户已授权的范围内。
 
 分集产物清理由 scripts/episode_cleanup.py 执行，默认只演练。看过清单并得到删除授权后才能 --apply；保留母片、剧本、音频、字幕、共享资源与来源台账。
+
+素材池与产物的分层见 references/storage-layers.md（L0 引擎 / L1 资产库 / L2 工程 / L3 归档）。各 pack 的状态（在用/备用/空/特殊资产）与母题定位见 assets/pool/README.md。要点：L1 是**常驻素材库（不做已用回收）**，入库未用是预期状态，每 pack 需 ≥60 条、同一条素材间隔 ≥10 集保证不撞图，**禁止按引用率删备料**；scripts/prune_pool.py 保留为可选工具、默认不运行。池内账实不一致时跑 scripts/rebuild_pool_index.py（默认只演练），不要手工编辑 COLOR.json / PEOPLE.json / manifest.csv。
 
 ## 维护边界
 

@@ -8,8 +8,8 @@ duration_s: 65   # 语录稿 45–80s 按内容定；对标 61 条中位 50s、�
 wpm: 248
 beats: 5         # 兼容字段：段数仅预算参考，语录稿不规定固定拍数（功能不缺即可）
 script:
-  framework: 2   # 兼容字段：resolveScriptTemplate 仅在 framework=1 时回退 six-beat；新集恒为 book-label
-  template: book-label   # 语录稿：书做封面/tag/报名书名（不引书中原句）；旧模板只读兼容
+  framework: 2   # 兼容字段：显式 template 优先；新集默认 book-label
+  template: book-label   # 共鸣语录(默认)；literary-note = 文学微解读实验，书中事实/引文须配 QUOTE_CHECK
   enforce_budget: true
 voice:
   engine: voicestudio
@@ -69,7 +69,7 @@ visual:
   # 固定开场不在这里配:由 assets/brand/opening.json 统一规定(改一处 = 改所有集)。
   # 要覆盖品牌开场,显式写 brand_override: true + intro_clip/intro_clip_in/intro_clip_out。
   brand_override: false
-  hook_family: auto            # 开场钩子族 A评价式 / B假设式 / C断言式;auto = 按集数 A→B→C 轮换(glm check 的 H1 核对)
+  hook_family: auto            # ep046+ 按内容选钩子，A/B/C 仅作描述；显式 A/B/C 时才按族核对，旧集保持轮换
   hook_text: []                # inkflow 从钩子 cue 自动取句；显式配可覆盖（两行按标点拆）。
   hook_hold_s: null            # inkflow 默认 0（hook-first 不再额外停钩子）；旧白字范式=第一句实际时长。
   flash_slot_s: 0.10           # 仅 classic 用；inkflow 走 flash_slots（INKFLOW_SLOTS 0.10–0.20 减速）。

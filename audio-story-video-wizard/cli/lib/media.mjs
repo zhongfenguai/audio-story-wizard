@@ -1060,14 +1060,20 @@ export function introLayout(root, episode, stem, opts = {}) {
   if (inkflowMode) {
     const before = cues.filter((c) => cueText(c).trim() && !isSignupCue(c)
       && (Number(c.end) || 0) <= sloganStart + 1e-6);
-    if (before.length) {
-      const first = before[0];
-      const last = before[before.length - 1];
-      inkflowHookCue = before.length === 1 ? first : {
+    const firstUnit = before[0]?.unit_id ?? before[0]?.sentence_id;
+    const hookCues = firstUnit === undefined ? before : before.filter((cue) => (
+      (cue.unit_id ?? cue.sentence_id) === firstUnit));
+    // 没有语音单元标记的旧时间轴，只合并连续的字幕拆条；长停顿后的独立句不并入。
+    const continuous = firstUnit === undefined ? hookCues.filter((cue, index) => index === 0
+      || (Number(cue.start) || 0) - (Number(hookCues[index - 1].end) || 0) <= 0.8) : hookCues;
+    if (continuous.length) {
+      const first = continuous[0];
+      const last = continuous[continuous.length - 1];
+      inkflowHookCue = continuous.length === 1 ? first : {
         start: Number(first.start) || 0,
         end: Number(last.end) || 0,
-        zh: before.map(cueText).join(''),
-        text: before.map(cueText).join(''),
+        zh: continuous.map(cueText).join(''),
+        text: continuous.map((cue) => String(cue?.text ?? cue?.zh ?? '')).join(''),
         _compound: true,
       };
     } else {

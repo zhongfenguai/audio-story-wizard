@@ -1376,6 +1376,18 @@ class TestWritingPolicyEntries(unittest.TestCase):
             for pattern in forbidden:
                 self.assertNotRegex(text, pattern, f'{path.name}: {pattern}')
 
+    def test_task_and_recognition_process_reaches_writer_and_review_pack(self):
+        """被理解不能滑成被解释；主线与温柔分开，回环不设配额。"""
+        rules = RULES.read_text(encoding='utf-8')
+        for marker in ('主任务组织线', '认领，而不是指认', '被理解不等于被解释', '不强制误因推翻', '仍然说不清'):
+            self.assertIn(marker, rules)
+        for path in (ROOT / 'references/writing-craft.md', REVIEW, NARRATION_CRAFT):
+            self.assertIn('认领', path.read_text(encoding='utf-8'), path.name)
+        self.assertIn('认领/指认', (ROOT / 'assets/writing-pack-manifest.md').read_text(encoding='utf-8'))
+        generated = TEXT.read_text(encoding='utf-8')
+        self.assertIn('主任务最短组织线', generated)
+        self.assertIn('允许听众只认同一部分', generated)
+
     def test_advisory_policy_and_metric_denominators_are_explicit(self):
         rules = RULES.read_text(encoding='utf-8')
         self.assertIn('原文占比目标50%以上', rules)
@@ -1386,6 +1398,26 @@ class TestWritingPolicyEntries(unittest.TestCase):
         self.assertIn('收藏/点赞', rules)
         self.assertIn('收藏/播放', rules)
         self.assertIn('不能直接比较', rules)
+
+    def test_voice_style_advisory_layer_present(self):
+        """可判的反向提醒保留；时间纵深、七部件与回环不再成为隐性配额。"""
+        text = TEXT.read_text(encoding='utf-8')
+        for marker in ('VOICE_ADVERSARIAL_OPEN_RE', 'VOICE_DEFENSE_RE', 'VOICE_LIFE_ANCHOR_RE'):
+            self.assertIn(marker, text, f'声口判据 {marker} 不应被删除')
+        self.assertNotIn('VOICE_TIME_DEPTH_RE', text)
+        voice_block = text[text.index('const voiceHook'):text.index('const voiceHook') + 2000]
+        self.assertNotIn('epContentNo < 46 && VOICE_ADVERSARIAL_OPEN_RE', voice_block)
+        self.assertNotIn('epContentNo < 46 && !VOICE_LIFE_ANCHOR_RE', voice_block)
+        narration = NARRATION_CRAFT.read_text(encoding='utf-8')
+        for marker in ('语言工艺', '词锋', '回环', '去修辞', '朗读', '不设处数下限'):
+            self.assertIn(marker, narration, f'narration-craft.md 缺 {marker}')
+        checklist = (ROOT / 'references/script-review-checklist.md').read_text(encoding='utf-8')
+        for marker in ('认领而非指认', '按主任务验收', '语言工艺：按需使用，不是配额', '不设处数下限'):
+            self.assertIn(marker, checklist)
+        for forbidden in ('声口七部件', '叹息式规律句 ≥1', '重新命名 ≥1', '时间纵深 ≥1', '生活实事锚 ≥2'):
+            self.assertNotIn(forbidden, checklist)
+        self.assertIn('主任务、认领与语言工艺', text)
+        self.assertNotIn('声口七部件', text)
 
 
 if __name__ == '__main__':
@@ -1438,3 +1470,159 @@ class TestHardBreakJudge(unittest.TestCase):
         rb = _read(RUNBOOK)
         self.assertIn('词组内硬断', rb, 'runbook 没写硬断的定义与处置(换 take)')
         self.assertIn('prosody_breaks', rb, 'runbook 没写质量报告留痕字段')
+
+
+class TestPoolIndexContract(unittest.TestCase):
+    """素材池分层与账实一致性护栏 —— 2026-11-04 立（见 references/storage-layers.md）。
+
+    病根：L1 素材池同时存在 5 份"账"（POOL.md / COLOR.json / PEOPLE.json /
+    manifest.csv / 全局素材台账），各自演化。2026-11-04 盘点实测：example_pack 有账无文件
+    152 条、sea 133 条，`glm pool` 选图不受影响但跨集查重与体积盘点全被污染。
+    2026-11-04 起 L1 改为「常驻素材库，不做已用回收」（见 storage-layers.md）。
+
+    这里只钉机器能查的四件事：
+      ① 分层契约文档存在，且写明 L1 是「常驻素材库、不按引用率删备料、不做已用回收」；
+      ② 重建脚本存在，默认 dry-run、改写走废纸篓、口径与 pool.mjs 对齐；
+      ③ `_sheet.png` 的排除口径在 CLI 与重建脚本两处一致（一处漂就双算/漏算）；
+      ④ 四个派生索引与 POOL.md 的条目集合一致（apply 后必须归零）。
+    """
+
+    LAYERS = ROOT / 'references' / 'storage-layers.md'
+    REBUILD = ROOT / 'scripts' / 'rebuild_pool_index.py'
+    POOL_LIB = ROOT / 'cli' / 'lib' / 'pool.mjs'
+
+    def test_layer_contract_exists_and_states_rolling_buffer(self):
+        self.assertTrue(self.LAYERS.exists(), 'references/storage-layers.md 不见了')
+        doc = _read(self.LAYERS)
+        for phrase in ('L0 引擎', 'L1 资产库', 'L2 工程', 'L3 归档'):
+            self.assertIn(phrase, doc, f'分层契约缺 {phrase}')
+        self.assertIn('常驻库', doc, '没写 L1 是常驻素材库')
+        self.assertIn('不回收', doc, '没写"已用素材不移出池"（2026-11-04 决定）')
+        self.assertIn('按引用率', doc, '没提"按引用率"这个错误口径')
+        self.assertIn('禁止', doc, '没禁"按引用率删备料"——这正是 2026-11-04 误判的口径')
+        self.assertIn('≥60', doc, '没写池容量纪律(少于此会撞图)')
+        self.assertIn('≥10 集', doc, '没写同一素材的复用间隔纪律')
+
+    def test_rebuild_script_is_safe_by_default(self):
+        self.assertTrue(self.REBUILD.exists(), 'scripts/rebuild_pool_index.py 不见了')
+        src = _read(self.REBUILD)
+        self.assertIn('args.apply', src, '--apply 没接进执行分支')
+        self.assertIn('.Trash', src, '改写没走废纸篓(不可恢复)')
+        i = src.find('if args.apply')
+        self.assertGreater(i, 0, '没有 dry-run 分支')
+
+
+    def test_sheet_exclusion_matches_cli(self):
+        """`*_sheet.png` 是审阅资产不是素材：CLI 与重建脚本必须同一口径。
+
+        CLI 用 `/_sheet\\.png$/i` 排除；脚本若按扩展名全收，会把联系表算成
+        「有文件无账」的缺账素材，报出假阻塞。
+        """
+        lib = _read(self.POOL_LIB)
+        self.assertIn('_sheet', lib, 'pool.mjs 不再排除 _sheet.png —— 选取口径变了')
+        rebuild = _read(self.REBUILD)
+        self.assertIn('_sheet.png', rebuild, '重建脚本没同步 _sheet.png 排除口径')
+
+    def test_indexes_match_ledger_after_apply(self):
+        """派生索引只允许保留「实际存在且已入账」的条目。
+
+        这条不跑 ffmpeg、不改文件，只读现状断言 —— 失真时给出可执行的修复命令。
+        """
+        import csv
+        import json
+        import os
+        pool_root = ROOT / 'assets' / 'pool'
+        if not pool_root.is_dir():
+            self.skipTest('没有 assets/pool')
+        for pack_dir in sorted(p for p in pool_root.iterdir() if p.is_dir()):
+            ledger = pack_dir / 'POOL.md'
+            if not ledger.exists():
+                continue
+            rows = set()
+            for line in _read(ledger).splitlines():
+                t = line.strip()
+                if not t.startswith('|'):
+                    continue
+                cells = [c.strip().strip('`') for c in t[1:].split('|')]
+                if len(cells) < 7 or cells[0] == '文件' or re.match(r'^[-: ]+$', cells[0]):
+                    continue
+                rows.add(cells[0])
+            files = {f.name for f in pack_dir.iterdir()
+                     if f.is_file() and f.suffix.lower() in ('.jpg', '.jpeg', '.png', '.mp4', '.mov')
+                     and not f.name.lower().endswith('_sheet.png')}
+            self.assertEqual(rows, files,
+                             f'{pack_dir.name}: POOL.md 与实际文件不一致 —— 跑 '
+                             f'`python3 scripts/rebuild_pool_index.py --pack {pack_dir.name} --apply`')
+            for name, keys in (
+                ('COLOR.json', lambda p: set(json.loads(_read(p)))),
+                ('PEOPLE.json', lambda p: set(json.loads(_read(p)))),
+            ):
+                p = pack_dir / name
+                if p.exists():
+                    extra = keys(p) - files
+                    self.assertFalse(extra, f'{pack_dir.name}/{name} 有 {len(extra)} 个幽灵条目')
+            mf = pack_dir / '_meta' / 'manifest.csv'
+            if mf.exists():
+                with open(mf, encoding='utf-8-sig', newline='') as f:
+                    mf_keys = {r['pool_file'] for r in csv.DictReader(f)}
+                extra = mf_keys - files
+                self.assertFalse(extra, f'{pack_dir.name}/manifest.csv 有 {len(extra)} 个幽灵条目')
+
+
+class TestPoolRegistry(unittest.TestCase):
+    """pack 登记表完整性护栏 —— 2026-11-04 立（见 assets/pool/README.md）。
+
+    病根：11 个 pack 里只有 example_pack 真被取用过，其余 10 个从未取用；
+    没有登记表时，`--pack sea` 这类命令只能靠试错发现"有包却取不到东西"。
+
+    只钉机器能查的三件事：
+      ① 登记表存在，且覆盖**每一个** pack 子目录（新增 pack 必须登记）；
+      ② 状态只允许四种，且 `jiangnan` 必须标为特殊资产（它不走 glm pool）；
+      ③ 0 条可选取媒体的 pack 必须标「空」——避免把空包当可用包调试。
+    """
+
+    REGISTRY = ROOT / 'assets' / 'pool' / 'README.md'
+    ALLOWED = ('在用', '备用', '空', '特殊资产')
+
+    def _rows(self):
+        rows = {}
+        for line in _read(self.REGISTRY).splitlines():
+            m = re.match(r'^\|\s*`([^`]+)`\s*\|([^|]*)\|', line)
+            if m:
+                rows[m.group(1).strip()] = m.group(2).strip()
+        return rows
+
+    def test_registry_covers_every_pack(self):
+        self.assertTrue(self.REGISTRY.exists(), 'assets/pool/README.md 不见了')
+        rows = self._rows()
+        packs = {p.name for p in (ROOT / 'assets' / 'pool').iterdir() if p.is_dir()}
+        self.assertTrue(packs, '没有任何 pack 目录')
+        missing = packs - set(rows)
+        self.assertFalse(missing, f'这些 pack 没在登记表里: {sorted(missing)}')
+
+    def test_status_values_are_valid(self):
+        rows = self._rows()
+        self.assertIn('jiangnan', rows, '登记表缺 jiangnan')
+        self.assertIn('特殊资产', rows['jiangnan'],
+                      'jiangnan 是账号级开场资产，必须标特殊资产（不走 glm pool）')
+        for pack, status in rows.items():
+            self.assertTrue(any(s in status for s in self.ALLOWED),
+                            f'{pack} 的状态「{status}」不在允许集合 {self.ALLOWED}')
+
+    def test_empty_packs_are_marked_empty(self):
+        """0 条可选取媒体 → 必须标「空」，否则会误导 `--pack` 使用者。"""
+        rows = self._rows()
+        for p in (ROOT / 'assets' / 'pool').iterdir():
+            if not p.is_dir():
+                continue
+            n = sum(1 for f in p.iterdir() if f.is_file()
+                    and f.suffix.lower() in ('.jpg', '.jpeg', '.png', '.mp4', '.mov')
+                    and not f.name.lower().endswith('_sheet.png'))
+            if n == 0:
+                self.assertIn('空', rows.get(p.name, ''),
+                              f'{p.name} 实际 0 条素材，登记表却没标「空」')
+
+    def test_registry_states_capacity_discipline(self):
+        doc = _read(self.REGISTRY)
+        self.assertIn('≥60', doc, '登记表没写每 pack ≥60 的容量纪律')
+        self.assertIn('storage-layers.md', doc, '登记表没指向分层契约')

@@ -292,8 +292,7 @@ const SERMON_PATTERNS = [
  */
 // 首句对抗场景:“别人说你孤僻…”式 —— 现在进行时的被评价场景,声口应是完成时的人生结论。
 const VOICE_ADVERSARIAL_OPEN_RE = /^(别人|他们|人们都?说|都说|旁人)/;
-// 时间纵深:把此刻的痛放进人生弧线(以前/后来/到了…年纪/这一生/终将)。
-const VOICE_TIME_DEPTH_RE = /(以前|从前|后来|终于|这一生|一辈子|终将|总有一天|年少的?时候|年轻时|到了[^。！？]{0,8}(年纪|岁))/;
+// 生活实事锚:做饭/回家/深夜级具体(与关系场景词表部分重叠,只判“有没有”)。
 // 辩护句式:替听众怼回去 —— 改成叹息式规律句(说完就停,不站队)。
 const VOICE_DEFENSE_RE = /(他们只是|他们没(有)?见过|他们不懂|他们凭什么|(凭|怪)什么(他们|别人))/;
 // 生活实事锚:做饭/回家/深夜级具体(与关系场景词表部分重叠,只判“有没有”)。
@@ -324,7 +323,7 @@ export function resolveScriptTemplate(episode) {
   return resolveFramework(episode) === 1 ? 'six-beat' : 'mainline';
 }
 
-const SCRIPT_TEMPLATES = ['mainline', 'book-label'];
+const SCRIPT_TEMPLATES = ['mainline', 'book-label', 'literary-note'];
 // 旧模板只读兼容：旧集仍可检查，但不再作为新集选项。
 const LEGACY_TEMPLATES = ['six-beat', 'testimony', 'object-chain'];
 
@@ -342,6 +341,9 @@ function bookLabelHookSentence(script, episode) {
   // 先把「」引文整段摘掉：引文不是钩子，带引文切句会切碎。
   const sentences = script.beats
     .flatMap((beat) => splitNarrationSentences(beat.text.replace(/「[^」]*」/g, '。')));
+  const epNo = Number(String(episode?.episode || '').match(/^ep0*(\d+)$/)?.[1] || 0);
+  // ep046+ 是 hook-first：节拍1 就是钩子，不能再按旧布局去报名段之后取。
+  if (epNo >= 46) return sentences[0] || '';
   const cues = sentences.map((text, index) => ({ start: index, end: index + 1, text, zh: text }));
   const { hook } = bookLabelHookCues(episode, cues, { maxHookCues: 1, maxHookChars: 100 });
   return hook.map((cue) => cue.text || cue.zh).join('。');
@@ -356,7 +358,7 @@ export function validateCaptionArtifact(script, episode, { strict = false } = {}
   const errors = [];
   const warnings = [];
   const epNo = Number(String(episode?.episode || '').match(/^ep0*(\d+)$/)?.[1] || 0);
-  const strictCopy = epNo >= 45;   // 新标准从 ep045 起硬执行；旧集只提示
+  const strictCopy = epNo >= 45 && epNo < 46;   // 旧内容门只冻结在 ep045；ep046 起文案长度只提示
   if (script.meta['标题'] || script.meta['建议时段']) {
     warnings.push('发布信息仍有「标题:」或「建议时段:」行 —— 两行已废止(2026-10-24):时段口径在 episode.publish,标题=《书名》(2026-10-26 裁决,写手规则 §五)');
   }
@@ -364,7 +366,9 @@ export function validateCaptionArtifact(script, episode, { strict = false } = {}
   const missing = !caption || caption.startsWith(CAPTION_PLACEHOLDER_PREFIX);
   if (missing) {
     (strict ? errors : warnings).push('发布信息缺「文案:」行' + (strict ? ' —— 发布面单一工件,发布验收必须在场' : '')
-      + ':定稿时从旁白摘 2–6 句、73–110 字,首句最强、末句许可(写手规则 §五)');
+      + (epNo >= 46
+        ? ':定稿时从旁白摘最强发现段，2–6 句、73–110 字仅作参考(写手规则 §六)'
+        : ':定稿时从旁白摘 2–6 句、73–110 字,首句最强、末句许可(旧集口径)'));
   } else {
     // 🔴 error:文案每句必须逐字来自旁白(顿号/逗号/空白容差) —— 这是“文案=旁白摘录、不另写”的防漂移断言。
     const normalize = (s) => String(s).replace(/「[^」]*」/g, '').replace(/[，、,；;。！？!?\s]/g, '');
@@ -383,14 +387,15 @@ export function validateCaptionArtifact(script, episode, { strict = false } = {}
     const captionChars = cjkCount(caption);
     const pushCopy = (msg) => (strictCopy ? errors : warnings).push(msg);
     if (captionChars < 73 || captionChars > 110) {
-      pushCopy(`发布文案 ${captionChars} 字,${strictCopy ? '要求' : '参考'} 73–110 字(对标中位 88,写手规则 §五)`);
+      pushCopy(`发布文案 ${captionChars} 字,${strictCopy ? '要求' : '参考'} 73–110 字${epNo >= 46 ? '(仅编辑参考，不为凑字数截断发现)' : '(对标中位 88,旧集口径)'}`);
     }
     if (captionSentences.length < 2 || captionSentences.length > 6) {
       pushCopy(`发布文案 ${captionSentences.length} 句,${strictCopy ? '要求' : '参考'} 2–6 句(写手规则 §五)`);
     }
     if (captionSentences.length
+      && epNo < 46
       && !/(不必|不用|不需要|别怕|你本就|你值得|本来就该|还给自己|就好|就够了)/.test(captionSentences[captionSentences.length - 1])) {
-      warnings.push('发布文案末句不是许可/身份收尾(不必…/你本就…/…就好) —— 写手规则 §五');
+      warnings.push('发布文案末句不是许可/身份收尾(不必…/你本就…/…就好) —— 旧集口径，ep046 起只摘最强发现段');
     }
   }
   const tagsLine = String(script.meta['标签'] || '').trim();
@@ -452,11 +457,13 @@ export function validateScript(script, episode, budget) {
 
   const fullText = script.narration;
   const template = resolveScriptTemplate(episode);
-  const isBookLabel = template === 'book-label';
+  const isBookLabel = template === 'book-label' || template === 'literary-note';
   const isSupported = SCRIPT_TEMPLATES.includes(template);
   const isLegacy = LEGACY_TEMPLATES.includes(template);
   if (!isSupported && !isLegacy) {
     errors.push(`未知文稿模板:${template} —— 新集只支持 ${SCRIPT_TEMPLATES.join(' / ')}；旧模板只读`);
+  } else if (isContentV2(episode) && !['book-label', 'literary-note'].includes(template)) {
+    errors.push(`ep046+ 不允许旧稿型 ${template}；旧模板只读兼容，新集用 book-label 或 literary-note`);
   } else if (isLegacy) {
     warnings.push(`旧模板 ${template} 只读兼容；新集请用 ${SCRIPT_TEMPLATES.join(' / ')}`);
   } else if (template === 'mainline') {
@@ -553,8 +560,8 @@ export function validateScript(script, episode, budget) {
     warnings.push(`原文摘抄占比 ${(excerpt.ratio * 100).toFixed(1)}%(「」内 ${excerpt.chars}/${script.chars} 字)`
       + `，写作目标为 ${EXCERPT_TARGET_RATIO * 100}% 以上，仅作编辑建议；不为凑比例拆引文或删必要背景`);
   }
-  // 2026-10-29 全面对齐对标账号A：语录稿为纯语录体，不再要求原句钉 / 书中引文；书只做封面、tag、报名书名。
-  // 若作者仍想引书，须逐字可核（自己负责），系统不再把它当必填项或产物。
+    // 2026-10-29：语录稿为纯语录体，不再要求原句钉 / 书中引文；书只做封面、tag、报名书名。
+  // ep046 起允许有出处的书中事实/短引，证据门在 validateScript 中按稿型执行。
 
   if (isBookLabel) {
     // 2026-11-04 inkflow（用户裁决）：节拍1 钩子 → 节拍2 栏目语 → 节拍3 书名 → 正文。
@@ -588,6 +595,7 @@ export function validateScript(script, episode, budget) {
     }
 
     const withoutQuotes = fullText.replace(/「[^」]*」/g, '。');
+    const epContentNo = Number(String(episode?.episode || '').match(/^ep0*(\d+)$/)?.[1] || 0);
     const sentences = splitNarrationSentences(withoutQuotes);
     const longSentences = sentences
       .map((sentence) => ({ sentence, chars: cjkCount(sentence) }))
@@ -600,15 +608,15 @@ export function validateScript(script, episode, budget) {
     const lastSentence = sentences[sentences.length - 1] || '';
     const lastChars = cjkCount(lastSentence);
     if (lastChars > 15) {
-      warnings.push(`最后一句 ${lastChars} 字，超过 15 字 —— 许可/身份收尾要能截图`);
+      warnings.push(`最后一句 ${lastChars} 字，超过 15 字 —— ${epContentNo >= 46 ? '口播参考，检查落点是否简洁' : '许可/身份收尾要能截图'}`);
     }
 
-    // 重新定义计数：「不是 A，是 B」每条 2–3 次；三次同形连排单独报警。
+    // ep046 起取消人称、时间纵深、反转次数和许可收尾配额；只查机械重复。
     const redefineCount = (withoutQuotes.match(/不(是|再|用|必)[^。！？]{0,18}?(是|才|而在于|而是)/g) || []).length;
-    if (redefineCount === 0) {
-      warnings.push('没有检测到「不是 A，是 B」式重新定义 —— 语录稿主引擎，参考 2–3 次');
-    } else if (redefineCount > 3) {
-      warnings.push(`重新定义 ${redefineCount} 次，超过 3 次 —— 密集使用会稀释每一句的力度`);
+    if (epContentNo < 46 && redefineCount === 0) {
+      warnings.push('没有检测到「不是 A，是 B」式重新定义 —— 旧集语录稿主引擎，参考 2–3 次');
+    } else if (redefineCount > (epContentNo >= 46 ? 1 : 3)) {
+      warnings.push(`重新定义 ${redefineCount} 次，${epContentNo >= 46 ? '超过一次关键转弯' : '超过 3 次'} —— 同形重复会稀释信息增量`);
     }
     const redefineRuns = sentences
       .map((s) => /不(是|再|用|必)[^。！？]{0,18}?(是|才|而在于|而是)/.test(s));
@@ -621,27 +629,28 @@ export function validateScript(script, episode, budget) {
 
     // 许可/身份收尾：末 3 句里要有一句许可(不必/不用/可以)或身份确认(你本就/你值得/别怕)。
     const tail3 = sentences.slice(-3).join('');
-    if (!/(不必|不用|不需要|别怕|你本就|你值得|本来就该|没有人可以)/.test(tail3)) {
+    if (epContentNo < 46 && !/(不必|不用|不需要|别怕|你本就|你值得|本来就该|没有人可以)/.test(tail3)) {
+      warnings.push('末 3 句没有检测到许可/身份收尾(不必…/你本就…) —— 旧集口径，ep046 起按内容自然落点');
       warnings.push('末 3 句没有检测到许可/身份收尾(不必…/你本就…) —— 不给任务清单，给允许');
     }
 
     const youCount = (withoutQuotes.match(/你/g) || []).length;
     const taCount = (withoutQuotes.match(/(?<!其)[他她]/g) || []).length;
-    if (youCount < 4) {
+    if (youCount < 4 && epContentNo < 46) {
       warnings.push(`“你”出现 ${youCount} 次，语录稿参考 ≥4 次(“你”是主语)`);
     }
-    if (taCount > 8) {
+    if (taCount > 8 && (epContentNo < 46 || template !== 'literary-note')) {
       warnings.push(`“他/她”出现 ${taCount} 次，语录稿参考 ≤8 次(不要写成第三人称讲书)`);
     }
 
     // 声口层(2026-10-24 立):过来人,不是辩护者 —— 全部 warning,依据见 VOICE_* 注释。
     // 首句判据用**报名段之后的第一句正文**(不是栏目语,也不是旧钩子白字)。
+    // 2026-11-05(ep047 三轮返工后):三项反向提醒恢复对 ep046+ 生效 —— 当时取消槽位配额时
+    // 把提醒也一起关了,结果声口问题只能靠用户人耳发现。恢复的是"别犯已知错误"的提醒,
+    // 不是"必须有排比/第二人称"式配额;首句类型/时间纵深仍归人工对照声口表。
     const voiceHook = hookSentence || firstBeatSentences[0] || '';
     if (VOICE_ADVERSARIAL_OPEN_RE.test(voiceHook)) {
-      warnings.push(`声口:首句是“${voiceHook.slice(0, 6)}…”式对抗场景 —— 首句给完成时的人生结论(“人到了一定的年纪…”式),误解/对抗放钩后(写手规则 §四)`);
-    }
-    if (!VOICE_TIME_DEPTH_RE.test(withoutQuotes)) {
-      warnings.push('声口:全稿没有时间纵深句(以前/后来/到了…年纪/这一生/终将) —— 把此刻的痛放进人生弧线,痛才不丢人(写手规则 §四)');
+      warnings.push(`声口:首句是“${voiceHook.slice(0, 6)}…”式对抗场景 —— 检查能否改成可认领的处境或具体事，不强制完成时人生结论(写手规则 §四)`);
     }
     if (VOICE_DEFENSE_RE.test(withoutQuotes)) {
       const m = withoutQuotes.match(VOICE_DEFENSE_RE);
@@ -652,11 +661,42 @@ export function validateScript(script, episode, budget) {
     }
   }
 
-  // 2026-11-04 §〇.6 内容硬门：新集（ep045+）不能再靠人工 checklist 绕过。
-  // 只锁机器能判定的四件事：钩子顺序/完整命题、0 问句、禁受害者判决、书不进正文；
-  // “机制句/一个身体画面/选书门槛”仍是人工项。
+  // ep046 起仍锁开场结构、完整钩子和受害者判决；问句与具体材料改由人工结合语境判断。
   const epNo = Number(String(episode?.episode || '').match(/^ep0*(\d+)$/)?.[1] || 0);
-  if (isBookLabel && epNo >= 45 && epNo < 900) {
+  if (isBookLabel && epNo >= 46) {
+    const firstBeatText = String(script.beats[0]?.text || '')
+      .replace(/「[^」]*」/g, '。').trim();
+    const slogan = String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
+    const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
+    if (slogan && firstBeatText.includes(slogan)) {
+      errors.push('内容标准:开场顺序错了 —— 节拍1 必须是钩子，栏目语在节拍2');
+    }
+    if (bookName && firstBeatText.includes(bookName)) {
+      errors.push('内容标准:开场顺序错了 —— 节拍1 是钩子，书名在节拍3');
+    }
+    if (/^(你有没有|你是否|你是不是|你是不是也有|有没有过)/.test(firstBeatText)) {
+      warnings.push('开场是泛化水问 —— 改成有明确对象与立场的命题，不用“你有没有过”替代处境');
+    }
+    if (cjkCount(firstBeatText) > 20) {
+      warnings.push(`内容标准:钩子 ${cjkCount(firstBeatText)} 字，超过 20 字 —— 一口说完，先给判断`);
+    }
+    if (firstBeatText && !/[。！？!?]$/.test(firstBeatText)) {
+      errors.push('内容标准:钩子不是完整命题 —— 首句要能独立成立，不把句子劈到报名语后面');
+    }
+    const victim = fullText.match(/(最|往往|都是|全是)[^。！？]{0,12}(没被|不被|没人|没有人)[^。！？]{0,10}(好好对待|善待|珍惜|在乎|爱过)|(都是|全是)别人的错|别人都对不起你/);
+    if (victim) errors.push(`内容标准:受害者判决「${victim[0]}」—— 改成可解释的机制或视角`);
+    const concrete = VOICE_LIFE_ANCHOR_RE.test(fullText)
+      || /(聊天|消息|短信|输入框|标点|微信|电话|会议|邮件|工位|地铁)/.test(fullText)
+      || /(书中|书里|作者|主人公|人物|这一章|那一章|故事|意象|概念|「[^」]+」)/.test(fullText);
+    if (!concrete) {
+      warnings.push('正文没有可识别的生活细节或书中材料 —— 人工检查证据锚是否真实、具体且支持独有发现');
+    }
+    if (template === 'literary-note' && /(全书|作者生平|一生经历|这本书讲了)/.test(fullText)) {
+      warnings.push('文学微解读出现全书概述/作者生平倾向 —— 只保留一个人物、意象或概念');
+    }
+  }
+
+  if (isBookLabel && epNo >= 45 && epNo < 46) {
     const firstBeatText = String(script.beats[0]?.text || '')
       .replace(/「[^」]*」/g, '。').trim();
     const slogan = String(episode?.visual?.intro_slogan ?? EPISODE_DEFAULTS.visual.intro_slogan).trim();
@@ -732,15 +772,83 @@ export function validateScript(script, episode, budget) {
 }
 
 /** 起稿模板只提供组织参考；完稿可以合并、删减或重排段落。 */
+/** ep046 起新内容规则的集数边界；旧稿按既有口径检查，不回填。 */
+export function isContentV2(episode) {
+  return Number(String(episode?.episode || '').match(/^ep0*(\d+)$/)?.[1] || 0) >= 46;
+}
+
+/** 新集 BRIEF 除种子外，还必须有独有发现与证据锚。 */
+export function briefContentGaps(seed) {
+  const gaps = [];
+  if (!seed?.finding) gaps.push('独有发现');
+  if (!seed?.evidence) gaps.push('证据锚');
+  if (!seed?.bookReason) gaps.push('选书理由');
+  return gaps;
+}
+
+/** 书中引文或事实必须有版本/章节/分类明确的证据工件；纯生活材料不强制。 */
+export function validateEvidenceArtifact(script, episode, markdown = '') {
+  if (!isContentV2(episode)) return { errors: [], warnings: [] };
+  const errors = [];
+  const warnings = [];
+  const bookName = String(episode?.book?.name || '').replace(/[《》]/g, '').trim();
+  let foundBookSignup = false;
+  const bodyBeats = script.beats.filter((beat) => {
+    if (foundBookSignup) return true;
+    const sentences = splitNarrationSentences(String(beat.text || ''));
+    for (const sentence of sentences) {
+      if (bookName && sentence.replace(/[《》]/g, '').includes(bookName)) {
+        foundBookSignup = true;
+        const after = sentence.split(/《[^》]+》/).slice(1).join('');
+        if (/[\u4e00-\u9fffA-Za-z0-9]/.test(after)) return true;
+        return false;
+      }
+    }
+    return false;
+  });
+  const usesBookEvidence = /「[^」]+」/.test(script.narration)
+    || /(书中|书里|作者|主人公|这一章|那一章|这一节|人物|情节|意象|概念)/.test(script.narration)
+    || bodyBeats.some((beat) => /《[^》]+》/.test(beat.text));
+  const template = resolveScriptTemplate(episode);
+  if (!usesBookEvidence && template !== 'literary-note') return { errors, warnings };
+  const source = String(markdown || '').trim();
+  if (!source) {
+    errors.push('证据门:使用书中事实/引文，但缺 review/QUOTE_CHECK.md —— 先登记版本、章节/上下文和原文/转述/自撰分类');
+    return { errors, warnings };
+  }
+  if (/证据状态\s*[:：]\s*(待核|未核|缺)/.test(source) || /版本\s*[:：]\s*(待核|未知|未核)/.test(source)) {
+    errors.push('证据门:QUOTE_CHECK 仍是待核状态 —— 不可核内容不进正式旁白');
+  }
+  for (const [label, pattern] of [
+    ['书目/版本', /(版本|书名)\s*[:：]\s*\S+/],
+    ['章节/上下文', /(章节|上下文)\s*[:：]\s*\S+/],
+    ['内容分类', /(分类\s*[（(]?\s*(原文|转述|自撰)|(原文|转述|自撰)\s*[:：])/],
+  ]) {
+    if (!pattern.test(source)) errors.push(`证据门:QUOTE_CHECK 缺${label}`);
+  }
+  if (!/证据状态\s*[:：]\s*(已核|已确认)/.test(source)) {
+    errors.push('证据门:必须明确“证据状态:已核”—— 模板、待核或未标状态不能进入正式旁白');
+  }
+  return { errors, warnings };
+}
+
 export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   const presets = {
     'book-label': [
-      ['钩子', '节拍1=完整断言钩（≤20 字，0 问句，不跨报名语；钩子里就带立场）'],
-      ['报名', '节拍2=今天分享的是。[+X]；节拍3=《书名》。[+0.5]；栏目语+书名照念、不念作者、不给字幕'],
-      ['共情与误解', '报名段之后正文第一句起：共情 / 「见你 X，就觉得你 Y」误解三连；钩子已在节拍1'],
-      ['展开', '用排比 / 处境推进；不引书中原句、不写书中情节、不出现作者生平'],
-      ['认知', '重新定义「不是 A，是 B」2–3 次，禁三连同形连排；书只做视觉标签'],
-      ['许可收尾', '许可或身份确认；不派行为指令，不写 CTA；最后一句 ≤15 字'],
+      ['钩子', '一句独立成立、有明确对象与牵引力的话；按内容选，不套集数句式'],
+      ['报名', '节拍2=今天分享的是。[+X]；节拍3=《书名》。[+0.5]；念但不给字幕，不念作者'],
+      ['处境', '具体读者处境；不堆“你有没有过”、误解三连或泛化共情'],
+      ['证据', '一个生活细节或可核验的书中材料，必须支撑本集独有发现'],
+      ['理解或陪伴', '按主任务给有限理解、见证或新视角；被理解/陪伴不强制机制，解释型稿交代条件与边界'],
+      ['落点', '许可/领悟/意象/轻行动/反问择一，自然收，不派任务清单，不宣布听众已完成改变'],
+    ],
+    'literary-note': [
+      ['文学命题', '一句书中人物、意象或概念能支撑的具体命题，不先报作者生平'],
+      ['报名', '节拍2=今天分享的是。[+X]；节拍3=《书名》。[+0.5]；念但不给字幕，不念作者'],
+      ['书中材料', '只选一个人物/意象/概念，少量转述或短引，证据见 QUOTE_CHECK'],
+      ['当代处境', '把书中材料翻成读者能认领的具体处境，不写成全书梗概'],
+      ['新理解', '从材料长出一个新机制/视角，不用名句堆叠替代解释'],
+      ['落点', '领悟/意象/轻行动/反问/许可择一，不强行“愿你”'],
     ],
     // 旧模板只读兼容，新集不再使用。
     mainline: [
@@ -764,17 +872,17 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
   };
   const template = resolveScriptTemplate(episode);
   if (!Object.hasOwn(presets, template)) throw new Error(`未知文稿模板:${template}`);
-  const isBookLabel = template === 'book-label';
+  const isBookLabel = template === 'book-label' || template === 'literary-note';
   return [
     `# SCRIPT — ${episode.title || episode.episode || '未命名'}`,
     '', '## 发布信息(不进旁白)', '',
     // 发布面单一「文案」工件(2026-10-24):标题/建议时段行已废止;定稿时把占位换成旁白摘录。
-    `- 文案:${CAPTION_PLACEHOLDER_PREFIX}：定稿时从旁白摘 2–6 句、73–110 字，首句最强、末句许可——写手规则 §五）`,
+    `- 文案:${CAPTION_PLACEHOLDER_PREFIX}：从旁白摘最强发现段；2–6 句、73–110 字仅作参考，不强求许可收尾——写手规则 §六）`,
     `- 标签:${buildTags(episode).join(' ')}`,
     '', '## 旁白', '',
     `<!-- 字数参考:${budget.char_budget} 字，计划 ${budget.duration_s}s @ ${episode.wpm} 字/分；不为凑预算增删内容 -->`,
     isBookLabel
-      ? '<!-- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，纯语录体，不引书中原句、不叙事、不出现作者生平 -->'
+      ? `<!-- ${template === 'literary-note' ? '文学微解读：一个人物/意象/概念 + 一个当代处境 + 一个新理解；书中事实与引文须见 QUOTE_CHECK' : '共鸣语录：处境 + 证据锚 + 按主任务需要的理解或陪伴；允许听众仍然说不清，不强制机制、时间纵深或许可收尾'} -->`
       : '<!-- 原文占比目标50%以上，仅作建议；段数可调整，认知、对举按需，原句优先收尾 -->',
     '<!-- 如引用原书原句，用「」标记；改写与自撰不加；引文及事实逐条核对出处 -->',
     benchmarkNotes ? `<!-- 对标侧重:${benchmarkNotes} -->` : null,
@@ -786,7 +894,7 @@ export function renderScriptTemplate(episode, budget, benchmarkNotes = '') {
 }
 
 /**
- * 从 BRIEF.md 的选题卡解析本集种子（种子ID / 欲望 / 冲突 / 规律）。
+ * 从 BRIEF.md 的选题卡解析本集种子（种子ID/欲望/冲突/规律）。
  * 返回 null 表示未登记、或还是模板占位（{...}）—— 都按"没取种子"处理。
  */
 export function parseBriefSeed(md) {
@@ -801,16 +909,38 @@ export function parseBriefSeed(md) {
   const conflict = clean(cell('冲突'));
   const law = clean(cell('规律'));
   if (!id || !desire || !conflict || !law) return null;
-  return { id, desire, conflict, law };
+  return {
+    id, desire, conflict, law,
+    task: clean(cell('心理任务')),
+    misconception: clean(cell('表层误因')),
+    finding: clean(cell('独有发现')),
+    evidence: clean(cell('证据锚')),
+    evidenceFile: clean(cell('证据工件')),
+    readerSource: clean(cell('读者来源')),
+    bookReason: clean(cell('选书理由')),
+    ending: clean(cell('落点类型')),
+  };
 }
 
 /** 写作包清单 —— 让写手不接触原始对话也能开工。 */
 export function renderPackManifest(episode, budget, benchmark, seed = null) {
-  const isBookLabel = resolveScriptTemplate(episode) === 'book-label';
+  const isBookLabel = ['book-label', 'literary-note'].includes(resolveScriptTemplate(episode));
+  const task = seed?.task || '';
+  const taskGuidance = /被理解/.test(task)
+    ? '被理解：处境→可感知动作/物件→有限理解或陪伴；不强制误因推翻、机制讲解或证明听众已改变'
+    : /陪伴|时间感/.test(task)
+      ? '陪伴/时间感：此刻或前后对照→真实细节→时间/陪伴余味；不强制解决问题'
+      : /重新解释/.test(task)
+        ? '重新解释：处境与表层解释→证据→新视角及边界→轻落点；不把听众写成有缺陷、已被矫正的人'
+        : /找到出口/.test(task)
+          ? '找到出口：卡住处→材料→一个可信方向及边界；不派任务清单、不承诺疗效'
+          : /文学/.test(task)
+            ? '借文学看自己：一处已核人物/意象/概念→当代理解；不写全书课或空泛大词'
+            : '按 BRIEF 主任务选择最短组织线；没有明确主任务时不自行升级成机制教学';
   return [
     `# 写作包 — ${episode.title || episode.episode}`,
     '',
-    `- pack_version: v4`,
+    `- pack_version: v5`,
     `- 生成时间:${new Date().toISOString()}`,
     '',
     '## 0. 本集种子（必须用它写稿）',
@@ -821,6 +951,13 @@ export function renderPackManifest(episode, budget, benchmark, seed = null) {
           `- 欲望：${seed.desire}`,
           `- 冲突：${seed.conflict}`,
           `- 规律：${seed.law}`,
+          ...(seed.task ? [`- 心理任务：${seed.task}`] : []),
+          ...(seed.misconception ? [`- 表层误因：${seed.misconception}`] : []),
+          ...(seed.finding ? [`- 独有发现：${seed.finding}`] : []),
+          ...(seed.evidence ? [`- 证据锚：${seed.evidence}`] : []),
+          ...(seed.evidenceFile ? [`- 证据工件：${seed.evidenceFile}`] : []),
+          ...(seed.readerSource ? [`- 读者来源：${seed.readerSource}`] : []),
+          ...(seed.bookReason ? [`- 选书理由：${seed.bookReason}`] : []),
           '',
           '> 正文必须由这颗种子长出来；禁止把某条对标的结论 / 案例 / 金句换词搬进来（写手规则 §〇.5）。种子库见 [seed-bank.md](seed-bank.md)。',
         ].join('\n')
@@ -828,21 +965,40 @@ export function renderPackManifest(episode, budget, benchmark, seed = null) {
           ? '> ⚠️ 本集 BRIEF 未登记种子（种子ID / 欲望 / 冲突 / 规律）。2026-10-29 起每集必须先取种子再写稿——去 `seeds/seed-bank.md` 取一颗并填回 BRIEF，再来打包。'
           : ''),
     '',
-    '## 0.5 本集钩子族（A→B→C 轮换，机检会核对）',
+    '## 0.5 钩子按内容选择（A/B/C 仅作描述）',
     '',
     (() => {
       const epNumber = Number(String(episode.episode || '').replace(/[^0-9]/g, '')) || 0;
       const id = assignHookFamily(epNumber, episode.visual?.hook_family);
       const fam = HOOK_FAMILIES[id];
-      return `- 本集：**${id} ${fam.name}** —— 起手模板「${fam.template}」\n- 说明：${fam.note}\n- 三族轮换顺序 A→B→C，按集数自动分配；glm check 的 H1 会核对正文第一句是否本族。`;
+      return epNumber >= 46
+        ? '- 默认按本集独有发现与证据锚选择钩子：处境命题、生活细节、人物结果、文学命题或反常识机制。\n- A/B/C 只用于描述句式与检查近期重复，不由集数决定；显式指定时才按指定族核对。'
+        : `- 旧集轮换：${id} ${fam.name} —— ${fam.template}\n- ${fam.note}`;
     })(),
     '',
     '## 1. 写手规则',
     '',
     isBookLabel
-      ? '见 [写手规则](writer-rules.md)、[写稿审稿清单](script-review-checklist.md) 与 [选题与选书](selection.md)：书做标签、“你”做主语；本文件为生成时快照，规则修改后重新打包'
+      ? '见 [写手规则](writer-rules.md)、[写稿审稿清单](script-review-checklist.md) 与 [选题与选书](selection.md)：生活材料独立支撑发现，选书理由另行成立；本文件为生成时快照，规则修改后重新打包'
       : '见 [写手规则](writer-rules.md)，以原文为主线，先读选句与审核要求；本文件为生成时快照，规则修改后重新打包',
     '本集方向见 [BRIEF](../BRIEF.md)',
+    '',
+    '## 1.5 主任务、认领与语言工艺',
+    '',
+    '> 规则见 [写手规则](writer-rules.md) 与 [口播审阅·语言工艺](narration-craft.md)；本节是执行摘要，不替代原文。',
+    '',
+    `- 本集主任务：${task || '见 BRIEF；不得默认把所有稿写成机制教学'}`,
+    `- 最短组织线：${taskGuidance}`,
+    '',
+    '**认领而非指认（人工验收）**：',
+    '1. 可观察动作与补写内心分开；没有材料时，不替“你”指定动机、缺陷或心理结果',
+    '2. 允许听众只认同一部分、仍然说不清、暂时没有进步；不靠“你总/你还没/你终于”制造被点名感',
+    '3. 若结尾确认听众发生变化，只写前文支持的微小变化，不宣布“终于说出/终于明白/终于讲清”；余味和陪伴收尾不要求变化',
+    '4. 主线与温柔分别验收；结构清楚、机检通过不代表有共鸣或适合口播',
+    '',
+    '**工艺按需，不设配额**：首句立场、共同经验、叹息规律、重新命名、时间纵深、词锋、回环均按材料选。',
+    '至少一处真实具体材料是底线；解释型稿检查条件与句间因果，共鸣/陪伴稿保留画面与呼吸。',
+    '不大词连发，不多比喻拼盘，不伪名言，不疗效承诺。',
     '',
     '## 2. 本集任务',
     '',
@@ -850,7 +1006,7 @@ export function renderPackManifest(episode, budget, benchmark, seed = null) {
     `- 语速预算:${episode.wpm} 字/分；成片以音频实测为准`,
     `- 中文字数预算:${budget.char_budget} 字(±10%)`,
     `- 起稿段数参考:${budget.beats}；允许合并、删减和重排，不要求槽位齐全`,
-    ...(isBookLabel ? ['- 结构：报名段(今天分享的是+书名) → 断言钩 → 误解三连(可选) → 排比/处境 → 重新定义 → 许可/身份收尾；五功能不缺，不固定拍数（2026-10-29 起纯语录体，不引书中原句）'] : []),
+    ...(isBookLabel ? ['- 结构：钩子 → 报名 → 处境/命题 → 材料 → 按主任务需要的理解或陪伴 → 落点；不强求机制、造词、排比、时间纵深或许可收尾'] : []),
     `- 画面预算:${budget.images} 张或段；独立于最终文稿段数，以素材模式和音频实测安排`,
     `- 挂靠:${episode.book?.name ? `《${episode.book.name}》 ${episode.book.author || ''}` : '(待定)'}`,
     '',
@@ -863,12 +1019,17 @@ export function renderPackManifest(episode, budget, benchmark, seed = null) {
     '## 4. 交付要求',
     '',
     '- 返回完整一稿，写进 `SCRIPT.md` 的 `## 旁白` 下，用三级标题分段；标题名称和段数按内容决定',
+    ...(isBookLabel ? [
+      '- 动笔前写一句主任务最短组织线（旁白之外）；被理解/陪伴不强制误因推翻或机制教学，解释型稿交代条件与边界',
+      '- 按 script-review-template.md 写 review/SCRIPT-REVIEW.md：认领/指认、来源与选书关联、阻塞项和复核结论必须明确；未关闭阻塞项不交终稿',
+      '- 共鸣/陪伴稿保留画面与呼吸；解释型稿检查举例/解释/转折/因果/收束，不用回环或漂亮插句遮断口',
+    ] : []),
     '- 存疑事实标注,不编造引文',
     isBookLabel
-      ? '- 语录稿：书做封面/tag；正文是替“你”说话的判断句链，纯语录体，不写书中情节、不引书中原句'
+      ? '- 证据锚支持独有发现，选书理由独立成立；不得先定流行痛点再拿未核简介贴书。使用书中事实/引文时写 review/QUOTE_CHECK.md，无法核验就不进正式旁白'
       : '- 原文占比目标50%以上，仅作编辑建议；不规定引文处数，不为凑比例拆引文',
     isBookLabel
-      ? '- 结尾用许可/身份确认；不派行为指令；最后一句 ≤15 字'
+      ? '- 落点由前文自然走到；许可/领悟/意象/轻行动/反问择一，不派任务清单'
       : '- 优先用承接全文的原书原句收尾；认知、对举按需，不强加人称和回问',
     '- 引用原书原句不是必需项（2026-10-29 起默认不引书）；如确要引用，自行用「」标记并逐字核对、写入 review/QUOTE_CHECK.md，待核内容不进旁白',
     '- 选句同时检查单句是否有力量、上下文是否连贯；删掉某段更顺，就删除该段',

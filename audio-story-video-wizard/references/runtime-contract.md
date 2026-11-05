@@ -22,6 +22,8 @@
 
 同一阶段再次确认后，`stage_status` 显示已确认。历史记录保留，但门控只认各阶段的最后一次状态。
 
+`ep046+` 的 SCRIPT 确认须有完整写作包和 `review/SCRIPT-REVIEW.md`。审稿按 `assets/script-review-template.md` 给出认领/指认、来源与选书关联、阻塞项及复核结论；有未关闭问题时返回 3，状态保持不变。确认记录绑定写作包、正文、审稿与证据工件的内容版本；改任一项后，直接 `advance --to VOICE`、`voice`、`voice-accept` 或 `run` 都要求重新确认。机器只校验结构和版本，不冒充内容质量或用户定稿。旧项目没有版本凭据时，继续制作需先按新契约确认当前稿；不自动补造审稿、迁移确认或改写旧状态。
+
 PREVIEW 确认绑定当前预览版本：`assemble` 记录构建输入与视频指纹，`check` 通过后记录同一版本，状态机才允许登记 `artifact_version`。进入 FINAL_RENDER 和直接调用 `render` 都核对该版本。替换预览、增删素材或修改文稿、配音、字幕、配置后，必须重建、机检并重新验收。状态脚本复用 `cli/lib/artifact-contract.mjs` 的校验入口，因此确认 PREVIEW 也需要 Node.js。
 
 返工时执行：
@@ -64,7 +66,7 @@ VoiceStudio 生产配音先生成 `audio/<分集>.speech-plan.json`。逗号、�
 
 `voice.pronunciation_overrides` 按完整朗读单元 `text` 定位，通过 `from`、`to` 指定同音写法、分词标点或带声调拼音。默认必须唯一匹配；`all: true` 显式覆盖所有同文本单元。覆盖只能选择原字的读音，不能改写音节内容；原稿、字幕和显示时间窗保持原文，实际合成文本及读音规则写入朗读计划。新候选仍执行内容验收，拼音标注不能代替声调听审。
 
-`voice.unit_overrides` 按完整单元 `text` 覆盖 `duration_s`、`guidance` 或 `num_step`，用于局部生成对照，不能重复匹配。模型参数只影响指定单元并进入原声缓存键，后续正常单元沿用全局配置。`duration_s` 改变模型分配的生成时长，区别于装配后的 `pace`；时间轴仍取实际处理后的 PCM 样本数。过短可能吞字或截尾，候选必须重新验收，不把参数调整视为自动修复。
+`voice.unit_overrides` 按完整单元 `text` 覆盖 `duration_s`、`guidance`、`num_step` 或 `seed`，用于局部生成对照，不能重复匹配。模型参数只影响指定单元并进入原声缓存键，后续正常单元沿用全局配置。`duration_s` 改变模型分配的生成时长，区别于装配后的 `pace`；`seed` 只改变该单元的抽签起点（仍会按内容验收与硬断规则继续试相邻两条），不改变整集全局 seed；时间轴仍取实际处理后的 PCM 样本数。过短可能吞字或截尾，候选必须重新验收，不把参数调整视为自动修复。
 
 ### 机器判不了时的出口（`voice-accept`）
 
@@ -120,7 +122,9 @@ node <技能目录>/scripts/build_publish_catalog.mjs <工作区目录>
 ## 验证入口
 
 ```bash
-python3 -m unittest discover -s tests -v
+# Python 使用项目生产解释器，或先安装 scripts/requirements.txt 中的依赖。
+TTS_PYTHON=python3 \
+  python3 -m unittest discover -s tests -v
 node --test tests/*.mjs
 ```
 
