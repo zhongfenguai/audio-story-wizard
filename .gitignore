@@ -55,6 +55,9 @@ benchmark/**/covers/
 # 竞品原始下载与抽帧产物（约 230M），结论落在 yixi/*.json 与报告里
 benchmark/yixi/analysis/
 benchmark/yixi/dl/
+# 对标主页抓包的原始 responses（2026-11-03 两个号合计约 19.5M）：API 转储可重抓，
+# 结论在对标账号A/对标账号B的分析报告与各 profile 的 page-initial.json 里，后者照常入库。
+benchmark/**/profile-*/responses*.json
 
 # ---- 分集素材与审核产物（单集 300M–1.1G，均可用命令重生成）----
 # 视觉原图、归档切片、临时转码、封面候选、抽帧核验：结论与清单入库，媒体不入库。
