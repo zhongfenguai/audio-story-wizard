@@ -64,7 +64,7 @@ export const PLATFORMS = {
     structure_note:
       '以上三个是**对标内容的互动结构**，分母是点赞，不是播放，**不是算法权重**。'
       + '转/赞0.384来自历史对标样本，不能证明某种文稿组成导致效果，也不要求末句或CTA。'
-      + '参见 references/benchmark-playbook.md；不要与收藏/播放直接比较。',
+      + '不要与收藏/播放直接比较。',
   },
 
   xiaohongshu: {
@@ -85,7 +85,7 @@ export const PLATFORMS = {
       { key: 'share_digg', label: '转发/点赞(破圈比)', num: 'share', den: 'digg', benchmark: 0.384, pass: 0.384, better: 'high', core: true },
     ],
     structure_note:
-      '⚠️ 对标值 0.384 / 0.25 是从**抖音**对标号「拓读ToDo」实测来的(benchmark-playbook.md),'
+      '⚠️ 对标值 0.384 / 0.25 来自历史抖音对标样本,'
       + '直接当小红书基线未经验证 —— 要用小红书的号重测一批再固化。',
   },
 };

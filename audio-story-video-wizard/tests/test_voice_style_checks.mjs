@@ -1,7 +1,7 @@
 /** 声口机检提醒只提示可判的反向信号，不把时间纵深或回环当新集配额。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScript, validateScript, renderPackManifest } from '../cli/lib/text.mjs';
+import { parseScript, validateScript } from '../cli/lib/text.mjs';
 import { defaultEpisode, deriveBudget } from '../cli/lib/project.mjs';
 
 const base = defaultEpisode('sample', '示例');
@@ -80,15 +80,4 @@ test('旧集（ep045-）声口行为不变：hook 取句路径不同是既有行
   assert.ok(w47.some((m) => m.includes('对抗场景')), 'ep047 hook-first 对抗首句应提醒');
 });
 
-test('写作包按主任务组织，包含认领检查且不藏声口/回环配额', () => {
-  const md = renderPackManifest(ep(47), budget, '', {
-    id: 'RT-01', desire: '想被听见', conflict: '想开口与怕打扰', law: '讲述有时帮助整理', task: '被理解（把含混经验说准确）',
-  });
-  assert.match(md, /主任务、认领与语言工艺/);
-  assert.match(md, /被理解：处境→可感知动作\/物件→有限理解或陪伴/);
-  assert.match(md, /不强制误因推翻/);
-  assert.match(md, /允许听众只认同一部分/);
-  assert.match(md, /工艺按需，不设配额/);
-  assert.doesNotMatch(md, /声口七部件|≥1|≥2|至少三句/);
-  assert.match(md, /narration-craft\.md/);
-});
+

@@ -14,7 +14,7 @@
 | ≈7.5–8.3s | 正文第一镜继续 | 句间留白 |
 | ≈8.3s+ | 正文首句起（同一镜继续，正文从第 2 镜起） | 正文首句；底边字幕起 |
 
-- 旁白顺序：**钩子 → 栏目语 → 书名 → 正文**（见 [写手规则](../assets/writer-rules.md) §一）。对标账号D原片 0–1s 是栏目语，没有钩子；钩子前置是用户 2026-11-04 裁决，不是对标账号D原样。
+- 旁白顺序：**钩子 → 栏目语 → 书名 → 正文**（开场结构见 [选品与连排规则](../assets/writer-rules.md) §四）。对标账号D原片 0–1s 是栏目语，没有钩子；钩子前置是用户 2026-11-04 裁决，不是对标账号D原样。
 - 字段：`visual.intro_style: inkflow`；`flash_covers: 11`、`flash_slots` 默认 `INKFLOW_SLOTS`（0.10–0.20s 减速）、`flash_black_s: 0`、`flash_land_s: 1.00`；`flash_slot_s` 仅 classic 用；`hook_hold_s` 缺省 **0**；`intro_card_fade_s` / `flash_hold_s` 不参与。
 - 墨层：主题书封→正文 1.0s 叠化；`ink-clouds` 云层（lut floor 40/110、crgb2 brightness -0.10/contrast 1.05、hold 0.55D、cubic 清墨）用 20% 黑衬 + `maskedmerge` 盖住书封，云散正文浮出；书名 0.34H。`ink_transparent`/`ink_blackout_s` 已退役，代码不再读取。
 - 钩子字：`hookTextOf` 从 `inkflowHookCue` 取句；钩子在开头（0–1.7s）画在品牌开场/正文第一镜上，Xingkai `0.094H` 居中、逐字 alpha `0.10s/字`。**墨窗文字从 `inkflowBookCue` 取书名**，逐字透出，不是钩子。

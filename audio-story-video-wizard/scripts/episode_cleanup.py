@@ -70,7 +70,7 @@ WHITELIST_PREFIXES = [
 ]
 
 # 每集内部「留下」的顶层项：作品组成部分，任何档位都不动。
-KEEP_TOP = {"audio", "subtitles", "review", "writing-pack"}
+KEEP_TOP = {"audio", "subtitles", "review", "writing-pack"}  # writing-pack 仅保护 ep041–049 旧集快照
 
 TIER_ORDER = ["T1", "T2", "T2.5", "T3", "T4"]
 TIER_LABEL = {

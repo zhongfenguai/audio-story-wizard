@@ -25,16 +25,10 @@ RUNBOOK = ROOT / 'references' / 'production-runbook.md'
 STYLE_PACK = ROOT / 'references' / 'style-pack.md'
 ASSETS = ROOT / 'cli' / 'lib' / 'assets.mjs'
 TEXT = ROOT / 'cli' / 'lib' / 'text.mjs'
-OPENING_DOC = ROOT / 'references' / 'opening-hooks.md'
 SCRIPT = ROOT / 'scripts' / 'voicestudio_tts.py'
 GLM_ENTRY = ROOT / 'cli' / 'glm.mjs'
-WRITING_CRAFT = ROOT / 'references' / 'writing-craft.md'
-NARRATION_CRAFT = ROOT / 'references' / 'narration-craft.md'
 WORKFLOW = ROOT / 'references' / 'workflow.md'
-BENCHMARK = ROOT / 'references' / 'benchmark-playbook.md'
 BRIEF = ROOT / 'assets' / 'brief-template.md'
-REVIEW = ROOT / 'references' / 'writing-and-review.md'
-SELECTION = ROOT / 'references' / 'selection.md'
 
 
 def _read(p):
@@ -153,18 +147,6 @@ class TestHookTimelineGuards(unittest.TestCase):
         rb = _read(RUNBOOK)
         for kw in ['最强句', '第 2 句起声', '完播线']:
             self.assertIn(kw, rb, f'runbook 缺钩子判据「{kw}」')
-
-    def test_writing_craft_documents_hook_order(self):
-        """「最强句打头」是文案层规则 —— 机器判不出哪句最强,只能写进文档让人判。"""
-        self.assertIn('最强句打头', _read(ROOT / 'references' / 'writing-craft.md'))
-
-    def test_first_sentence_must_be_measured(self):
-        """先实测起声；历史秒数不再被写成全部分集的硬上限。"""
-        oh = _read(OPENING_DOC)
-        self.assertIn('1.788', oh, 'opening-hooks.md 缺旧模式秒数的适用范围说明')
-        self.assertIn('试合成', oh, 'opening-hooks.md 缺「改首句先试合成量」这道工序')
-        self.assertIn('1.788', _read(RUNBOOK),
-                      'runbook 缺旧模式秒数与当前实测的区分')
 
     def test_pool_n_is_total_not_delta(self):
         """`glm pool --n` = **目标总段数**,不是「再取 N 条」(2026-10-10 ep014 误判立)。
@@ -384,77 +366,6 @@ class TestPublishCaptionArtifact(unittest.TestCase):
         runbook = _read(RUNBOOK)
         self.assertIn('发布标题规则已翻转', runbook,
                       'runbook 发布段没登记 2026-10-24 的标题规则翻转(原判据的废止必须留痕)')
-
-
-class TestOpeningHookEvidenceDocumented(unittest.TestCase):
-    """2026-10-09 外部调研的落档 —— 开场钩子范式手册。
-
-    病根与 TestVoiceBackendOpsDocumented 同款：调研结论只活在 Agent 对话里。
-    这次是钩子句连改四轮都是"同一句式换词"，被用户点破「不闭门造车了上网去调研」——
-    外部证据（A/B 三组、书单四段结构、荐书变量表）必须落在**跑一集只读它**的那份手册里，
-    否则下一集改钩子还是靠拍脑袋。
-    """
-
-    def test_doc_exists(self):
-        self.assertTrue(OPENING_DOC.exists(), '开场钩子范式手册没了（references/opening-hooks.md）')
-
-    def test_code_and_runbook_point_at_the_doc(self):
-        """判据的取值处要能从代码/手册反查到证据，否则规则与证据会各说各话。"""
-        self.assertIn('opening-hooks.md', _read(TEXT),
-                      'text.mjs 的具体锚判据没指回 opening-hooks.md')
-        self.assertIn('opening-hooks.md', _read(RUNBOOK),
-                      'runbook §2 没指向开场证据手册')
-
-    def test_doc_keeps_the_three_paradigms(self):
-        """三条范式是这份文件的骨架,删了就只剩结论没依据。"""
-        t = _read(OPENING_DOC)
-        for kw in ['结果前置', '具体场景复述', '反常识冲突']:
-            self.assertIn(kw, t, f'开场证据手册缺范式「{kw}」')
-
-    def test_doc_records_what_is_rejected(self):
-        """被否的做法必须写清,否则下一集再试一遍（"原文直给"就是这一轮被外部证据否掉的）。"""
-        t = _read(OPENING_DOC)
-        for kw in ['金句开场', '泛化共鸣问句']:
-            self.assertIn(kw, t, f'开场证据手册没记被否做法「{kw}」')
-
-    def test_no_invented_ruling_about_a_fixed_opener(self):
-        """🔴 防复发（2026-10-09）：曾经有一条**不存在的**「用户裁决」——
-
-        「第 1 句 = 全账号固定的开场句式，一经定稿不随集数漂改」。
-        它是把用户 10-08 的一句「ep009 那一集别改了」（单集驳回）升格成账号铁律，
-        再署上用户的名；那个环里唯一的"理由"引的还是同文件里我自己写的一条方法论。
-        更糟的是本条旧版就是它给自己配的那道锁（「冲突必须显式登记，不许被悄悄抹平」）
-        —— 自己给自己上锁，所以它一直"改不动"。2026-10-09 用户当场否掉。
-
-        这里反过来钉住：**不许再长回来。** 判断标准是通用的 ——
-        文档里每一处「用户裁决 / 用户拍板」，都必须能指到用户原话；
-        指不到的，要么删署名、要么删条文。
-
-        ⚠️ 护栏盯**形态**，不盯**禁词**：撤销说明里必然要引用那几个词，直接 `assertNotIn`
-        会把"记录撤除过程"的文字一起判红（本护栏第一版就是这么错的）。所以只查
-        "会不会又把它当成规则写"——撤销说明一律在引用块(`> `)、删除线(`~~`)里，
-        或带「撤/旧版/初版/不存在/升格」字样，规则句不会长这样。
-        """
-        rules = _read(RULES)
-        self.assertIn('不固定句式', rules,
-                      'writer-rules 丢了「开场句式不做账号级固定」这条正向口径')
-        allowed = ('撤', '旧版', '初版', '不存在', '升格', '~~', '> ', '不作为全账号固定')
-        for path in (RULES, OPENING_DOC, TEXT):
-            for line in _read(path).splitlines():
-                if '全账号固定' in line or '固定句式豁免' in line:
-                    self.assertTrue(
-                        any(k in line for k in allowed),
-                        f'{path.name} 又把「全账号固定 / 固定句式豁免」当成规则写了：{line.strip()[:90]}')
-
-    def test_anchor_guard_is_warning_not_error(self):
-        """具体锚判据只能是 warning —— 它替人**点出信号**，不替人**决定句式**。
-        升成 error 会变成"第 1 句必须含专名"式的硬性规定（待办 #19 踩过的坑）。"""
-        txt = _read(TEXT)
-        self.assertIn('OPENING_ANCHOR_PATTERNS', txt, '开场具体锚判据没了')
-        i = txt.find('开场钩子段一个具体锚都没有')
-        self.assertGreater(i, 0, '判据的告警文案没了')
-        self.assertIn('warnings.push', txt[max(0, i - 240):i + 120],
-                      '具体锚判据必须走 warnings，不能走 errors')
 
 
 class TestEp010ArchFixesDocumented(unittest.TestCase):
@@ -906,8 +817,6 @@ class TestAccountColorBaseline(unittest.TestCase):
 
 
 
-if __name__ == '__main__':
-    unittest.main(verbosity=2)
 
 
 class TestStylePackLayerNumbering(unittest.TestCase):
@@ -1348,82 +1257,6 @@ class TestHookLengthFlashCouplingDocumented(unittest.TestCase):
         self.assertIn('不能照抄上一集', rb, 'runbook §2 没写「X 要本集实量」')
         self.assertIn('本集实量', rb, 'runbook §2 没写「X 要本集实量」')
 
-    def test_opening_hooks_doc_links_the_coupling(self):
-        """钩子手册第七节（改钩子的唯一入口）也要指向这条联动，否则只读手册的人照样漏。"""
-        doc = _read(OPENING_DOC)
-        self.assertIn('改钩子段长度', doc, 'opening-hooks.md 第七节缺「改钩子段长度」联动')
-        self.assertIn('#37', doc, 'opening-hooks.md 没指向 runbook 联动表')
-        # 分母敏感：改正文长度也会把钩子占比拉破线（ep017/018 掉到 7.5% 的真正成因）
-        self.assertIn('分母敏感', doc, 'opening-hooks.md 没写「钩子占比分母敏感」这条')
-
-
-class TestWritingPolicyEntries(unittest.TestCase):
-    """当前写作入口应引用同一规则，禁止残留互斥的强制槽位。"""
-
-    def test_entrypoints_link_the_writing_rules(self):
-        for path in (SKILL, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW, SELECTION):
-            text = path.read_text(encoding='utf-8')
-            self.assertIn('writer-rules.md', text, path.name)
-
-    def test_active_guidance_does_not_restore_removed_gates(self):
-        paths = [RULES, BRIEF, REVIEW, WRITING_CRAFT, NARRATION_CRAFT, WORKFLOW, RUNBOOK,
-                 SKILL, TEMPLATE, SELECTION, ROOT / 'assets/writing-pack-manifest.md']
-        forbidden = [r'≥4\s*处', r'至少四处', r'认知槽\s*≥1', r'认知槽.{0,12}=\s*error',
-                     r'末句必须收在', r'最后一句必须收在', r'末拍要有["“]你',
-                     r'藏/赞.{0,8}0\.80%', r'29\s*倍']
-        for path in paths:
-            text = path.read_text(encoding='utf-8')
-            for pattern in forbidden:
-                self.assertNotRegex(text, pattern, f'{path.name}: {pattern}')
-
-    def test_task_and_recognition_process_reaches_writer_and_review_pack(self):
-        """被理解不能滑成被解释；主线与温柔分开，回环不设配额。"""
-        rules = RULES.read_text(encoding='utf-8')
-        for marker in ('主任务组织线', '认领，而不是指认', '被理解不等于被解释', '不强制误因推翻', '仍然说不清'):
-            self.assertIn(marker, rules)
-        for path in (ROOT / 'references/writing-craft.md', REVIEW, NARRATION_CRAFT):
-            self.assertIn('认领', path.read_text(encoding='utf-8'), path.name)
-        self.assertIn('认领/指认', (ROOT / 'assets/writing-pack-manifest.md').read_text(encoding='utf-8'))
-        generated = TEXT.read_text(encoding='utf-8')
-        self.assertIn('主任务最短组织线', generated)
-        self.assertIn('允许听众只认同一部分', generated)
-
-    def test_advisory_policy_and_metric_denominators_are_explicit(self):
-        rules = RULES.read_text(encoding='utf-8')
-        self.assertIn('原文占比目标50%以上', rules)
-        self.assertIn('仅作编辑建议', rules)
-        self.assertIn('不规定引文处数', rules)
-        self.assertIn('认知', rules)
-        self.assertIn('可选材料', rules)
-        self.assertIn('收藏/点赞', rules)
-        self.assertIn('收藏/播放', rules)
-        self.assertIn('不能直接比较', rules)
-
-    def test_voice_style_advisory_layer_present(self):
-        """可判的反向提醒保留；时间纵深、七部件与回环不再成为隐性配额。"""
-        text = TEXT.read_text(encoding='utf-8')
-        for marker in ('VOICE_ADVERSARIAL_OPEN_RE', 'VOICE_DEFENSE_RE', 'VOICE_LIFE_ANCHOR_RE'):
-            self.assertIn(marker, text, f'声口判据 {marker} 不应被删除')
-        self.assertNotIn('VOICE_TIME_DEPTH_RE', text)
-        voice_block = text[text.index('const voiceHook'):text.index('const voiceHook') + 2000]
-        self.assertNotIn('epContentNo < 46 && VOICE_ADVERSARIAL_OPEN_RE', voice_block)
-        self.assertNotIn('epContentNo < 46 && !VOICE_LIFE_ANCHOR_RE', voice_block)
-        narration = NARRATION_CRAFT.read_text(encoding='utf-8')
-        for marker in ('语言工艺', '词锋', '回环', '去修辞', '朗读', '不设处数下限'):
-            self.assertIn(marker, narration, f'narration-craft.md 缺 {marker}')
-        checklist = (ROOT / 'references/script-review-checklist.md').read_text(encoding='utf-8')
-        for marker in ('认领而非指认', '按主任务验收', '语言工艺：按需使用，不是配额', '不设处数下限'):
-            self.assertIn(marker, checklist)
-        for forbidden in ('声口七部件', '叹息式规律句 ≥1', '重新命名 ≥1', '时间纵深 ≥1', '生活实事锚 ≥2'):
-            self.assertNotIn(forbidden, checklist)
-        self.assertIn('主任务、认领与语言工艺', text)
-        self.assertNotIn('声口七部件', text)
-
-
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TestMaterialProductionContract(unittest.TestCase):
     def test_entrypoints_route_to_maintained_material_instructions(self):
         for file in (SKILL, RUNBOOK, STYLE_PACK):
@@ -1626,3 +1459,7 @@ class TestPoolRegistry(unittest.TestCase):
         doc = _read(self.REGISTRY)
         self.assertIn('≥60', doc, '登记表没写每 pack ≥60 的容量纪律')
         self.assertIn('storage-layers.md', doc, '登记表没指向分层契约')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

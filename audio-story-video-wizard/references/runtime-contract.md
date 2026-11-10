@@ -16,13 +16,13 @@
 
 ## 阶段确认
 
-空文稿骨架、写作包与只读文稿自检可在BRIEF前执行；进入SCRIPT和正式配音仍需对应的人工确认。准备或自检成功不构成授权。
+空文稿骨架与只读文稿自检可在 BRIEF 前执行；进入 SCRIPT 和正式配音仍需对应的人工确认。准备或自检成功不构成授权。
 
 `advance --closing-status` 记录调用前的当前阶段。例如当前为 SCRIPT，`--to VOICE --closing-status 已确认` 同时确认 SCRIPT 并进入 VOICE。要单独确认 SCRIPT，先进入它，再执行 `--to SCRIPT --closing-status 已确认`。
 
 同一阶段再次确认后，`stage_status` 显示已确认。历史记录保留，但门控只认各阶段的最后一次状态。
 
-`ep046+` 的 SCRIPT 确认须有完整写作包和 `review/SCRIPT-REVIEW.md`。审稿按 `assets/script-review-template.md` 给出认领/指认、来源与选书关联、阻塞项及复核结论；有未关闭问题时返回 3，状态保持不变。确认记录绑定写作包、正文、审稿与证据工件的内容版本；改任一项后，直接 `advance --to VOICE`、`voice`、`voice-accept` 或 `run` 都要求重新确认。机器只校验结构和版本，不冒充内容质量或用户定稿。旧项目没有版本凭据时，继续制作需先按新契约确认当前稿；不自动补造审稿、迁移确认或改写旧状态。
+`ep050+` 的 SCRIPT 确认只需正文过了安全门与证据门，不再要求写作包或 `review/SCRIPT-REVIEW.md`；确认记录绑定 `SCRIPT.md`、`BRIEF.md` 与 `review/QUOTE_CHECK.md` 的内容版本，改任一项后，直接 `advance --to VOICE`、`voice`、`voice-accept` 或 `run` 都要求重新确认。`ep049` 及更早按各自已确认口径回看，不追溯。机器只校验结构与版本，不冒充内容质量或用户定稿。
 
 PREVIEW 确认绑定当前预览版本：`assemble` 记录构建输入与视频指纹，`check` 通过后记录同一版本，状态机才允许登记 `artifact_version`。进入 FINAL_RENDER 和直接调用 `render` 都核对该版本。替换预览、增删素材或修改文稿、配音、字幕、配置后，必须重建、机检并重新验收。状态脚本复用 `cli/lib/artifact-contract.mjs` 的校验入口，因此确认 PREVIEW 也需要 Node.js。
 

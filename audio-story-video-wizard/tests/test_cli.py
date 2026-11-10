@@ -76,7 +76,7 @@ class TestCliInitAndConfig(unittest.TestCase):
             state = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertEqual(state["current_stage"], "START")
             self.assertEqual(state["host"]["name"], "dsh")
-            for rel in ("audio", "visual", "subtitles", "review", "renders", "writing-pack"):
+            for rel in ("audio", "visual", "subtitles", "review", "renders"):
                 self.assertTrue((project / rel).is_dir(), f"缺目录:{rel}")
 
     def test_init_is_idempotent_about_overwrite(self):

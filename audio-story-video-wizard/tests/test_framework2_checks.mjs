@@ -1,7 +1,7 @@
 /** 写作偏好只作建议；格式、引用标记和禁用项仍执行硬校验。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScript, validateScript, renderScriptTemplate, renderPackManifest, extractBenchmarkNotes, resolveScriptTemplate, parseBriefSeed, briefContentGaps, validateEvidenceArtifact } from '../cli/lib/text.mjs';
+import { parseScript, validateScript, renderScriptTemplate, extractBenchmarkNotes, resolveScriptTemplate, parseBriefSeed, briefContentGaps, validateEvidenceArtifact } from '../cli/lib/text.mjs';
 import { defaultEpisode, deriveBudget } from '../cli/lib/project.mjs';
 import { buildSpeechPlan } from '../cli/lib/speech-plan.mjs';
 
@@ -296,10 +296,6 @@ test('所有旧模板与写作包只给组织参考，保留六拍起稿入口',
     assert.ok(parsed.beats.every((beat) => beat.chars === 0));
     assert.ok(!/认知槽|三选型|末句必须|≥4 处/.test(md));
     assert.match(md, /仅作建议/);
-    const pack = renderPackManifest(ep, budget);
-    assert.match(pack, /不规定引文处数/);
-    assert.match(pack, /不要求槽位齐全/);
-    assert.match(pack, /BRIEF/);
   }
 });
 
@@ -322,9 +318,6 @@ test('写作包只承接文稿结论，剔除画面选材条件', () => {
   assert.equal(dropped.length, 1);
   assert.match(dropped[0], /本集素材优先/);
 
-  const pack = renderPackManifest(episode, budget, notes);
-  assert.match(pack, /只用于文稿、结构与发布/);
-  assert.match(pack, /不构成选材判据/);
 });
 
 test('声口层判据：对抗首句/辩护/生活锚提醒，缺时间纵深不提示', () => {
@@ -405,11 +398,6 @@ test('BRIEF v5 保留种子契约，同时检查独有发现与证据锚', () =>
     '| 选书理由 | 本书与关系表达有真实关联 |',
   ].join('\n'));
   assert.deepEqual(briefContentGaps(seed), []);
-  const pack = renderPackManifest({ ...episode, episode: 'ep046' }, budget, '', seed);
-  assert.match(pack, /pack_version: v5/);
-  assert.match(pack, /独有发现：没表达的需求/);
-  assert.match(pack, /证据锚：一个真实/);
-  assert.match(pack, /按内容选择/);
   assert.deepEqual(briefContentGaps({ ...seed, finding: '' }), ['独有发现']);
   assert.deepEqual(briefContentGaps({ ...seed, bookReason: '' }), ['选书理由']);
 });

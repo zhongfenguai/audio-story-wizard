@@ -47,7 +47,7 @@
 ## 维护纪律
 
 1. 创建或修改状态前,先跑 `node cli/glm.mjs status`(或 `python3 scripts/project_state.py validate PROJECT_STATE.json`)。
-2. **只推进已过门控的阶段。** 四道进入门控由脚本强制：SCRIPT 需要 BRIEF、VOICE 需要 SCRIPT、PREVIEW 需要 VISUAL、FINAL_RENDER 需要 PREVIEW；另外两道为付费与发布授权，共 6 道硬门控。`ep046+` 的 SCRIPT 确认另须通过写作契约，`artifact_version` 绑定写作包、正文与审稿；这是同一人工门的产物校验，不是新增人工阶段。
+2. **只推进已过门控的阶段。** 四道进入门控由脚本强制：SCRIPT 需要 BRIEF、VOICE 需要 SCRIPT、PREVIEW 需要 VISUAL、FINAL_RENDER 需要 PREVIEW；另外两道为付费与发布授权，共 6 道硬门控。`ep050+` 的 SCRIPT 确认绑定 `SCRIPT.md`、`BRIEF.md` 与 `review/QUOTE_CHECK.md`；`ep049` 及更早按各自已确认口径回看。这是同一人工门的产物校验，不是新增人工阶段。
 3. 返工使用 `advance --to <受影响阶段> --status 需要返工`，目标及下游的历史确认失效，保留已有产物供对照。
 4. 绝不在状态文件里写明文密钥、cookie、兑换码或登录地址。
 5. `--closing-status` 记录调用前的当前阶段。同阶段确认后 `stage_status` 也显示已确认；写回使用原子替换。

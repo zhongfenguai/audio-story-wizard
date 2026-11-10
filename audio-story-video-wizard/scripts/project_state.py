@@ -31,7 +31,6 @@ STAGES = (
 STATUSES = ("未开始", "进行中", "待确认", "已确认", "需要返工", "已跳过")
 
 PROJECT_DIRS = (
-    "writing-pack",
     "audio",
     "visual",
     "subtitles",

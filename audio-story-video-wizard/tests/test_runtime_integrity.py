@@ -27,15 +27,6 @@ NEW_SCRIPT = '''## 发布信息(不进旁白)
 @unittest.skipUnless(shutil.which('node'), '需要 node')
 class TestRuntimeIntegrity(unittest.TestCase):
     def confirm(self, project, stage):
-        if stage == 'SCRIPT' and (project / 'episode.yaml').read_text().startswith('# 本集'):
-            import re
-            episode = re.search(r'^episode:\s*(\S+)', (project / 'episode.yaml').read_text(), re.M)
-            number = int(re.search(r'\d+', episode.group(1)).group()) if episode and re.search(r'\d+', episode.group(1)) else 0
-            if number >= 46:
-                self.assertEqual(run_glm(['script', '--pack-only'], project).returncode, 0)
-                (project / 'review' / 'SCRIPT-REVIEW.md').write_text(
-                    '- 认领/指认结论：通过\n- 来源与选书关联结论：通过\n- 阻塞项：无\n'
-                    '- 复核结论：通过\n\n## 判定依据\n已核对材料与选书关联。\n', encoding='utf-8')
         entered = run_glm(['advance', '--to', stage], project)
         self.assertEqual(entered.returncode, 0, entered.stderr)
         confirmed = run_glm(['advance', '--to', stage, '--closing-status', '已确认'], project)
@@ -63,51 +54,41 @@ class TestRuntimeIntegrity(unittest.TestCase):
                                  for h in state['stage_history']))
             self.assertFalse((project / 'audio' / 'ep.narration.txt').exists())
 
-    def test_new_episode_run_builds_pack_then_waits_for_script_review(self):
+    def test_new_episode_run_stops_at_script_without_pack(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
+            project = make_project(tmp, framework=2, episode='ep050')
             (project / 'SCRIPT.md').write_text(NEW_SCRIPT, encoding='utf-8')
             self.confirm(project, 'BRIEF')
             result = run_glm(['run', '--to', 'VOICE'], project)
             self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
-            self.assertTrue((project / 'writing-pack' / 'manifest.md').exists())
+            self.assertFalse((project / 'writing-pack' / 'manifest.md').exists())
             self.assertFalse((project / 'audio' / 'ep.narration.txt').exists())
             state = json.loads((project / 'PROJECT_STATE.json').read_text())
             self.assertEqual(state['current_stage'], 'SCRIPT')
 
-    def test_entered_script_without_pack_run_still_builds_pack(self):
+    def test_entered_script_without_pack_run_stops_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
+            project = make_project(tmp, framework=2, episode='ep050')
             (project / 'SCRIPT.md').write_text(NEW_SCRIPT, encoding='utf-8')
             self.confirm(project, 'BRIEF')
             run_glm(['advance', '--to', 'SCRIPT'], project)
             result = run_glm(['run', '--to', 'SCRIPT'], project)
             self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
-            self.assertTrue((project / 'writing-pack' / 'manifest.md').exists())
+            self.assertFalse((project / 'writing-pack' / 'manifest.md').exists())
 
-    def test_new_episode_script_confirmation_requires_closed_review(self):
+    def test_new_episode_script_confirmation_does_not_require_review(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
+            project = make_project(tmp, framework=2, episode='ep050')
             (project / 'SCRIPT.md').write_text(NEW_SCRIPT, encoding='utf-8')
             self.confirm(project, 'BRIEF')
-            run_glm(['advance', '--to', 'SCRIPT'], project)
-            before = (project / 'PROJECT_STATE.json').read_bytes()
-            blocked = run_glm(['advance', '--to', 'SCRIPT', '--closing-status', '已确认'], project)
-            self.assertEqual(blocked.returncode, 3, blocked.stdout + blocked.stderr)
-            self.assertIn('写作包', blocked.stderr)
-            self.assertEqual((project / 'PROJECT_STATE.json').read_bytes(), before)
-            run_glm(['script', '--pack-only'], project)
-            (project / 'review' / 'SCRIPT-REVIEW.md').write_text(
-                '- 认领/指认结论：通过\n- 来源与选书关联结论：通过\n'
-                '- 阻塞项：选书咬合待判断\n- 复核结论：通过\n\n## 判定依据\n仍需人工判断。\n', encoding='utf-8')
-            blocked = run_glm(['advance', '--to', 'SCRIPT', '--closing-status', '已确认'], project)
-            self.assertEqual(blocked.returncode, 3, blocked.stdout + blocked.stderr)
-            self.assertIn('阻塞项', blocked.stderr)
-            self.assertEqual((project / 'PROJECT_STATE.json').read_bytes(), before)
+            entered = run_glm(['advance', '--to', 'SCRIPT'], project)
+            self.assertEqual(entered.returncode, 0, entered.stderr)
+            confirmed = run_glm(['advance', '--to', 'SCRIPT', '--closing-status', '已确认'], project)
+            self.assertEqual(confirmed.returncode, 0, confirmed.stdout + confirmed.stderr)
 
     def test_script_change_invalidates_confirmation_before_voice(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
+            project = make_project(tmp, framework=2, episode='ep050')
             (project / 'SCRIPT.md').write_text(NEW_SCRIPT, encoding='utf-8')
             self.confirm(project, 'BRIEF')
             self.confirm(project, 'SCRIPT')
@@ -116,22 +97,11 @@ class TestRuntimeIntegrity(unittest.TestCase):
             result = run_glm(['voice'], project)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
             self.assertIn('重新确认', result.stderr)
-            self.assertFalse((project / 'audio' / 'ep046.narration.txt').exists())
+            self.assertFalse((project / 'audio' / 'ep050.narration.txt').exists())
             advanced = run_glm(['advance', '--to', 'VOICE'], project)
             self.assertEqual(advanced.returncode, 3, advanced.stdout + advanced.stderr)
             self.assertIn('重新确认', advanced.stderr)
 
-    def test_returning_to_script_cannot_bypass_review_contract(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
-            (project / 'SCRIPT.md').write_text(NEW_SCRIPT, encoding='utf-8')
-            self.confirm(project, 'BRIEF')
-            run_glm(['advance', '--to', 'SCRIPT'], project)
-            run_glm(['advance', '--to', 'VOICE'], project)
-            before = (project / 'PROJECT_STATE.json').read_bytes()
-            result = run_glm(['advance', '--to', 'SCRIPT', '--closing-status', '已确认'], project)
-            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-            self.assertEqual((project / 'PROJECT_STATE.json').read_bytes(), before)
 
     def test_same_stage_confirmation_is_visible(self):
         with tempfile.TemporaryDirectory() as tmp:

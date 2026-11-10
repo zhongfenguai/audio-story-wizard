@@ -32,13 +32,13 @@ node "$GLM_ENTRY" advance --to SCRIPT --closing-status 已确认 --note "<定稿
 node "$GLM_ENTRY" run
 ~~~
 
-此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。`ep046+` 的 run 会先准备写作包，再停在 SCRIPT 等人工审稿；确认须有结构化审稿结论且未关闭阻塞项为零，并绑定写作包、正文和审稿版本。机器检查通过不能代替定稿或试听。文稿门是 `glm script --check`（报名/句长/引文/CTA），成片门是 `glm check`（媒体/字幕/响度/封面）；两者分开，都要过。
+此命令要求执行前已经处于 SCRIPT；closing-status 记录的是当前阶段。`ep050+` 的 run 停在 SCRIPT 等人工确认；确认只绑定 `SCRIPT.md`、`BRIEF.md` 与 `review/QUOTE_CHECK.md`，不再要求写作包或审稿。机器检查通过不能代替定稿或试听。文稿门是 `glm script --check`（报名/句长/引文/CTA），成片门是 `glm check`（媒体/字幕/响度/封面）；两者分开，都要过。
 
 常用生产命令：
 
 | 命令 | 产物或用途 |
 |---|---|
-| script / script --pack-only | 文稿骨架、自检 / 写作包 |
+| script | 文稿骨架与自检（`--pack-only` 已退役） |
 | voice | 配音、SRT 和句级时间轴 |
 | pool | 可选本地缓存取用（视频 / 摄影图），保留来源记录 |
 | visual | 夸克取料、质量筛选、来源记录与联系表；显式选择才生成图片 |
@@ -103,8 +103,9 @@ node --test tests/*.mjs
 - [SKILL.md](SKILL.md)：宿主入口、流程及授权边界。
 - [生产手册](references/production-runbook.md)：制作步骤与排障。
 - [运行契约](references/runtime-contract.md)：缓存、返工、退出码与恢复。
-- [写作与审稿](references/writing-and-review.md)：文稿、核实与返工。
-- [选题与选书](references/selection.md)：处境先行、书型分层、立项卡与候选。
+- [选品与连排规则](assets/writer-rules.md)：选书、挑句、排序、逐字核。
+- [选书](references/selection.md)：句子密度、可连排性与候选淘汰。
+- [来源与权利](references/content-sources.md)：书中原句、出处与隐私边界。
 - [风格与素材](references/style-pack.md)：账号观感、色域与准入。
 - [夸克摄影素材流程](references/quark-material-spec.md)：本机配置、取料、预算与恢复。
 - [状态规范](references/state-schema.md)：状态结构与更新规则。

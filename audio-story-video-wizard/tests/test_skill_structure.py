@@ -86,7 +86,6 @@ class TestSkillStructure(unittest.TestCase):
         self.assertIn("6 道硬门控", self.workflow)
 
     def test_format_is_tuodu_paradigm(self):
-        self.assertIn("references/benchmark-playbook.md", self.skill, "对标方法必须可发现")
         self.assertIn("本集已确认的 episode.yaml 覆盖默认", self.skill, "分集预算应允许覆盖默认")
 
     def test_duration_is_parameterized(self):
@@ -117,18 +116,14 @@ class TestReferencesAndAssets(unittest.TestCase):
         for rel in (
             "references/workflow.md",
             "references/state-schema.md",
-            "references/benchmark-playbook.md",
-            "references/benchmark-notes.md",
             "references/selection.md",
-            "references/narration-craft.md",
+            "references/content-sources.md",
             "references/jianying-export.md",
-            "references/writing-and-review.md",
             "references/hyperframes-pitfalls.md",
             "scripts/check_font_face_local.py",
             "assets/brief-template.md",
-            "assets/benchmarks-template.md",
             "assets/writer-rules.md",
-            "assets/writing-pack-manifest.md",
+            "assets/quote-check-template.md",
             "assets/episode-template.yaml",
             "cli/glm.mjs",
             "cli/lib/yaml.mjs",
@@ -161,32 +156,15 @@ class TestReferencesAndAssets(unittest.TestCase):
         for stage in STAGES:
             self.assertIn(f"## {stage}", text, f"workflow.md 缺少阶段:{stage}")
 
-    def test_benchmark_case_recorded(self):
-        text = (ROOT / "references/benchmark-playbook.md").read_text(encoding="utf-8")
-        self.assertIn("拓读ToDo", text)
-        self.assertIn("权利边界", text)
-
-    def test_writer_rules_budget_and_ban(self):
+    def test_writer_rules_new_model(self):
         text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
-        for rule in ('episode.yaml', 'duration_s ÷ 60 × wpm', '不为凑预算', '不照搬其他账号'):
-            self.assertIn(rule, text)
-
-    def test_writer_rules_separate_advice_from_validation(self):
-        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
-        for rule in ('原文占比目标50%以上', '仅作编辑建议', '可选材料', '原句', '出处', '引号配对'):
-            self.assertIn(rule, text)
+        for rule in ('不新写一句旁白', '逐字核对', '不改写、不拼接', '禁用 CTA', '受害者判决'):
+            self.assertIn(rule, text, f"writer-rules.md 缺新模型口径：{rule}")
 
     def test_banned_opening_device_documented(self):
         text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
-        self.assertIn('不照搬其他账号的标识句', text)
+        self.assertIn('不抄对标账号的金句原文', text)
         self.assertIn('这得是多', (ROOT / 'cli/lib/text.mjs').read_text(encoding='utf-8'))
-
-    def test_forward_ratio_is_not_a_play_based_rate(self):
-        text = (ROOT / 'assets/writer-rules.md').read_text(encoding='utf-8')
-        self.assertIn('收藏/点赞', text)
-        self.assertIn('收藏/播放', text)
-        self.assertIn('不能直接比较', text)
-        self.assertIn('转发/播放', text)
 
     def test_metric_profiles_are_platform_scoped(self):
         """口径表必须存在,且抖音核心指标 = 收藏率(分母是播放,不是点赞)。"""
@@ -212,7 +190,7 @@ class TestReferencesAndAssets(unittest.TestCase):
         self.assertIn("visual.mode", skill)
 
     def test_bilingual_subtitle_documented(self):
-        for rel in ("references/workflow.md", "assets/writer-rules.md"):
+        for rel in ("references/workflow.md", "SKILL.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("中英双语", text, f"{rel} 缺少双语字幕规范")
 
@@ -388,24 +366,10 @@ class TestVisualSelectionBoundary(unittest.TestCase):
             "SKILL.md": "不作选材判据",
             "references/workflow.md": "不构成选材判据",
             "references/production-runbook.md": "不是选材判据",
-            "references/benchmark-notes.md": "不能变成选材清单",
             "references/quark-material-spec.md": "不与书目、文稿题材或节拍场景绑定",
         }
         for rel, phrase in cases.items():
             self.assertIn(phrase, self._text(rel), "%s 没写选材边界：%s" % (rel, phrase))
-
-    def test_benchmark_template_separates_visual_notes(self):
-        t = self._text("assets/benchmarks-template.md")
-        self.assertIn("学 / 避 决策（只写写作、结构与发布）", t)
-        self.assertIn("视觉与素材观察（只作账号观感参考）", t)
-        self.assertIn("不进入写作包", t)
-        self.assertIn("不落书中场景", t)
-
-    def test_playbook_has_no_content_quota(self):
-        t = self._text("references/benchmark-playbook.md")
-        self.assertNotIn("85%+ 镜头必须", t, "又把手数写成了硬门槛")
-        self.assertNotIn("选材与生图铁律", t, "又把视觉母题写成了铁律")
-        self.assertIn("不设固定占比", t)
 
     def test_ledger_does_not_bind_selection_to_episode_theme(self):
         t = self._text("references/素材台账.md")
@@ -414,44 +378,41 @@ class TestVisualSelectionBoundary(unittest.TestCase):
 
 
 class TestTopicBookSelectionPolicy(unittest.TestCase):
-    """内部比较候选，Agent 给唯一推荐；书与处境的关联不得由未核简介冒充。"""
+    """选书只看句子能不能连排，不看题材/名气；换书必须回 BRIEF 重确认。"""
 
     def _text(self, rel):
         return (ROOT / rel).read_text(encoding="utf-8")
 
-    def test_selection_doc_has_tiers_label_and_candidates(self):
+    def test_selection_doc_has_excerpt_criteria(self):
         t = self._text("references/selection.md")
-        for phrase in ("先定心理任务", "书型分层", "共鸣语录", "book-label",
-                       "至少保留两个备选", "独有发现", "证据锚", "literary-note"):
-            self.assertIn(phrase, t, f"selection.md 缺选题口径：{phrase}")
+        for phrase in ("句子短、能独立站住", "10–15 句", "合法可读版本", "换书", "回 BRIEF 重新确认"):
+            self.assertIn(phrase, t, f"selection.md 缺选书口径：{phrase}")
 
     def test_skill_routes_to_selection(self):
         self.assertIn("references/selection.md", SKILL.read_text(encoding="utf-8"),
-                      "SKILL.md 没有指向选题与选书入口")
+                      "SKILL.md 没有指向选书入口")
 
-    def test_brief_has_the_selection_card(self):
+    def test_brief_has_the_minimal_card(self):
         t = self._text("assets/brief-template.md")
-        for phrase in ("选题卡", "书型分层", "心理任务", "读者处境", "独有发现",
-                       "证据锚", "备选书目", "失败条件", "书名标签测试"):
-            self.assertIn(phrase, t, f"brief-template.md 缺立项卡字段：{phrase}")
+        for phrase in ("书目与作者", "计划时长与语速", "备选书目", "失败条件",
+                       "发布授权", "ep050", "不补写、不回填"):
+            self.assertIn(phrase, t, f"brief-template.md 缺最小卡字段：{phrase}")
+        self.assertIn("BRIEF 不规定结构", t, "最小卡应明确停用旧结构字段")
 
     def test_writing_entrypoints_link_selection(self):
-        for rel in ("assets/writer-rules.md", "references/writing-and-review.md",
-                    "references/writing-craft.md", "references/workflow.md",
+        for rel in ("assets/writer-rules.md", "references/workflow.md",
                     "references/production-runbook.md"):
-            self.assertIn("selection.md", self._text(rel), f"{rel} 没指向选题与选书")
+            self.assertIn("selection.md", self._text(rel), f"{rel} 没指向选书")
 
     def test_workflow_recommends_instead_of_delegating_angle_choice(self):
         t = self._text("references/workflow.md")
-        for phrase in ("选题卡", "一个明确推荐", "不让用户从多个角度", "选题与选书"):
+        for phrase in ("一个明确推荐", "不让用户从多个角度", "选书"):
             self.assertIn(phrase, t, f"workflow BRIEF 缺：{phrase}")
         for rel in ("SKILL.md", "references/workflow.md", "references/production-runbook.md"):
             text = self._text(rel)
             self.assertNotIn("至少 3 个候选", text, f"{rel} 又把候选数变成用户交互")
-            self.assertNotIn("先定伤口题", text, f"{rel} 恢复了已废止的伤口题")
 
     def test_backup_book_change_returns_to_brief(self):
-        """换备选书 = 改了已确认书目，必须回 BRIEF 重新确认，不能绕过 ENTRY_GATES。"""
         selection = self._text("references/selection.md")
         self.assertIn("回 BRIEF 重新确认", selection,
                       "selection.md 没写清换另一本书要回 BRIEF 重确认")
@@ -460,25 +421,13 @@ class TestTopicBookSelectionPolicy(unittest.TestCase):
                       "workflow 没写清换书要回 BRIEF 重确认")
 
     def test_brief_is_not_a_ghost_command(self):
-        """BRIEF 是方向决策，目前没有 `glm brief`；旧 L1 写了一个不存在的命令。"""
         workflow = self._text("references/workflow.md")
         self.assertNotIn("glm.mjs brief", workflow,
                          "workflow 又写了不存在的 glm brief 命令")
         self.assertIn("手写 `BRIEF.md`", workflow,
                       "workflow 没写清 BRIEF 是手写产物")
 
-    def test_book_label_default_and_literary_note_experiment(self):
-        t = self._text("references/selection.md")
-        self.assertIn("只读兼容", t, "selection.md 没写清旧模板只读")
-        self.assertIn("不再作为新集选项", t,
-                      "selection.md 没写清旧模板不再作为新集选项")
-        self.assertIn("literary-note", t, "文学微实验未独立声明")
-        template = self._text("assets/episode-template.yaml")
-        self.assertIn("template: book-label", template,
-                      "新集模板必须默认 book-label")
-
     def test_selection_stays_inside_brief_not_a_new_stage(self):
-        """选题是 BRIEF 内的一次方向决策，不是第 12 个阶段。"""
         workflow = self._text("references/workflow.md")
         self.assertNotIn("## SELECTION", workflow,
                          "workflow 新增了 SELECTION 阶段——选题应留在 BRIEF 内")

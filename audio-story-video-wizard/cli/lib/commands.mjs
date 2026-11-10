@@ -17,7 +17,7 @@ export { voiceQualityErrors } from './voice-artifact.mjs';
 import { approvedPreviewVersion, previewBuildVersion, previewInputs, previewInputDrift,
   previewRecordPath, recordPreviewBuild, writeArtifactRecord, readArtifactRecord,
   isLinkedFile, isSameFile } from './artifact-contract.mjs';
-import { approvedScriptVersion, writingContract } from './writing-contract.mjs';
+import { approvedScriptVersion } from './writing-contract.mjs';
 import { coverManifestPath } from './cover-output.mjs';
 import {
   ffmpeg, probe, measureLoudness, measureBandLevel, analyzeAv, freezeStats, parseSrt, buildSrt, buildAss,
@@ -26,9 +26,8 @@ import {
   parseFlashAt, bookLabelHookCues, filterThreadArgs, subtitleCapacity,
 } from './media.mjs';
 import {
-  parseScript, validateScript, renderScriptTemplate, renderPackManifest, plainText, cjkCount,
-  extractBenchmarkNotes, validateCaptionArtifact, parseBriefSeed, resolveScriptTemplate,
-  isContentV2, briefContentGaps, validateEvidenceArtifact,
+  parseScript, validateScript, renderScriptTemplate, plainText, cjkCount,
+  validateCaptionArtifact, validateEvidenceArtifact,
 } from './text.mjs';
 import { platformProfile, assess } from './metric-profiles.mjs';
 import { auditAssets, measureColor, colorVerdict, auditColorPalette, auditMotifPack, epNum, MIN_CLIP_HEIGHT, visualPlan, LEDGER_REL, greenShareVerdict } from './assets.mjs';
@@ -186,13 +185,6 @@ function ctx(root) {
   const episode = loadEpisode(root);
   if (!episode) throw new CommandError(`找不到 episode.yaml(在 ${root})`);
   return episode;
-}
-
-/** 读本集 BRIEF.md 里的种子字段（种子ID/欲望/冲突/规律）；没登记返回 null。 */
-function readBriefSeed(root) {
-  const p = path.join(root, 'BRIEF.md');
-  if (!fs.existsSync(p)) return null;
-  try { return parseBriefSeed(fs.readFileSync(p, 'utf8')); } catch { return null; }
 }
 
 function readJson(file, fallback = null) {
@@ -399,128 +391,8 @@ export function cmdScript(root, args, log) {
   const episode = ctx(root);
   const budget = log.budget;
   const scriptFile = path.join(root, 'SCRIPT.md');
-  const packDir = ensure(path.join(root, 'writing-pack', 'manifest.md'));
-
   if (args.flags['pack-only']) {
-    // 真的把对标的「学/避」抽进写作包 —— 只塞一句"已抓取 N 份证据"等于没消费。
-    // 画面选材条件在抽取边界剔除：写作包和后续 VISUAL 都不承接“匹配书中元素”。
-    let benchmark = null;
-    const benchMd = path.join(root, 'BENCHMARKS.md');
-    if (fs.existsSync(benchMd)) {
-      const dropped = [];
-      const notes = extractBenchmarkNotes(fs.readFileSync(benchMd, 'utf8'), {
-        onVisualSelection: (lines) => dropped.push(...lines),
-      });
-      if (dropped.length) {
-        log.warn(`BENCHMARKS「学/避」里有 ${dropped.length} 条画面选材条件，已从写作包剔除；VISUAL 只按 style-pack 第 3 层选材`);
-      }
-      if (notes) {
-        benchmark = notes;
-        log.info('已把 BENCHMARKS.md 的「学/避」抽进写作包');
-      } else if (dropped.length) {
-        benchmark = '（BENCHMARKS 的「学/避」只含画面选材条件，已剔除；本集写作未采用对标侧重）';
-      } else {
-        benchmark = 'BENCHMARKS.md 里没有「学 / 避 决策」小节 —— 写手拿不到对标侧重';
-        log.warn(benchmark);
-      }
-    } else {
-      const dir = path.join(root, 'benchmarks');
-      const sheets = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : [];
-      benchmark = sheets.length
-        ? `已抓取 ${sheets.length} 份证据(见 benchmarks/),但还没写成 BENCHMARKS.md`
-        : null;
-      if (sheets.length) log.warn(benchmark);
-    }
-    // 先验证全部输入，失败时不留下看似可用的半成品。
-    const seed = readBriefSeed(root);
-    if (isContentV2(episode)) {
-      const gaps = briefContentGaps(seed);
-      if (gaps.length) {
-        log.err(`本集 BRIEF 缺:${gaps.join('、')} —— ep046 起先写清独有发现与证据锚，再生成写作包`);
-        return 1;
-      }
-    }
-    if (['book-label', 'literary-note'].includes(resolveScriptTemplate(episode)) && !seed) {
-      const msg = '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起每集必须先取种子再写稿，见 seeds/seed-bank.md';
-      if (epNum(epStem(episode)) >= 38) { log.err(msg); return 1; }
-      log.warn(msg);
-    }
-    const manifest = renderPackManifest(episode, budget, benchmark, seed);
-    const packRoot = path.dirname(packDir);
-    // 在同级临时目录生成、完整校验后原子换包；失败保留旧包，不能新旧混用。
-    const staging = fs.mkdtempSync(path.join(path.dirname(packRoot), '.writing-pack-'));
-    const previous = `${packRoot}.previous-${process.pid}`;
-    let committed = false;
-    try {
-    const snapshot = (source, target, replacements = []) => {
-      let text = fs.readFileSync(source, 'utf8');
-      for (const [from, to] of replacements) text = text.replaceAll(from, to);
-      fs.writeFileSync(path.join(staging, target), text);
-    };
-    const common = [
-      ['../assets/writer-rules.md', 'writer-rules.md'],
-      ['../assets/script-review-template.md', 'script-review-template.md'],
-      ['../assets/brief-template.md', 'brief-template.md'],
-      ['../assets/source-card-template.md', 'source-card-template.md'],
-      ['../references/selection.md', 'selection.md'],
-      ['../references/content-sources.md', 'content-sources.md'],
-      ['../../seeds/seed-bank.md', 'seed-bank.md'],
-    ];
-    snapshot(path.join(SKILL_DIR, 'assets', 'writer-rules.md'), 'writer-rules.md');
-    for (const name of ['script-review-checklist.md', 'selection.md', 'content-sources.md',
-      'narration-craft.md', 'writing-and-review.md', 'writing-craft.md', 'content-experiment.md']) {
-      snapshot(path.join(SKILL_DIR, 'references', name), name, common);
-    }
-    for (const name of ['script-review-template.md', 'brief-template.md', 'source-card-template.md',
-      'quote-check-template.md', 'reader-voice-template.md']) {
-      snapshot(path.join(SKILL_DIR, 'assets', name), name, common);
-    }
-    snapshot(path.join(SKILL_DIR, 'assets', 'writing-pack-manifest.md'), 'writing-pack-manifest.md');
-    // 种子接进写作包：库随包下发，本集种子写进 manifest 第 0 节。
-    const seedBankSrc = path.join(SKILL_DIR, '..', 'seeds', 'seed-bank.md');
-    if (fs.existsSync(seedBankSrc)) {
-      fs.copyFileSync(seedBankSrc, path.join(staging, 'seed-bank.md'));
-      const seedBankTarget = path.join(staging, 'seed-bank.md');
-      const seedBank = fs.readFileSync(seedBankTarget, 'utf8').split('\n').map((line) => (
-        /^#{1,6}\s|^>\s版本|^>\s铁律|^>\s`ep/.test(line)
-        || line.includes('audio-story-video-wizard/')
-        || line.includes('../seeds/')
-        || line.includes('../benchmark/')
-        || line.includes('../大麦哥')
-      ) ? null : line).filter((line) => line !== null).join('\n');
-      fs.writeFileSync(seedBankTarget, seedBank);
-    }
-    fs.writeFileSync(path.join(staging, 'manifest.md'), manifest, 'utf8');
-    // 校验暂存包本身；不读取尚未提交的正式目录。
-    const stagedRoot = path.join(staging, 'project');
-    fs.mkdirSync(stagedRoot);
-    fs.symlinkSync(staging, path.join(stagedRoot, 'writing-pack'), 'dir');
-    if (isContentV2(episode)) fs.copyFileSync(path.join(root, 'BRIEF.md'), path.join(stagedRoot, 'BRIEF.md'));
-    const stagedErrors = writingContract(stagedRoot, episode).errors
-      .filter((error) => /^(写作包|BRIEF)/.test(error));
-    if (stagedErrors.length) {
-      fs.rmSync(staging, { recursive: true, force: true });
-      for (const error of stagedErrors) log.err(error);
-      return 1;
-    }
-    if (fs.existsSync(packRoot)) fs.renameSync(packRoot, previous);
-    try {
-      fs.renameSync(staging, packRoot);
-      committed = true;
-    } catch (error) {
-      if (fs.existsSync(previous) && !fs.existsSync(packRoot)) fs.renameSync(previous, packRoot);
-      throw error;
-    }
-    // 提交后清理旧包失败不能回报“生成失败”：新包已生效，保留备份并明确告警。
-    if (fs.existsSync(previous)) {
-      try { fs.rmSync(previous, { recursive: true, force: true }); }
-      catch (error) { log.warn(`新写作包已提交；旧包备份清理失败，请稍后手动处理 ${previous}: ${error.message}`); }
-    }
-    } finally {
-      if (!committed) fs.rmSync(staging, { recursive: true, force: true });
-    }
-    if (seed) log.info(`本集种子已接入写作包:${seed.id}`);
-    log.ok(`写作包已生成:${path.relative(root, packDir)}`);
+    log.info('2026-11-10 起不再生成写作包：新集只需 BRIEF.md、SCRIPT.md 与 review/QUOTE_CHECK.md。');
     return 0;
   }
 
@@ -540,19 +412,6 @@ export function cmdScript(root, args, log) {
   })());
   verdict.errors.push(...evidence.errors);
   verdict.warnings.push(...evidence.warnings);
-  if (isContentV2(episode)) {
-    const gaps = briefContentGaps(readBriefSeed(root));
-    if (gaps.length) verdict.errors.push(`本集 BRIEF 缺:${gaps.join('、')} —— 先写清独有发现与证据锚，再定稿`);
-  }
-  if (['book-label', 'literary-note'].includes(resolveScriptTemplate(episode)) && !readBriefSeed(root)) {
-    const newEp = epNum(epStem(episode)) >= 38;
-    const hasBrief = fs.existsSync(path.join(root, 'BRIEF.md'));
-    const msg = newEp
-      ? '本集未登记种子：BRIEF 缺「种子ID/欲望/冲突/规律」（或根本没写 BRIEF）——2026-10-29 起新集必须先用种子再写稿，见 seeds/seed-bank.md'
-      : '本集 BRIEF 未登记种子（种子ID/欲望/冲突/规律）——2026-10-29 起先用种子再写稿，见 seeds/seed-bank.md';
-    if (newEp) verdict.errors.push(msg);
-    else if (hasBrief) verdict.warnings.push(msg);
-  }
   const s = verdict.stats;
   log.info(`SCRIPT.md:${s.chars} 字 · ${s.beats} 段(起稿参考 ${s.beatsExpected}) · 估算 ${s.estimated_s}s(目标 ${s.target_s}s)`);
   if (verdict.prose) {

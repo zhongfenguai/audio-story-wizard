@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""fetch_reader_comments.py — 豆瓣图书短评采集,产出「读者声库」原料。
+"""fetch_reader_comments.py — 豆瓣图书短评采集（仅 ep049 及更早旧集工具）。
+
+2026-11-10 起新集不采读者评论：内容模型是「书中原句 + 连排」，本脚本不参与新集生产。
+
 
 用途:抓一本书的热门短评(读者带着什么处境来读),给写作包做 READER_VOICE 素材。
 与 WRITING_PACK_HOTLINES(书里哪句好)互补:本脚本收的是"读者说自己的那部分"。

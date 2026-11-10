@@ -67,6 +67,19 @@ def make_project(tmp: str, duration: int = 54, framework: int = 1, episode: str 
             '| 独有发现 | 把感受讲出次序 |', '| 证据锚 | 聊天框写了又删 |',
             '| 选书理由 | 本书与讲述处境有真实关联 |',
         ]), encoding='utf-8')
+        if episode_number >= 50:
+            (project / 'review' / 'QUOTE_CHECK.md').write_text('\n'.join([
+                '# QUOTE_CHECK — 测试书',
+                '',
+                '- 书目：测试书',
+                '- 版本：v1',
+                '- 章节/上下文：第一章',
+                '- 证据状态：已核',
+                '',
+                '| 旁白原句 | 分类 | 原书位置 | 核验结论 |',
+                '|---|---|---|---|',
+                '| 一句完整的话。 | 原文 | 第一章 | 逐字一致 |',
+            ]), encoding='utf-8')
     return project
 
 
@@ -244,7 +257,7 @@ class TestScriptCommand(unittest.TestCase):
                 self.assertIn("转发", result.stderr + result.stdout)
 
     def test_check_warns_opener_without_anchor(self):
-        """开场具体锚 —— 2026-10-09 外部调研立（证据见 `references/opening-hooks.md`）。
+        """开场具体锚 —— 2026-10-09 外部调研立（排序判据见 `assets/writer-rules.md` §四）。
 
         三处外部证据同指「开场要具体（有时间/动作/矛盾），抽象套话没有接口」；
         而 writer-rules 那条「第 2 句必须落到本集专名」写了很久、**一直零判据**。
@@ -429,57 +442,13 @@ class TestScriptCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "248", "默认语速必须是实测值 248,别改回对标的 300")
 
-    def test_pack_only_writes_manifest(self):
+    def test_pack_only_is_retired(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2)
+            project = make_project(tmp, framework=2, episode='ep050')
             result = run_glm(["script", "--pack-only"], project)
             self.assertEqual(result.returncode, 0, result.stderr)
-            manifest = project / "writing-pack" / "manifest.md"
-            self.assertTrue(manifest.exists())
-            self.assertIn("字数预算", manifest.read_text(encoding="utf-8"))
-            snapshot = project / 'writing-pack' / 'writer-rules.md'
-            snapshot_text = snapshot.read_text(encoding='utf-8')
-            self.assertIn('script-review-checklist.md', snapshot_text)
-            self.assertNotIn('../references/script-review-checklist.md', snapshot_text,
-                             '写作包内 writer-rules 的 checklist 链接必须是包内相对路径')
-            self.assertIn('selection.md', snapshot_text)
-            self.assertNotIn('../references/selection.md', snapshot_text,
-                             '写作包内 writer-rules 的 selection 链接必须是包内相对路径')
-            checklist = project / 'writing-pack' / 'script-review-checklist.md'
-            self.assertTrue(checklist.exists(), '写作包没带审稿清单，manifest 链接会是死链')
-            self.assertIn('writer-rules.md', checklist.read_text(encoding='utf-8'))
-            self.assertNotIn('../assets/writer-rules.md', checklist.read_text(encoding='utf-8'),
-                             '写作包内审稿清单的写手规则链接必须可解析')
-            selection = project / 'writing-pack' / 'selection.md'
-            self.assertTrue(selection.exists(), '写作包没带选题选书口径，manifest 链接会是死链')
-            self.assertIn('writer-rules.md', selection.read_text(encoding='utf-8'))
-            self.assertNotIn('../assets/writer-rules.md', selection.read_text(encoding='utf-8'),
-                             '写作包内选题规则的写手规则链接必须可解析')
-            text = manifest.read_text(encoding='utf-8')
-            self.assertIn('writer-rules.md', text)
-            self.assertIn('script-review-checklist.md', text)
-            self.assertIn('selection.md', text)
-            self.assertIn('writer-rules.md', text)
-    def test_pack_only_failure_does_not_leave_partial_pack(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
-            (project / 'BRIEF.md').write_text('| 种子ID | RT-01 |\n', encoding='utf-8')
-            result = run_glm(['script', '--pack-only'], project)
-            self.assertEqual(result.returncode, 1)
-            self.assertFalse((project / 'writing-pack' / 'manifest.md').exists())
-            self.assertEqual(list((project / 'writing-pack').iterdir()), [])
-
-    def test_pack_only_has_no_dead_local_links(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            project = make_project(tmp, framework=2, episode='ep046')
-            result = run_glm(['script', '--pack-only'], project)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for doc in (project / 'writing-pack').glob('*.md'):
-                for link in re.findall(r'\]\(([^)]+)\)', doc.read_text(encoding='utf-8')):
-                    if ':' in link:
-                        continue
-                    self.assertTrue((doc.parent / link.split('#')[0]).exists(), f'{doc.name} → {link}')
-
+            self.assertFalse((project / "writing-pack" / "manifest.md").exists(),
+                             "ep050 起不再生成写作包")
 
 @unittest.skipUnless(NODE, "需要 node")
 @unittest.skipUnless(FFMPEG, "需要 ffmpeg")
