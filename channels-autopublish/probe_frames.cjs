@@ -1,6 +1,6 @@
 const fs = require('node:fs');
-const { connect, evalMain, clickByBox, navigate, sleep } = require('channels-autopublish/lib/rawcdp.cjs');
-const { PORT } = require('channels-autopublish/lib/config.cjs');
+const { connect, evalMain, clickByBox, navigate, sleep } = require('./lib/rawcdp.cjs');
+const { PORT } = require('./lib/config.cjs');
 const PREFIX = process.argv[2] || '我过的是一种充满耻辱的生活';
 
 const ALL = `(function(){

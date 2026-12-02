@@ -311,6 +311,8 @@ class TestScriptCommand(unittest.TestCase):
         只扫文案层:audio/subtitles 的 *.timing.json 和已出片是那次录音的产物,按沉没成本不动。
         """
         episodes = ROOT.parent / "episodes"
+        if not episodes.is_dir():
+            self.skipTest("episodes 未包含在公开代码仓库")
         checked = 0
         for ep_dir in sorted(episodes.glob("ep0*")):
             for f in (ep_dir / "SCRIPT.md", ep_dir / "audio" / (ep_dir.name + ".narration.txt")):

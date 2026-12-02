@@ -17,17 +17,23 @@ const tmpYaml = (text) => {
 };
 const readYaml = (root) => fs.readFileSync(path.join(root, 'episode.yaml'), 'utf8');
 const absOf = (t) => (path.isAbsolute(t.file) ? t.file : path.join(BGM_ROOT, t.file));
+const SFX_DIR = path.join(BGM_ROOT, '..', 'sfx');
+const HAS_DEFAULT_SFX = fs.existsSync(path.join(SFX_DIR, 'old-old-love-1038.mp3'));
+const CANDIDATE_DIR = path.join(BGM_ROOT, 'candidates');
+const HAS_CANDIDATES = fs.existsSync(CANDIDATE_DIR)
+  && fs.readdirSync(CANDIDATE_DIR).some((f) => /\.(mp3|wav|m4a)$/i.test(f));
+const HAS_BGM_ASSETS = HAS_DEFAULT_SFX && HAS_CANDIDATES;
 
 // ---------------------------------------------------------------- 解析规则
 
-test('resolveBgmRef: 裸名落到 assets/sfx（默认 track 的实际位置）', () => {
+test('resolveBgmRef: 裸名落到 assets/sfx（默认 track 的实际位置）', { skip: !HAS_DEFAULT_SFX }, () => {
   const abs = resolveBgmRef(null, 'old-old-love-1038.mp3');
   assert.ok(abs, '裸名必须能解析 —— 默认 EPISODE_DEFAULTS 就是这种形态');
   assert.ok(abs.endsWith('assets/sfx/old-old-love-1038.mp3'), abs);
   assert.equal(resolveBgmRef(null, 'old-old-love-1038'), abs, '不带扩展名应自动补 .mp3');
 });
 
-test('resolveBgmRef: candidates/ 前缀落到曲库，而不是 sfx/candidates', () => {
+test('resolveBgmRef: candidates/ 前缀落到曲库，而不是 sfx/candidates', { skip: !HAS_CANDIDATES }, () => {
   const abs = resolveBgmRef(null, 'candidates/05-sacred-play-secret-place.mp3');
   assert.ok(abs, '候选曲必须能解析');
   assert.equal(abs, path.join(BGM_ROOT, 'candidates', '05-sacred-play-secret-place.mp3'));
@@ -39,7 +45,7 @@ test('resolveBgmRef: 分集目录优先于曲库', () => {
   assert.equal(resolveBgmRef(root, 'local.mp3'), path.join(root, 'local.mp3'));
 });
 
-test('resolveBgmRef: 绝对路径与不存在/空值', () => {
+test('resolveBgmRef: 绝对路径与不存在/空值', { skip: !HAS_CANDIDATES }, () => {
   const abs = path.join(BGM_ROOT, 'candidates', '01-track-in-time-piano.mp3');
   assert.equal(resolveBgmRef(null, abs), abs);
   assert.equal(resolveBgmRef(null, 'definitely-not-here.mp3'), null);
@@ -47,7 +53,7 @@ test('resolveBgmRef: 绝对路径与不存在/空值', () => {
   assert.equal(resolveBgmRef(null, null), null);
 });
 
-test('findBgmFile 只搜曲库 —— 授权曲目返回 null，不能拿它判"本集引用是否可解析"', () => {
+test('findBgmFile 只搜曲库 —— 授权曲目返回 null，不能拿它判"本集引用是否可解析"', { skip: !HAS_BGM_ASSETS }, () => {
   // 这条锁的是 2026-10-23 审查发现的 bug：check 曾用 findBgmFile 解析 episode 引用，
   // 而授权曲住在 assets/sfx，于是现役 27 集全部误报 exit 2。
   assert.equal(findBgmFile('old-old-love-1038.mp3'), null);
@@ -57,7 +63,7 @@ test('findBgmFile 只搜曲库 —— 授权曲目返回 null，不能拿它判"
 
 // ---------------------------------------------------------------- 清单自洽
 
-test('manifest: 每首 track_ref 都能解析，且与 file 指向同一文件', () => {
+test('manifest: 每首 track_ref 都能解析，且与 file 指向同一文件', { skip: !HAS_BGM_ASSETS }, () => {
   const doc = readBgmManifest();
   assert.ok(doc.tracks.length >= 10, `曲库只有 ${doc.tracks.length} 首`);
   for (const t of doc.tracks) {
@@ -83,7 +89,7 @@ test('manifest: 曲库不携带授权/发布状态字段（2026-10-24 用户裁�
   }
 });
 
-test('manifest: bytes 校验位与磁盘一致（文件被换/截断必须能被 check 抓到）', () => {
+test('manifest: bytes 校验位与磁盘一致（文件被换/截断必须能被 check 抓到）', { skip: !HAS_BGM_ASSETS }, () => {
   const doc = readBgmManifest();
   for (const t of doc.tracks) {
     const size = fs.statSync(absOf(t)).size;
@@ -158,7 +164,7 @@ test('混音链与 check 共用同一个兜底比例，不再各写一个数', (
   assert.equal(BGM_VOL_FALLBACK, 0.23, '兜底值本身保持不变（老集行为不能变）');
 });
 
-test('pickRandomBgm: 随机池只含垫得住的曲、排除上一集同款、多次抽取均合法（2026-10-24 机制）', async () => {
+test('pickRandomBgm: 随机池只含垫得住的曲、排除上一集同款、多次抽取均合法（2026-10-24 机制）', { skip: !HAS_BGM_ASSETS }, async () => {
   const { pickRandomBgm, readBgmManifest, resolveBgmRef } = await import('../cli/lib/bgm.mjs');
   const doc = readBgmManifest();
   const quiet = new Set(doc.tracks.filter((t) => Number(t.gain_db ?? 0) > 15).map((t) => t.id));

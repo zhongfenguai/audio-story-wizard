@@ -24,7 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { descErrors, descProfile, DESC_RULES } = require('../autopublish/desc.cjs');
 
-const ROOT = '<repo>';
+const ROOT = path.resolve(__dirname, '..');
 const SPEC_DIR = path.join(__dirname, 'spec');
 
 /** 从 SCRIPT.md 抽旁白纯文本（仅用于核对，不进正文） */

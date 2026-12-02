@@ -11,6 +11,10 @@ import { cmdCheck } from '../cli/lib/commands.mjs';
 import { run } from '../cli/lib/project.mjs';
 import { ffmpegBin } from '../cli/lib/media.mjs';
 import { recordPreviewBuild, previewInputs } from '../cli/lib/artifact-contract.mjs';
+import { fileURLToPath } from 'node:url';
+
+const EP033_DIR = process.env.GLM_TEST_EPISODE ||
+  fileURLToPath(new URL('../../episodes/ep033', import.meta.url));
 
 /** HSV → ffmpeg color 十六进制(测试素材生成用)。 */
 function hsvHex(h, s, v) {
@@ -369,8 +373,8 @@ test('cmdCheck: C6a 全绿过闸/全金提醒(绿不是硬指标)/未声明 colo
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
-test('packagingParams 覆盖 ep033 实集的键,bgm 曲目不入包装表', () => {
-  const ep = loadEpisode('episodes/ep033');
+test('packagingParams 覆盖 ep033 实集的键,bgm 曲目不入包装表', { skip: !fs.existsSync(EP033_DIR) }, () => {
+  const ep = loadEpisode(EP033_DIR);
   const params = packagingParams(ep);
   assert.equal(params['visual.canvas'], '1080x1920');
   assert.equal(params['visual.watermark_en'], '— SAMPLE READS BOOKS —');

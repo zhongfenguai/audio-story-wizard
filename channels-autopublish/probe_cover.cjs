@@ -1,6 +1,6 @@
 const fs = require('node:fs');
-const { connect, evalMain, resetTab } = require('channels-autopublish/lib/rawcdp.cjs');
-const { PORT } = require('channels-autopublish/lib/config.cjs');
+const { connect, evalMain, resetTab } = require('./lib/rawcdp.cjs');
+const { PORT } = require('./lib/config.cjs');
 const E = `(function(){
   const out=[];
   for (const f of document.querySelectorAll('iframe')) {

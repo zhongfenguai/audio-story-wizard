@@ -9,7 +9,8 @@ import json, subprocess
 from pathlib import Path
 
 FF = 'ffmpeg'
-VOICE = os.environ.get('BGM_VOICE', 'episodes/ep032/audio/ep032.mp3')
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+VOICE = os.environ.get('BGM_VOICE', str(_REPO_ROOT / 'episodes' / 'ep032' / 'audio' / 'ep032.mp3'))
 TONECH = ('acompressor=threshold=-20dB:ratio=4:attack=6:release=150:makeup=4,'
           'highshelf=f=2200:g=-6,lowshelf=f=180:g=2')
 ROOT = Path(__file__).resolve().parents[2] / 'audio-story-video-wizard' / 'assets'

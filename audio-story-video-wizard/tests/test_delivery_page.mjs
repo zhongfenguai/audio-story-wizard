@@ -34,8 +34,11 @@ test('交付页包含审核所需的全部区块与相对路径引用', () => {
     '你不是不合群，是不想陪笑。「一句可核的原句。」不用向谁解释。',
   ].join('\n'));
   const html = buildDeliveryPage(root, { duration: 64.2, loudness: '-14 LUFS' });
-  for (const needle of ['发布面（单一文案工件）', '你不是不合群', '一句可核的原句', '标签', 'preview.mp4',
-    'cover_vertical.jpg', 'visual/images/a.jpg', 'old-old-love', '人工审核清单', '64.2s 实测']) {
+  const needles = ['发布面（单一文案工件）', '你不是不合群', '一句可核的原句', '标签', 'preview.mp4',
+    'cover_vertical.jpg', 'visual/images/a.jpg', '人工审核清单', '64.2s 实测'];
+  const sfxTrack = path.join(import.meta.dirname, '..', 'assets', 'sfx', 'old-old-love-1038.mp3');
+  if (fs.existsSync(sfxTrack)) needles.push('old-old-love');
+  for (const needle of needles) {
     assert.ok(html.includes(needle), `页面缺「${needle}」`);
   }
   // 相对路径从 renders/ 出发,不带集根前缀
