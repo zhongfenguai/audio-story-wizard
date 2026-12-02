@@ -14,7 +14,7 @@ const CASES = [
   ['upload', 'https://creator.douyin.com/creator-micro/content/manage', false, '被重定向到 manage（当晚的故障现场）'],
   ['upload', 'https://creator.douyin.com/creator-micro/content/upload', true, '正常上传页'],
   ['upload', 'https://creator.douyin.com/creator-micro/content/upload?x=1', true, '上传页带 query'],
-  ['edit', 'https://creator.douyin.com/creator-micro/content/post/video?iid=1000000000000000000&enter_from=manage', false, 'ep019 的编辑页，带 iid'],
+  ['edit', 'https://creator.douyin.com/creator-micro/content/post/video?iid=1000000000000000000&enter_from=manage', false, '示例编辑页，带 iid'],
   ['edit', 'https://creator.douyin.com/creator-micro/content/post/video?enter_from=publish_page', true, '新上传的表单，无 iid'],
 ];
 

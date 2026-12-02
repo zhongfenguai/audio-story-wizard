@@ -51,8 +51,9 @@ from asset_ledger import (MIN_HEIGHT_DEFAULT, LEDGER_DEFAULT, append_ledger,
 from color_gate import precheck
 from media_download import download
 
-# 页面公开展示的只读 search 凭证（每个访客的 HTML 里都带，见文件头）
-APP_ID = "ZKRSER95J1"
+# Mixkit 页面 HTML 里公开的只读 Algolia 凭证。不要写进仓库：
+# 从页面源码或环境变量 MIXKIT_SEARCH_KEY 获取。
+APP_ID = os.environ.get("MIXKIT_APP_ID", "ZKRSER95J1")
 SEARCH_KEY = os.environ.get("MIXKIT_SEARCH_KEY", "")
 INDEX = "mixkit_prod_v4"
 API = "https://%s-dsn.algolia.net/1/indexes/%s/query" % (APP_ID, INDEX)
@@ -69,6 +70,10 @@ def _req(url, headers=None, data=None):
 
 
 def _algolia(params, retrieve=None):
+    if not SEARCH_KEY:
+        raise SystemExit(
+            "MIXKIT_SEARCH_KEY 未设置：从 Mixkit 页面 HTML 取只读 search key，"
+            "或导出环境变量后再运行")
     body = {"params": params}
     if retrieve:
         body["attributesToRetrieve"] = retrieve
